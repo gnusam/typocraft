@@ -201,11 +201,17 @@ export class Virtualizer {
   /** 重算偏移表与 spacer 高度。 */
   private recompute() {
     const n = this.meta.length
-    const off = new Array<number>(n + 1)
+    const off = this.offsets
+    // **原地填，不重新分配**：44k 块的偏移表每次编辑重建一张 = 每键白扔 350 KB 新数组
+    // （GC 压力直接体现在"键入时偶尔卡一下"上）。
+    off.length = n + 1
+    let acc = 0
+    for (let i = 0; i < n; i++) {
+      acc += this.heights[i]
+      off[i + 1] = acc
+    }
     off[0] = 0
-    for (let i = 0; i < n; i++) off[i + 1] = off[i] + this.heights[i]
-    this.offsets = off
-    this.spacer.style.height = `${off[n]}px`
+    this.spacer.style.height = `${acc}px`
   }
 
   /** 偏移 <= y 的第一个块的索引。 */
@@ -624,29 +630,45 @@ export class Virtualizer {
     }
   }
 
-  /** 重渲染一个块（编辑后内容变了，但索引没变）。 */
-  patchBlock(i: number, html: string): void {
-    let el = this.nodes.get(i)
-    if (!el) {
-      el = document.createElement('div')
-      el.className = 'blk'
-      el.dataset.index = String(i)
-      this.content.appendChild(el)
-      this.nodes.set(i, el)
+  /**
+   * 批量重渲染一段块（编辑后内容变了，索引没变）。
+   *
+   * 逐块重渲染的话，每块都要：读 `offsetHeight`（**强制重排**）→ 重建整张偏移表
+   * → 重排所有已挂载节点。编辑窗口 5 块 = 5 次强制重排 + 5 次全表重建
+   * （44k 块时每次 350 KB 分配）→ 一键的固定开销被放大 5 倍。
+   * 批量做：**一次重排、一次重建**。
+   */
+  patchBlocks(from: number, htmls: string[]): void {
+    if (htmls.length === 0) return
+    const patched: { i: number; el: HTMLElement }[] = []
+    for (let k = 0; k < htmls.length; k++) {
+      const i = from + k
+      let el = this.nodes.get(i)
+      if (!el) {
+        el = document.createElement('div')
+        el.className = 'blk'
+        el.dataset.index = String(i)
+        this.content.appendChild(el)
+        this.nodes.set(i, el)
+      }
+      el.innerHTML = htmls[k]
+      enableCheckboxes(el)
+      patched.push({ i, el })
     }
-    el.innerHTML = html
-    enableCheckboxes(el)
-    const h = el.offsetHeight
-    if (h > 0 && i < this.heights.length) {
-      this.heights[i] = h
-      this.measured[i] = true
+    // 一次性量高度（一次布局），再统一重建偏移表 + 重排已挂载节点。
+    for (const { i, el } of patched) {
+      const h = el.offsetHeight
+      if (h > 0 && i < this.heights.length) {
+        this.heights[i] = h
+        this.measured[i] = true
+      }
     }
     this.recompute()
     for (const [j, e] of this.nodes) {
       e.style.top = `${this.offsets[j]}px`
     }
     // 编辑后块里的图片/公式/图表要重新处理（不然只剩裸标记）
-    this.onMount?.(el, i)
+    for (const { i, el } of patched) this.onMount?.(el, i)
   }
 
   /** 估算的总高（= 滚动条长度）。 */

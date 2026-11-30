@@ -164,25 +164,25 @@ impl Document {
             first_line
         };
 
-        let removed = &self.text[start..end];
-        let delta_byte = with.len() as isize - removed.len() as isize;
-        let delta_u16 = utf16_len(with) as isize - utf16_len(removed) as isize;
+        let removed_len = end - start;
+        let delta_byte = with.len() as isize - removed_len as isize;
+        let delta_u16 = utf16_len(with) as isize - utf16_len(&self.text[start..end]) as isize;
 
-        let mut new_text = String::with_capacity(len + with.len());
-        new_text.push_str(&self.text[..start]);
-        new_text.push_str(with);
-        new_text.push_str(&self.text[end..]);
-
-        // 未受影响的尾部：旧文本中 last_line 之后的内容整体平移 delta
-        let old_tail_start = self.line_starts.get(last_line).copied().unwrap_or(len);
-        let tail_len = len - old_tail_start;
-        let q = new_text.len() - tail_len; // 新文本里尾部的起点
+        // **原地替换**，不为整篇文档再分配一份字符串。
+        // 2.4 MB / 44k 行的文档每键一次全量拷贝 = 每键白扔 2.4 MB 的分配与内存带宽
+        // （实测这一项就占掉按键→上屏的一半时间）。
+        self.text.replace_range(start..end, with);
 
         // 受影响区间的起点：first_line 行的起点（其之前的内容未变）
         let p = self.line_start_byte(first_line);
 
+        // 未受影响的尾部：旧文本中 last_line 之后的内容整体平移 delta
+        let old_tail_start = self.line_starts.get(last_line).copied().unwrap_or(len);
+        let tail_len = len - old_tail_start;
+        let q = self.text.len() - tail_len; // 新文本里尾部的起点
+
         let (mut mid_starts, mut mid_u16) =
-            split_lines(&new_text[p..q], p, self.line_start_utf16(first_line));
+            split_lines(&self.text[p..q], p, self.line_start_utf16(first_line));
         // 受影响区间若以换行结尾，split_lines 会多 push 一个"尾部起点"（== q）。
         // 那是未受影响尾部的边界，不属于受影响行，必须去掉，否则行数会多 1。
         if mid_starts.last() == Some(&q) {
@@ -190,22 +190,19 @@ impl Document {
             mid_u16.pop();
         }
 
-        let mut starts = Vec::with_capacity(self.line_starts.len() + mid_starts.len());
-        let mut u16s = Vec::with_capacity(self.line_utf16_starts.len() + mid_u16.len());
-        starts.extend_from_slice(&self.line_starts[..first_line - 1]);
-        u16s.extend_from_slice(&self.line_utf16_starts[..first_line - 1]);
-        starts.extend_from_slice(&mid_starts);
-        u16s.extend_from_slice(&mid_u16);
-        for &s in self.line_starts.iter().skip(last_line) {
-            starts.push((s as isize + delta_byte) as usize);
+        // 行首表：**只替换受影响的那一段**，尾部整体平移 delta。
+        // 原地改（splice + 平移），不重新分配整张表
+        // （44k 行的表 = 每键 2×350 KB 的分配）。
+        let tail_at = (first_line - 1) + mid_starts.len();
+        self.line_starts.splice(first_line - 1..last_line, mid_starts);
+        for s in self.line_starts[tail_at..].iter_mut() {
+            *s = (*s as isize + delta_byte) as usize;
         }
-        for &u in self.line_utf16_starts.iter().skip(last_line) {
-            u16s.push((u as isize + delta_u16) as usize);
+        let tail_at = (first_line - 1) + mid_u16.len();
+        self.line_utf16_starts.splice(first_line - 1..last_line, mid_u16);
+        for u in self.line_utf16_starts[tail_at..].iter_mut() {
+            *u = (*u as isize + delta_u16) as usize;
         }
-
-        self.text = new_text;
-        self.line_starts = starts;
-        self.line_utf16_starts = u16s;
     }
 
     /// 在字节偏移 `at` 处插入 `s`。
@@ -397,6 +394,26 @@ mod tests {
         assert_eq!(d.line_start_utf16(2), 15);
         // L2 = "第二行 `代码` 尾部" = 11 字符 → 15 + 11 + 1('\n') = 27
         assert_eq!(d.line_start_utf16(3), 27);
+    }
+
+    #[test]
+    fn 删掉整行后行首表仍然自洽() {
+        // 原地改行首表（splice）最容易错的就是"行数变少"这条路径：
+        // 尾部要整体前移，受影响的行要整行拿掉。
+        let mut d = Document::new("第一行\n第二行\n第三行\n");
+        // "第二行\n" = 3 个中文字（6 字节）+ 换行 = 7 字节，起于字节 7
+        d.delete(7..14);
+        assert_eq!(d.text(), "第一行\n第三行\n");
+        assert_eq!(d.line_count(), 3);
+        assert_eq!(d.line_start_byte(2), 7);
+        assert_eq!(d.line_start_utf16(2), 4);
+        // 尾部起点正确、往返换算仍然成立
+        assert_eq!(d.line_of_byte(7), 2);
+        for b in 0..=d.len() {
+            if d.text().is_char_boundary(b) {
+                assert_eq!(d.byte_to_utf16(b), d.utf16_to_byte(d.byte_to_utf16(b)), "字节 {b} 往返失败");
+            }
+        }
     }
 
     #[test]

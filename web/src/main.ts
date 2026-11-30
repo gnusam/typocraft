@@ -805,7 +805,8 @@ function applyEdit(out: EditOut, keepCaret = false) {
   v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
   // 窗口之外的块：全局 UTF-16 起点平移（内容没变，但位置动了）。
   v.shiftU16(out.win_from + out.win_new_len, out.u16_delta)
-  for (let k = 0; k < out.html.length; k++) v.patchBlock(out.win_from + k, out.html[k])
+  // 窗口内的块一起重渲染（批量：一次重排、一次重建偏移表）。
+  v.patchBlocks(out.win_from, out.html)
   // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
   // 否则链接还指着旧 URL、脚注编号还是旧的。
   if (out.defs_changed) void v.refreshMounted()

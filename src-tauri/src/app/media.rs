@@ -206,8 +206,9 @@ mod tests {
 
         let e = save_image_near(doc.to_str().unwrap(), b"x", "png", "../逃逸").unwrap_err();
         assert!(e.contains("超出文档目录"), "错误信息不对：{e}");
-        // 绝对路径同样不行
-        let e2 = save_image_near(doc.to_str().unwrap(), b"x", "png", "C:\\temp").unwrap_err();
+        // 绝对路径同样不行（Windows 是盘符，Unix 是根目录——写死 Windows 路径在 Unix 上不算绝对路径）
+        let abs = if cfg!(windows) { "C:\\temp" } else { "/tmp" };
+        let e2 = save_image_near(doc.to_str().unwrap(), b"x", "png", abs).unwrap_err();
         assert!(e2.contains("相对路径"), "错误信息不对：{e2}");
 
         let _ = std::fs::remove_dir_all(&d);
