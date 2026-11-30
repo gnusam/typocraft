@@ -81,13 +81,25 @@ while ($changed) {
 $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'md-editor' -or $tree -contains $_.Id }
 $rust = @($procs | Where-Object { $_.ProcessName -eq 'md-editor' })
 $wv   = @($procs | Where-Object { $_.ProcessName -eq 'msedgewebview2' })
+# 逐进程明细：进程类型从命令行里的 --type=xxx 取（gpu-process / renderer / utility …）
+$detail = @()
+foreach ($pr in $procs) {
+  $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($pr.Id)" -ErrorAction SilentlyContinue).CommandLine
+  $type = if ($cmd -match '--type=([a-zA-Z-]+)') { $Matches[1] } elseif ($pr.ProcessName -eq 'md-editor') { 'host(应用)' } else { 'browser(主)' }
+  $detail += [pscustomobject]@{
+    type = $type
+    ws   = [math]::Round($pr.WorkingSet64/1MB,1)
+    pv   = [math]::Round($pr.PrivateMemorySize64/1MB,1)
+  }
+}
 [pscustomobject]@{
   rust_ws = [math]::Round((($rust | Measure-Object WorkingSet64 -Sum).Sum)/1MB,1)
   rust_pv = [math]::Round((($rust | Measure-Object PrivateMemorySize64 -Sum).Sum)/1MB,1)
   wv_ws   = [math]::Round((($wv   | Measure-Object WorkingSet64 -Sum).Sum)/1MB,1)
   wv_pv   = [math]::Round((($wv   | Measure-Object PrivateMemorySize64 -Sum).Sum)/1MB,1)
   wv_n    = $wv.Count
-} | ConvertTo-Json -Compress
+  detail  = $detail
+} | ConvertTo-Json -Compress -Depth 4
 `
   const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8' })
   return JSON.parse(out.trim() || '{}')
@@ -145,6 +157,24 @@ async function snapshot(label) {
   console.log(
     `  进程树：Rust 工作集 ${row.rustWS} MB（私有 ${row.rustPrivate} MB）｜WebView2 ${row.webviewWS} MB（私有 ${row.webviewPrivate} MB，${row.wvProcesses} 个进程）｜合计工作集 ${row.totalWS} MB`,
   )
+  // 进程明细：谁在吃这 442 MB。工作集会重复计共享页，私有提交才是"这份进程自己的"。
+  const detail = mem.detail ?? []
+  if (detail.length) {
+    const byType = new Map()
+    for (const p of detail) {
+      const t = byType.get(p.type) ?? { n: 0, ws: 0, pv: 0 }
+      t.n += 1
+      t.ws += p.ws
+      t.pv += p.pv
+      byType.set(p.type, t)
+    }
+    console.log(
+      '  进程明细（工作集 / 私有提交）：' +
+        [...byType.entries()]
+          .map(([t, v]) => `${t}×${v.n} ${v.ws.toFixed(1)} / ${v.pv.toFixed(1)} MB`)
+          .join('｜'),
+    )
+  }
   console.log(
     `  渲染进程：JS 堆 ${row.jsHeapUsedMB} MB（总量 ${row.jsHeapTotalMB} MB）｜DOM 节点 ${row.domNodes}｜累计重排 ${row.layoutCount}｜样式重算 ${row.recalcStyleCount}`,
   )
