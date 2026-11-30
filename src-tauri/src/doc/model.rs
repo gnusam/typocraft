@@ -401,14 +401,15 @@ mod tests {
         // 原地改行首表（splice）最容易错的就是"行数变少"这条路径：
         // 尾部要整体前移，受影响的行要整行拿掉。
         let mut d = Document::new("第一行\n第二行\n第三行\n");
-        // "第二行\n" = 3 个中文字（6 字节）+ 换行 = 7 字节，起于字节 7
-        d.delete(7..14);
+        // "第二行\n" = 3 个中文字（9 字节）+ 换行 = 10 字节，起于字节 10
+        d.delete(10..20);
         assert_eq!(d.text(), "第一行\n第三行\n");
         assert_eq!(d.line_count(), 3);
-        assert_eq!(d.line_start_byte(2), 7);
+        assert_eq!(d.line_start_byte(2), 10);
         assert_eq!(d.line_start_utf16(2), 4);
         // 尾部起点正确、往返换算仍然成立
-        assert_eq!(d.line_of_byte(7), 2);
+        assert_eq!(d.line_of_byte(10), 2);
+        assert_eq!(d.line_of_byte(7), 1);
         for b in 0..=d.len() {
             if d.text().is_char_boundary(b) {
                 assert_eq!(d.byte_to_utf16(b), d.utf16_to_byte(d.byte_to_utf16(b)), "字节 {b} 往返失败");
