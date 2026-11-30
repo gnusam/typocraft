@@ -85,6 +85,16 @@ npm run tauri build    # 出安装包
 #   Linux:   src-tauri/target/release/bundle/{deb,appimage}/
 ```
 
+> **Windows 上编译卡在「应用程序控制策略已阻止此文件 (os error 4551)」？**
+> 那是 **Smart App Control**（智能应用控制）对未签名 exe 的拦截——rustc 生成的
+> build script 和产物 exe 都算。两条出路：
+> 1. 管理员 PowerShell 给构建目录加排除项：`Add-MpExclusion -Path 'src-tauri\target'`
+> 2. 关掉「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制」
+>
+> 还有一个连带的坑：产物被 Defender 误报（`Wacatac.H!ml`）隔离了但 `.fingerprint` 还在 →
+> cargo 认为"Fresh" → 报 `can't find crate for 'tauri'`。这不是 cargo 坏了，是产物没了。
+> 详见 `md-editor-architecture.md` 的坑 D29。GitHub Actions 的 runner 不受影响。
+
 ### 测试
 
 ```bash
