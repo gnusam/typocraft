@@ -412,7 +412,8 @@ mod tests {
         assert_eq!(d.line_of_byte(7), 1);
         for b in 0..=d.len() {
             if d.text().is_char_boundary(b) {
-                assert_eq!(d.byte_to_utf16(b), d.utf16_to_byte(d.byte_to_utf16(b)), "字节 {b} 往返失败");
+                let u = d.byte_to_utf16(b);
+                assert_eq!(d.utf16_to_byte(u), b, "字节 {b} 往返失败");
             }
         }
     }
