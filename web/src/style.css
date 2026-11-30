@@ -1,0 +1,845 @@
+/*
+ * 高度估算器（web/src/virtual.ts）与这里的 CSS 变量**必须一一对应**：
+ * 每个块的高度估偏一点，12,916 个块累积起来滚动条就完全错了。
+ * 改一边的数字，记得改另一边。
+ *
+ * 颜色全部走 CSS 变量：明暗主题只换变量，块样式一份就够（M6.4）。
+ */
+:root {
+  --md-font-size: 16px;
+  --md-line-h: calc(var(--md-font-size) * 1.5); /* 正文字高 */
+  --md-code-line-h: calc(var(--md-font-size) * 1.3125); /* 代码行高 */
+  --md-gap: 12px; /* 块间距 */
+  --md-col-w: 800px; /* 正文列宽 */
+  --md-font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --md-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+
+  --bg: #ffffff;
+  --bg-bar: #f6f8fa;
+  --bg-panel: #ffffff;
+  --fg: #1f2328;
+  --fg-dim: #57606a;
+  --border: #d0d7de;
+  --accent: #0969da;
+  --code-bg: #f6f8fa;
+  --shadow: rgba(0, 0, 0, 0.12);
+}
+
+[data-theme='dark'] {
+  --bg: #0d1117;
+  --bg-bar: #161b22;
+  --bg-panel: #161b22;
+  --fg: #e6edf3;
+  --fg-dim: #8b949e;
+  --border: #30363d;
+  --accent: #58a6ff;
+  --code-bg: #161b22;
+  --shadow: rgba(0, 0, 0, 0.5);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* [hidden] 必须真的隐藏。
+   浏览器默认的 `[hidden] { display: none }` 会被作者样式里更具体的
+   `display: flex` 覆盖掉 → 面板一直盖在窗口上，**整个文档点不到**
+   （实测：#settings-panel 就是这样，挡住一切鼠标操作）。
+   这条兜住所有带 [hidden] 的面板。 */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--md-font);
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-h);
+  color: var(--fg);
+  background: var(--bg);
+}
+
+/* --- 顶部栏（状态 + 标签页 + 工具按钮）--- */
+#topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  background: var(--bg-bar);
+}
+
+#stats {
+  padding: 6px 16px;
+  font: 12px/1.5 var(--md-mono);
+  color: var(--fg-dim);
+  background: var(--bg-bar);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tabrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+#tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 3px 8px;
+  font-size: 13px;
+  color: var(--fg-dim);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  background: var(--code-bg);
+}
+
+.tab.cur {
+  color: var(--fg);
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-x {
+  opacity: 0.5;
+  padding: 0 2px;
+}
+
+.tab-x:hover {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.tab-add {
+  padding: 3px 10px;
+  font-size: 15px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+}
+
+#toolbar {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+#toolbar button {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--fg);
+  cursor: pointer;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+#toolbar button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* --- 虚拟滚动容器 --- */
+#scroller {
+  height: 100vh;
+  padding-top: var(--topbar-h, 56px);
+  overflow-y: auto;
+  position: relative;
+}
+
+#spacer {
+  position: relative;
+}
+
+/* content 铺满整列但自身不产生高度，块用绝对定位 + 全局偏移挂在上面 */
+#content {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(var(--md-col-w) + 32px), 100%);
+}
+
+.blk {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 0 16px;
+}
+
+/* 导出台（PNG 导出用）：在 #content 里，但块改成普通流 → 画出来是一整篇。
+   放在屏幕外（left:-30000px），用户看不见。 */
+#content .md-export-stage .blk {
+  position: static;
+  left: auto;
+  right: auto;
+  top: auto;
+}
+
+/* --- 块样式：高度必须与 virtual.ts 的 estimateHeight 对得上 --- */
+#content p {
+  margin: 0 0 var(--md-gap);
+}
+
+#content h1 {
+  font-size: calc(var(--md-font-size) * 2);
+  line-height: 1.2; /* 38.4 → 估算按 38 */
+  margin: 0 0 var(--md-gap);
+}
+
+#content h2 {
+  font-size: calc(var(--md-font-size) * 1.5);
+  line-height: 1.25; /* 30 */
+  margin: 0 0 var(--md-gap);
+}
+
+#content h3 {
+  font-size: calc(var(--md-font-size) * 1.25);
+  line-height: 1.3; /* 26 */
+  margin: 0 0 var(--md-gap);
+}
+
+#content h4,
+#content h5,
+#content h6 {
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-h); /* 24 */
+  margin: 0 0 var(--md-gap);
+}
+
+#content ul,
+#content ol {
+  margin: 0 0 var(--md-gap);
+  padding-left: 24px;
+}
+
+#content li {
+  margin: 0;
+}
+
+#content pre {
+  margin: 0 0 var(--md-gap);
+  padding: 12px 16px;
+  line-height: var(--md-code-line-h);
+  overflow-x: auto;
+  background: var(--code-bg);
+  border-radius: 6px;
+}
+
+#content code {
+  font-family: var(--md-mono);
+  font-size: 0.9em;
+}
+
+#content blockquote {
+  margin: 0 0 var(--md-gap);
+  padding: 0 0 0 16px;
+  color: var(--fg-dim);
+  border-left: 4px solid var(--border);
+}
+
+#content table {
+  margin: 0 0 var(--md-gap);
+  border-collapse: collapse;
+}
+
+#content th,
+#content td {
+  padding: 6px 13px;
+  border: 1px solid var(--border);
+}
+
+#content hr {
+  height: 24px;
+  margin: 0 0 var(--md-gap);
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+#content img {
+  max-width: 100%;
+}
+
+/* 任务列表的勾选框：点击 = 改源码里的 "[ ]" ↔ "[x]" */
+#content input[type='checkbox'] {
+  cursor: pointer;
+  margin-right: 4px;
+}
+
+/* 引用式链接定义行（`[label]: url`）：原样显示，让用户在渲染视图里就能改。
+   行高必须还是 --md-line-h：估算器按 24px/行算的，改了估算器就得跟着改。 */
+#content p.md-refdef {
+  font-family: var(--md-mono);
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+/* --- 警告框 / callout（`> [!NOTE]`）----------------------------------
+   高度必须与 virtual.ts 的 KIND.ALERT 估算对上：
+   内边距 20 + 标题行 24 + 标题下边距 4 = 48。 */
+#content .markdown-alert {
+  margin: 0 0 var(--md-gap);
+  padding: 10px 14px;
+  border-left: 4px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+}
+
+#content .markdown-alert-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+  line-height: var(--md-line-h);
+}
+
+#content .markdown-alert p {
+  margin: 0;
+}
+
+#content .markdown-alert-note {
+  border-left-color: #0969da;
+}
+
+#content .markdown-alert-tip {
+  border-left-color: #1a7f37;
+}
+
+#content .markdown-alert-important {
+  border-left-color: #8250df;
+}
+
+#content .markdown-alert-warning {
+  border-left-color: #9a6700;
+}
+
+#content .markdown-alert-caution {
+  border-left-color: #cf222e;
+}
+
+/* --- M4.3 语法高亮 ---------------------------------------------------
+   类名来自 scope 的第一段（keyword/string/comment…），配色在这里统一管。 */
+.hl-keyword {
+  color: #cf222e;
+}
+.hl-string {
+  color: #0a3069;
+}
+.hl-comment {
+  color: #6e7781;
+  font-style: italic;
+}
+.hl-number {
+  color: #0550ae;
+}
+.hl-constant {
+  color: #0550ae;
+}
+.hl-function {
+  color: #8250df;
+}
+.hl-type {
+  color: #953800;
+}
+.hl-variable {
+  color: #953800;
+}
+.hl-macro {
+  color: #8250df;
+}
+.hl-tag {
+  color: #116329;
+}
+.hl-attr {
+  color: #0550ae;
+}
+.hl-namespace {
+  color: #953800;
+}
+.hl-operator {
+  color: #0550ae;
+}
+.hl-punct {
+  color: var(--fg-dim);
+}
+.hl-preproc {
+  color: #cf222e;
+}
+.hl-invalid {
+  color: #cf222e;
+  text-decoration: underline wavy;
+}
+.hl-other {
+  color: inherit;
+}
+
+[data-theme='dark'] .hl-keyword {
+  color: #ff7b72;
+}
+[data-theme='dark'] .hl-string {
+  color: #a5d6ff;
+}
+[data-theme='dark'] .hl-comment {
+  color: #8b949e;
+}
+[data-theme='dark'] .hl-number,
+[data-theme='dark'] .hl-constant,
+[data-theme='dark'] .hl-operator,
+[data-theme='dark'] .hl-attr {
+  color: #79c0ff;
+}
+[data-theme='dark'] .hl-function,
+[data-theme='dark'] .hl-macro {
+  color: #d2a8ff;
+}
+[data-theme='dark'] .hl-type,
+[data-theme='dark'] .hl-variable,
+[data-theme='dark'] .hl-namespace {
+  color: #ffa657;
+}
+[data-theme='dark'] .hl-tag {
+  color: #7ee787;
+}
+[data-theme='dark'] .hl-invalid,
+[data-theme='dark'] .hl-preproc {
+  color: #ff7b72;
+}
+
+/* --- M4.1 数学公式 / M4.2 mermaid 图表 --- */
+.md-math-display {
+  display: block;
+  margin: 0 0 var(--md-gap);
+  overflow-x: auto;
+}
+
+.md-mermaid {
+  margin: 0 0 var(--md-gap);
+  text-align: center;
+}
+
+.md-mermaid-error {
+  margin: 0 0 var(--md-gap);
+  padding: 8px 12px;
+  font-family: var(--md-mono);
+  font-size: 13px;
+  color: var(--fg-dim);
+  background: var(--code-bg);
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+}
+
+.md-mermaid-error-msg {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: #cf222e;
+}
+
+[data-theme='dark'] .md-mermaid-error-msg {
+  color: #ff7b72;
+}
+
+/* --- 编辑层（M2） -------------------------------------------------------
+   光标与代理 textarea 都挂在 #overlay 里：#overlay 定位在 #content 的原点，
+   所以屏幕坐标减去 overlay 的坐标就是内容坐标，滚动时自动跟随。 */
+#overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.md-caret {
+  position: absolute;
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* 代理 textarea：透明、1px 宽，贴在 caret 处。
+   Windows 的输入法候选窗锚在 textarea 自身的 caret 上，贴对了候选窗才不跑偏。 */
+.md-proxy {
+  position: absolute;
+  width: 1px;
+  height: 1em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  color: transparent;
+  caret-color: transparent;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  pointer-events: none;
+  z-index: 7;
+}
+
+/* 源码编辑模式（逃生开关）：整篇一个纯 textarea，绕开渲染层。 */
+#srcmode {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  width: 100%;
+  height: 100%;
+  padding: 48px 16px 16px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: auto;
+  white-space: pre;
+  font-family: var(--md-mono);
+  font-size: 14px;
+  line-height: 1.6;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* --- 面板：搜索 / 大纲 / 设置 / 上传队列 ------------------------------- */
+.panel-title {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-input {
+  flex: 1;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: 0;
+}
+
+.panel-count {
+  font: 12px var(--md-mono);
+  color: var(--fg-dim);
+}
+
+.panel-x {
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.panel-list {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.panel-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.panel-row:hover {
+  background: var(--code-bg);
+}
+
+/* 当前命中的那一行（查找替换用） */
+.panel-row.cur {
+  color: var(--accent);
+  background: var(--code-bg);
+}
+
+/* 面板里的按钮（替换 / 全部替换 / 上一个 / 下一个） */
+.panel-btn {
+  flex: none;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--fg);
+  cursor: pointer;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.panel-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.panel-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-row-detail {
+  flex: none;
+  font: 11px var(--md-mono);
+  color: var(--fg-dim);
+}
+
+.panel-empty {
+  padding: 10px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+#search-panel {
+  position: fixed;
+  top: 84px;
+  right: 24px;
+  z-index: 20;
+  width: min(520px, 92vw);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+#outline-panel {
+  position: fixed;
+  top: 84px;
+  left: 0;
+  bottom: 0;
+  z-index: 11;
+  width: 240px;
+  overflow-y: auto;
+  padding-bottom: 24px;
+  background: var(--bg-bar);
+  border-right: 1px solid var(--border);
+}
+
+.outline-row {
+  padding: 3px 8px;
+  font-size: 13px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-row:hover {
+  color: var(--accent);
+  background: var(--code-bg);
+}
+
+#settings-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.settings-box {
+  width: min(520px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+.settings-row > span {
+  flex: none;
+  width: 190px;
+  color: var(--fg-dim);
+}
+
+.settings-row input,
+.settings-row select {
+  flex: 1;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.settings-sub {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.settings-recent {
+  max-height: 120px;
+  overflow-y: auto;
+  font: 12px var(--md-mono);
+}
+
+.settings-recent-row {
+  padding: 2px 4px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-recent-row:hover {
+  color: var(--accent);
+}
+
+.settings-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.settings-actions button {
+  padding: 4px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.settings-save {
+  color: #fff !important;
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+
+#upload-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 15;
+  width: 260px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px var(--shadow);
+}
+
+.upload-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.upload-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-state {
+  flex: none;
+  color: var(--fg-dim);
+}
+
+/* --- 右键上下文菜单（段落命令）------------------------------------- */
+#ctx-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+  user-select: none;
+}
+
+.ctx-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--fg);
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ctx-item:hover {
+  color: #fff;
+  background: var(--accent);
+}
+
+.ctx-hint {
+  color: var(--fg-dim);
+  font: 11px var(--md-mono);
+}
+
+.ctx-item:hover .ctx-hint {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}

@@ -1,0 +1,410 @@
+//! 文档模型：UTF-8 字节偏移 ⇄ UTF-16 code unit 偏移的双向换算。
+//!
+//! 为什么需要两套坐标：comrak 的 `sourcepos` 给的是 **UTF-8 字节**列号，
+//! 而浏览器的 `Selection.start` / `Range` 偏移是 **UTF-16 code unit**。
+//! 一个中文字是 1 个 UTF-16 unit 但 2–4 个 UTF-8 字节，两套坐标不能直接互换。
+//! 实测：输入 "中文测试abc"，JS 侧长度 7，字节侧 15，**差 8**。
+//!
+//! 口径（来自 `md-bench` 对 comrak 1.2.0 的实测，见架构文档 4.1 节）：
+//! - `start.column` 是首字节的 1-based 位置 → `byte = line_start + (column - 1)`
+//! - `end.column` 是**末字节**的 1-based 位置 → `byte = line_start + column`（exclusive）
+//!
+//! 性能约定：换算是块内操作（虚拟化后每次只处理一个小块），
+//! 所以用「二分定位行 + 行内扫描」，不做全文扫描。
+//! 编辑时两张行首表按 delta 增量更新，代价 O(行数)。
+
+use std::ops::Range;
+
+/// 一段文本的 UTF-16 code unit 长度。
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// 把 `i` 向下取到最近的字符边界，避免把多字节字符或代理对切开。
+pub(crate) fn floor_char_boundary(s: &str, i: usize) -> usize {
+    if i >= s.len() {
+        return s.len();
+    }
+    let mut i = i;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// 文档：持有 UTF-8 文本与两张行首表（字节 / UTF-16）。
+#[derive(Clone, Debug)]
+pub struct Document {
+    text: String,
+    /// 第 i 行（1-based）的起始字节偏移。`line_starts[0] == 0`。
+    line_starts: Vec<usize>,
+    /// 第 i 行（1-based）的起始 UTF-16 偏移。
+    line_utf16_starts: Vec<usize>,
+}
+
+impl Document {
+    pub fn new(text: &str) -> Self {
+        let (line_starts, line_utf16_starts) = split_lines(text, 0, 0);
+        Self {
+            text: text.to_string(),
+            line_starts,
+            line_utf16_starts,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// 字节长度。
+    pub fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// 行数（与 `text.split('\n').count()` 一致）。
+    pub fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+
+    /// 第 `line` 行（1-based）的起始字节偏移。
+    pub fn line_start_byte(&self, line: usize) -> usize {
+        self.line_starts[line - 1]
+    }
+
+    /// 第 `line` 行（1-based）的起始 UTF-16 偏移。
+    pub fn line_start_utf16(&self, line: usize) -> usize {
+        self.line_utf16_starts[line - 1]
+    }
+
+    // ---------- comrak sourcepos 口径：行/列 ⇄ 字节偏移 ----------
+
+    /// comrak `sourcepos.start` → 字节偏移（含）。
+    ///
+    /// `start.column` 是首字节的 1-based 位置。
+    pub fn sourcepos_start_to_byte(&self, line: usize, column: usize) -> usize {
+        let ls = self.line_start_byte(line);
+        (ls + column.saturating_sub(1)).min(self.text.len())
+    }
+
+    /// comrak `sourcepos.end` → 字节偏移（**exclusive**）。
+    ///
+    /// `end.column` 指向**最后一个字节**的 1-based 位置，
+    /// 所以 exclusive 终点是 `line_start + column`（不是 `column - 1`）。
+    pub fn sourcepos_end_to_byte(&self, line: usize, column: usize) -> usize {
+        let ls = self.line_start_byte(line);
+        (ls + column).min(self.text.len())
+    }
+
+    // ---------- 字节 ⇄ UTF-16 ----------
+
+    /// 全局 UTF-8 字节偏移 → 全局 UTF-16 偏移。
+    ///
+    /// 落在多字节字符内部的偏移会被下调到该字符的起点（不能切开字符）。
+    pub fn byte_to_utf16(&self, byte: usize) -> usize {
+        let byte = floor_char_boundary(&self.text, byte);
+        let line = self.line_of_byte(byte);
+        let ls = self.line_start_byte(line);
+        let lu = self.line_start_utf16(line);
+        lu + utf16_len(&self.text[ls..byte])
+    }
+
+    /// 全局 UTF-16 偏移 → 全局 UTF-8 字节偏移。
+    ///
+    /// 落在代理对中间的偏移会下调到该代理对的起点（不能切开代理对）。
+    pub fn utf16_to_byte(&self, utf16: usize) -> usize {
+        let line = self.line_of_utf16(utf16);
+        let ls = self.line_start_byte(line);
+        let lu = self.line_start_utf16(line);
+        let line_text = &self.text[ls..];
+        let target = utf16.saturating_sub(lu);
+
+        let mut acc = 0usize;
+        for (off, ch) in line_text.char_indices() {
+            let w = ch.len_utf16();
+            if acc + w > target {
+                return ls + off; // 落在代理对中间 → 取其起点
+            }
+            acc += w;
+            if acc == target {
+                return ls + off + ch.len_utf8();
+            }
+        }
+        self.text.len()
+    }
+
+    // ---------- 行定位 ----------
+
+    /// 包含该字节偏移的行号（1-based）。
+    pub fn line_of_byte(&self, byte: usize) -> usize {
+        self.line_starts.partition_point(|&x| x <= byte).max(1)
+    }
+
+    /// 包含该 UTF-16 偏移的行号（1-based）。
+    pub fn line_of_utf16(&self, utf16: usize) -> usize {
+        self.line_utf16_starts.partition_point(|&x| x <= utf16).max(1)
+    }
+
+    // ---------- 编辑 ----------
+
+    /// 替换 `range`（字节区间）的内容为 `with`，并增量更新两张行首表。
+    pub fn replace(&mut self, range: Range<usize>, with: &str) {
+        let len = self.text.len();
+        let start = range.start.min(len);
+        let end = range.end.min(len).max(start);
+
+        // 受影响的旧行区间（1-based，含）
+        let first_line = self.line_of_byte(start);
+        let last_line = if end > start {
+            self.line_of_byte(end - 1)
+        } else {
+            first_line
+        };
+
+        let removed = &self.text[start..end];
+        let delta_byte = with.len() as isize - removed.len() as isize;
+        let delta_u16 = utf16_len(with) as isize - utf16_len(removed) as isize;
+
+        let mut new_text = String::with_capacity(len + with.len());
+        new_text.push_str(&self.text[..start]);
+        new_text.push_str(with);
+        new_text.push_str(&self.text[end..]);
+
+        // 未受影响的尾部：旧文本中 last_line 之后的内容整体平移 delta
+        let old_tail_start = self.line_starts.get(last_line).copied().unwrap_or(len);
+        let tail_len = len - old_tail_start;
+        let q = new_text.len() - tail_len; // 新文本里尾部的起点
+
+        // 受影响区间的起点：first_line 行的起点（其之前的内容未变）
+        let p = self.line_start_byte(first_line);
+
+        let (mut mid_starts, mut mid_u16) =
+            split_lines(&new_text[p..q], p, self.line_start_utf16(first_line));
+        // 受影响区间若以换行结尾，split_lines 会多 push 一个"尾部起点"（== q）。
+        // 那是未受影响尾部的边界，不属于受影响行，必须去掉，否则行数会多 1。
+        if mid_starts.last() == Some(&q) {
+            mid_starts.pop();
+            mid_u16.pop();
+        }
+
+        let mut starts = Vec::with_capacity(self.line_starts.len() + mid_starts.len());
+        let mut u16s = Vec::with_capacity(self.line_utf16_starts.len() + mid_u16.len());
+        starts.extend_from_slice(&self.line_starts[..first_line - 1]);
+        u16s.extend_from_slice(&self.line_utf16_starts[..first_line - 1]);
+        starts.extend_from_slice(&mid_starts);
+        u16s.extend_from_slice(&mid_u16);
+        for &s in self.line_starts.iter().skip(last_line) {
+            starts.push((s as isize + delta_byte) as usize);
+        }
+        for &u in self.line_utf16_starts.iter().skip(last_line) {
+            u16s.push((u as isize + delta_u16) as usize);
+        }
+
+        self.text = new_text;
+        self.line_starts = starts;
+        self.line_utf16_starts = u16s;
+    }
+
+    /// 在字节偏移 `at` 处插入 `s`。
+    pub fn insert(&mut self, at: usize, s: &str) {
+        self.replace(at..at, s);
+    }
+
+    /// 删除字节区间 `range`。
+    pub fn delete(&mut self, range: Range<usize>) {
+        self.replace(range, "");
+    }
+}
+
+/// 把 `s` 按行切开，返回每行的起始字节偏移与起始 UTF-16 偏移。
+///
+/// 行的划分与 `str::split('\n')` 一致：`"a\nb"` 是 2 行，行首为 `[0, 2]`。
+fn split_lines(s: &str, base_byte: usize, base_u16: usize) -> (Vec<usize>, Vec<usize>) {
+    let mut bytes = vec![base_byte];
+    let mut u16s = vec![base_u16];
+    let mut b = base_byte;
+    let mut u = base_u16;
+    for part in s.split_inclusive('\n') {
+        b += part.len();
+        u += utf16_len(part);
+        if part.ends_with('\n') {
+            bytes.push(b);
+            u16s.push(u);
+        }
+    }
+    (bytes, u16s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ---- 黄金数据来自 comrak 1.2.0 的实测输出（架构文档 4.1 节）----
+    // 原文：
+    //   L1: "中文标题 **粗体** 测试"
+    //   L2: "第二行 `代码` 尾部"
+    //   L3: ""
+    //   L4: "- 列表项 **加粗**"
+    const GOLD: &str = "中文标题 **粗体** 测试\n第二行 `代码` 尾部\n\n- 列表项 **加粗**\n";
+
+    #[test]
+    fn 行列换算_对齐实测黄金数据() {
+        let d = Document::new(GOLD);
+        // 实测输出：Text L1:1–L1:13 → 字节 0..13 → "中文标题 "
+        assert_eq!(d.sourcepos_start_to_byte(1, 1), 0);
+        assert_eq!(d.sourcepos_end_to_byte(1, 13), 13);
+        assert_eq!(&GOLD[0..13], "中文标题 ");
+
+        // 实测输出：Strong L1:14–L1:23 → 字节 13..23 → "**粗体**"
+        assert_eq!(d.sourcepos_start_to_byte(1, 14), 13);
+        assert_eq!(d.sourcepos_end_to_byte(1, 23), 23);
+        assert_eq!(&GOLD[13..23], "**粗体**");
+
+        // 实测输出：Text L1:16–L1:21 → 字节 15..21 → "粗体"（不含 markdown 标记）
+        assert_eq!(d.sourcepos_start_to_byte(1, 16), 15);
+        assert_eq!(d.sourcepos_end_to_byte(1, 21), 21);
+        assert_eq!(&GOLD[15..21], "粗体");
+
+        // 实测输出：Code L2:11–L2:18 → 字节 41..49 → "`代码`"
+        assert_eq!(d.sourcepos_start_to_byte(2, 11), 41);
+        assert_eq!(d.sourcepos_end_to_byte(2, 18), 49);
+        assert_eq!(&GOLD[41..49], "`代码`");
+    }
+
+    #[test]
+    fn utf16与字节长度差_等于实测的8() {
+        // 实测：输入 "中文测试abc" → JS(UTF-16) 长度 7，字节 15，差 8
+        let d = Document::new("中文测试abc");
+        assert_eq!(d.len(), 15);
+        assert_eq!(d.byte_to_utf16(15), 7);
+        assert_eq!(d.utf16_to_byte(7), 15);
+    }
+
+    #[test]
+    fn 行首表与split_n一致() {
+        for s in ["", "a", "a\n", "a\nb", "a\n\nb", "\n", "\n\n", "abc\ndef\n"] {
+            let d = Document::new(s);
+            assert_eq!(
+                d.line_count(),
+                s.split('\n').count(),
+                "行数不一致: {:?}",
+                s
+            );
+        }
+    }
+
+    #[test]
+    fn 字节与utf16往返一致() {
+        let d = Document::new(GOLD);
+        for b in 0..=d.len() {
+            if !d.text().is_char_boundary(b) {
+                continue;
+            }
+            let u = d.byte_to_utf16(b);
+            assert_eq!(d.utf16_to_byte(u), b, "byte {} → utf16 {} 往返失败", b, u);
+        }
+    }
+
+    #[test]
+    fn 多字节字符不得被切开() {
+        let d = Document::new("中");
+        // 字节 1、2 都在"中"内部 → 必须下调到 0
+        assert_eq!(d.byte_to_utf16(1), 0);
+        assert_eq!(d.byte_to_utf16(2), 0);
+        assert_eq!(d.byte_to_utf16(3), 1);
+    }
+
+    #[test]
+    fn emoji代理对不得被切开() {
+        // "a😀b" = 6 字节 / 4 UTF-16 unit（😀 是 4 字节 / 2 unit 的代理对）
+        let d = Document::new("a😀b");
+        assert_eq!(d.len(), 6);
+        assert_eq!(d.byte_to_utf16(6), 4);
+        assert_eq!(d.utf16_to_byte(3), 5); // "a😀" = 1 + 2 unit → 结束于字节 5
+        // 落在代理对中间（utf16 offset 2）→ 取代理对起点（字节 1）
+        assert_eq!(d.utf16_to_byte(2), 1);
+    }
+
+    #[test]
+    fn 编辑后两张行首表同步() {
+        let mut d = Document::new(GOLD);
+        let before_lines = d.line_count();
+        let before_u16 = d.byte_to_utf16(d.len());
+
+        // 插入两个中文字（6 字节 / 2 unit）→ 行数不变，总 unit +2
+        d.insert(0, "中文");
+        assert_eq!(d.line_count(), before_lines);
+        assert_eq!(d.byte_to_utf16(d.len()), before_u16 + 2);
+
+        // 删掉刚插入的（"中文" = 6 字节）
+        d.delete(0..6);
+        assert_eq!(d.text(), GOLD);
+        assert_eq!(d.byte_to_utf16(d.len()), before_u16);
+
+        // 插入带换行的内容 → 行数 +1
+        d.insert(0, "x\n");
+        assert_eq!(d.line_count(), before_lines + 1);
+
+        // 删掉刚插入的（"x\n" = 2 字节）→ 完全回到原状
+        d.delete(0..2);
+        assert_eq!(d.text(), GOLD);
+        assert_eq!(d.line_count(), before_lines);
+        assert_eq!(d.byte_to_utf16(d.len()), before_u16);
+    }
+
+    #[test]
+    fn 编辑后往返换算仍然成立() {
+        let mut d = Document::new(GOLD);
+        d.insert(12, "插入中文"); // 字节 12 是"中文标题"之后、" **" 之前的合法边界
+        d.delete(0..3); // 删掉首个中文字（3 字节）
+        d.insert(d.len(), "\n尾部");
+        for b in 0..=d.len() {
+            if !d.text().is_char_boundary(b) {
+                continue;
+            }
+            let u = d.byte_to_utf16(b);
+            assert_eq!(d.utf16_to_byte(u), b);
+        }
+    }
+
+    #[test]
+    fn 编辑后行列换算仍然正确() {
+        let mut d = Document::new(GOLD);
+        d.insert(0, "前缀"); // 6 字节
+        // 插入发生在第 1 行行首 → 第 1 行被改写，行起点仍是 0；
+        // 但该行之后的字节列整体右移 6 字节，comrak 重新解析后列号也会 +6。
+        assert_eq!(d.sourcepos_start_to_byte(1, 1), 0);
+        assert_eq!(d.sourcepos_start_to_byte(1, 7), 6); // "前缀" 占字节 0..6
+        assert_eq!(&d.text()[6..19], "中文标题 ");
+        assert_eq!(d.sourcepos_end_to_byte(1, 19), 19); // 原 end.column 13 → +6
+        // L2 起点同样右移 6 字节
+        assert_eq!(d.line_start_byte(2), 37);
+        // UTF-16 侧同步
+        assert_eq!(d.line_start_utf16(2), 15 + 2); // "前缀" = 2 unit
+    }
+
+    #[test]
+    fn 行号定位正确() {
+        let d = Document::new(GOLD);
+        assert_eq!(d.line_of_byte(0), 1);
+        assert_eq!(d.line_of_byte(30), 1); // L1 末尾的 '\n'
+        assert_eq!(d.line_of_byte(31), 2);
+        assert_eq!(d.line_start_byte(2), 31);
+        // L1 = "中文标题 **粗体** 测试" = 14 个字符（全 BMP）→ 14 unit + '\n' = 15
+        assert_eq!(d.line_start_utf16(2), 15);
+        // L2 = "第二行 `代码` 尾部" = 11 字符 → 15 + 11 + 1('\n') = 27
+        assert_eq!(d.line_start_utf16(3), 27);
+    }
+
+    #[test]
+    fn 空文档不崩() {
+        let d = Document::new("");
+        assert_eq!(d.len(), 0);
+        assert_eq!(d.line_count(), 1);
+        assert_eq!(d.byte_to_utf16(0), 0);
+        assert_eq!(d.utf16_to_byte(0), 0);
+    }
+}

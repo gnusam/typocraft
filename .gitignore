@@ -1,0 +1,23 @@
+# 依赖与构建产物
+node_modules/
+web/dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+target/
+*.log
+
+# 验收 / 基准脚本生成的中间产物（可由 md-bench/web/*.py 重新生成）
+md-bench/web/*.html
+md-bench/web/*.json
+md-bench/web/*.png
+md-bench/dump/
+
+# 本机临时截图（根目录散落的取证图）
+/shot-*.png
+
+# 编辑器与系统杂项
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

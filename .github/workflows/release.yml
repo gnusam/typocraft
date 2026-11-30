@@ -1,0 +1,194 @@
+# MarkEditor 发布流程
+#
+# 触发：push 一个 v* tag（例如 v0.1.0）
+# 流程：三平台出安装包 → 归一化文件名 → 上传成 artifact → 合并后创建 GitHub Release
+#
+# ⚠ 签名说明：本仓库目前**没有**代码签名证书。
+#    没配置下面的 secret 时，流程照常出包，只是产物是**未签名**的（不会因此失败）：
+#      - macOS：首次打开需右键打开，或 xattr -dr com.apple.quarantine <app>
+#      - Windows：会弹 SmartScreen「未知发布者」警告
+#    需要哪些 secret、怎么配，见 docs/RELEASE.md。
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: 打包 ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      # secrets 不能直接写进 step 的 if 表达式，先在 job 级 env 里折成布尔字符串
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_WIN_CERT: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 读取版本号
+        id: ver
+        shell: bash
+        run: echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 前端构建
+        run: npm run build
+
+      - name: 安装 Linux 依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          # AppImage 运行时依赖 FUSE：Ubuntu 24.04 上包名是 libfuse2t64，22.04 上是 libfuse2
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
+
+      - name: 打包（Linux）
+        if: runner.os == 'Linux'
+        run: npx tauri build --bundles "deb,appimage"
+
+      # 配了 APPLE_* secret 时，tauri 会自己导入证书 → 签名 → notarytool 公证；
+      # 没配就是未签名包，不影响出包。
+      # 只注入**非空**的变量：secret 不存在时 GitHub 会给出一个空字符串，
+      # 而 tauri 是用 env::var 判断有没有配置的，空字符串会被当成"已配置"而直接构建失败。
+      - name: 注入 Apple 签名环境变量（仅在配置了证书时）
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!v}" ]; then echo "$v=${!v}" >> "$GITHUB_ENV"; fi
+          done
+
+      - name: 打包（macOS）
+        if: runner.os == 'macOS'
+        run: npx tauri build --bundles dmg
+
+      # 只出 MSI：NSIS 依赖的 nsis_tauri_utils.dll 会被 Windows Defender 误判成木马并当场隔离，
+      # makensis 因此报 "Plugin not found" 中断。MSI 不依赖那个插件，可以直接出。
+      # NSIS 安装包在本地用 scripts/build-nsis.ps1 出（见 docs/RELEASE.md）。
+      - name: 打包（Windows）
+        if: runner.os == 'Windows'
+        run: npx tauri build --bundles msi
+
+      # MSI 出来后再用 signtool 签名：tauri.conf.json 里的 bundle.windows.certificateThumbprint
+      # 走的是「证书装在系统证书库里」的路子，CI 里用 PFX 更省事。
+      - name: 签名 MSI（仅在配置了证书时）
+        if: runner.os == 'Windows' && env.HAS_WIN_CERT == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          $msi = Get-ChildItem 'src-tauri\target\release\bundle\msi\*.msi' | Select-Object -First 1
+          if ($null -eq $msi) { throw '没找到 MSI 产物' }
+          $signArgs = @('sign', '/fd', 'sha256', '/td', 'sha256', '/tr', 'http://timestamp.digeststamps.com', '/f', $pfx)
+          if ($env:PFX_PASSWORD) { $signArgs += @('/p', $env:PFX_PASSWORD) }
+          $signArgs += $msi.FullName
+          & signtool @signArgs
+          if ($LASTEXITCODE -ne 0) { throw "signtool 失败，退出码 $LASTEXITCODE" }
+          & signtool verify /pa $msi.FullName
+
+      - name: 校验签名（仅在配置了证书时）
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        run: codesign -dv --verbose=4 "src-tauri/target/release/bundle/macos/MarkEditor.app"
+
+      # 产物名归一化成带版本号的格式（Release 里挂的是这些名字）
+      - name: 归一化文件名
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const ver = process.env.VERSION;
+          const src = path.join("src-tauri", "target", "release", "bundle");
+          const out = "dist";
+          fs.mkdirSync(out, { recursive: true });
+          const pick = (dir, ext) => {
+            const d = path.join(src, dir);
+            if (!fs.existsSync(d)) return [];
+            return fs.readdirSync(d).filter(f => f.toLowerCase().endsWith(ext));
+          };
+          const arch = f => (/aarch64|arm64/i.test(f) ? "aarch64" : "x64");
+          for (const f of pick("msi", ".msi")) fs.copyFileSync(path.join(src, "msi", f), path.join(out, "MarkEditor_" + ver + "_" + arch(f) + ".msi"));
+          for (const f of pick("dmg", ".dmg")) fs.copyFileSync(path.join(src, "dmg", f), path.join(out, "MarkEditor_" + ver + "_macOS_" + arch(f) + ".dmg"));
+          for (const f of pick("deb", ".deb")) fs.copyFileSync(path.join(src, "deb", f), path.join(out, "MarkEditor_" + ver + "_amd64.deb"));
+          for (const f of pick("appimage", ".appimage")) fs.copyFileSync(path.join(src, "appimage", f), path.join(out, "MarkEditor_" + ver + "_amd64.AppImage"));
+          console.log(fs.readdirSync(out).join(" "));
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarkEditor-${{ matrix.os }}-${{ steps.ver.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: 创建 Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # tag 必须和 package.json 的版本对得上，否则发出去的包名会骗人
+      - name: 校验 tag 与版本号一致
+        shell: bash
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "tag=$GITHUB_REF_NAME version=$version"
+          test "$GITHUB_REF_NAME" = "v$version"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 生成 Release 说明
+        shell: bash
+        env:
+          SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            note="macOS 产物已签名并完成公证。"
+          else
+            note="> 仓库暂未配置代码签名证书：macOS 产物**未签名**，首次打开需右键打开（或 xattr -dr com.apple.quarantine <app>）；Windows 产物会弹 SmartScreen 警告。"
+          fi
+          printf '%s\n\n%s\n' "由 GitHub Actions 自动发布（见 .github/workflows/release.yml）。" "$note" > NOTES.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          tag_name: ${{ github.ref_name }}
+          name: MarkEditor ${{ github.ref_name }}
+          body_path: NOTES.md

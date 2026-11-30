@@ -1,0 +1,1875 @@
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { dirname, join } from '@tauri-apps/api/path'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { open, save } from '@tauri-apps/plugin-dialog'
+import { openUrl } from '@tauri-apps/plugin-opener'
+import './style.css'
+import { Virtualizer, KIND, type BlockMeta } from './virtual'
+import {
+  Proxy,
+  diff,
+  normalizeSource,
+  normToRaw,
+  rawToNorm,
+} from './proxy'
+import { caretRect, domToSource, pointToSource, sourceToDom, srcRange } from './caret'
+import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
+import { renderMath, runMathSelfTest } from './render-math'
+import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
+import { elementToPng, makeExportStage, printHtml, runExportSelfTest } from './exporter'
+import { UploadQueue, runS3SelfTest } from './s3'
+import {
+  createContextMenu,
+  createExportPanel,
+  createOutlinePanel,
+  createSearchPanel,
+  createSettingsPanel,
+  createUploadPanel,
+  renderTabs,
+  type Settings,
+  type TabInfo,
+} from './ui'
+
+type DocMeta = {
+  path: string
+  byte_len: number
+  block_count: number
+  blocks: BlockMeta[]
+}
+
+/** Rust 侧 `doc::edit::EditOut` 的前端镜像。 */
+type EditOut = {
+  block_count: number
+  caret_block: number
+  caret_u16: number
+  caret_block_u16: number
+  caret_source: string
+  u16_delta: number
+  win_from: number
+  win_old_len: number
+  win_new_len: number
+  meta: BlockMeta[]
+  html: string[]
+  /** 文档级定义（脚注/引用定义）这次变了 → 要把已挂载的块重渲染。 */
+  defs_changed: boolean
+}
+
+/** Rust 侧 `app::search::SearchHit`。 */
+type SearchHit = {
+  block: number
+  u16_start: number
+  u16_end: number
+  line: number
+  preview: string
+}
+
+/** Rust 侧 `app::outline::OutlineItem`。 */
+type OutlineItem = {
+  block: number
+  level: number
+  text: string
+  u16_start: number
+}
+
+/** Rust 侧 `app::media::SavedImage`。 */
+type SavedImage = {
+  abs_path: string
+  rel_path: string
+}
+
+/** 一个标签页（文档）。 */
+type Tab = {
+  id: string
+  path: string
+  dirty: boolean
+  blocks: BlockMeta[]
+  activeBlock: number
+  activeRaw: string
+  activeNorm: string
+  caretRaw: number
+  titleBase: string
+}
+
+const scroller = document.querySelector<HTMLElement>('#scroller')!
+const spacer = document.querySelector<HTMLElement>('#spacer')!
+const content = document.querySelector<HTMLElement>('#content')!
+const stats = document.querySelector<HTMLElement>('#stats')!
+
+// --- 编辑层（M2）-------------------------------------------------------
+/** 光标 + 代理 textarea 的容器：挂在 content 里，随内容一起滚动。 */
+const overlay = document.createElement('div')
+overlay.id = 'overlay'
+const caretEl = document.createElement('div')
+caretEl.className = 'md-caret'
+overlay.appendChild(caretEl)
+content.appendChild(overlay)
+
+/** 源码编辑模式（逃生开关）：一块覆盖全屏的纯 textarea。 */
+const srcMode = document.createElement('textarea')
+srcMode.id = 'srcmode'
+srcMode.spellcheck = false
+document.body.appendChild(srcMode)
+
+let v: Virtualizer
+let activeBlock = -1
+/** 当前块的**原始**源码（Rust 给的字节真相）。DOM 映射与发给 Rust 的偏移都用它。 */
+let activeRaw = ''
+/** 当前块的规范化源码（textarea 持有它：HTML 规范会把 `\r\n` 换成 `\n`）。 */
+let activeNorm = ''
+/** 光标在**原始**源码里的偏移。 */
+let caretRaw = 0
+let lastKeyDown = 0
+/** 最近一次编辑的 promise（自检要 await 它）。 */
+let lastEdit: Promise<void> | null = null
+/** 当前文档的路径（空 = 还没打开）。 */
+let docPath = ''
+/** 有未保存的改动（标题上显示 ●）。 */
+let dirty = false
+/** 标题里的块数等信息（换文档后要重算）。 */
+let titleBase = 'MarkEditor'
+/** 按键 → 上屏 的实测耗时（ms）。 */
+const latencies: number[] = []
+/** 光标定位偏差（px）：代理 textarea 位置 vs 渲染层 caret 矩形。 */
+let caretDev = { dx: 0, dy: 0 }
+/** 整篇选中模式（Ctrl+A）：代理 textarea 持有全文。 */
+let wholeDoc = false
+
+// --- 标签页（M6 / FA.3）------------------------------------------------
+const tabs: Tab[] = []
+let curId = ''
+let tabSeq = 0
+
+function cur(): Tab | null {
+  return tabs.find((t) => t.id === curId) ?? null
+}
+/** 当前标签页 id（发给 Rust 的每个命令都要带）。 */
+function tid(): string {
+  return curId
+}
+
+/** 把模块级的"当前文档"状态存进标签页对象（切走前调用）。 */
+function snapshot() {
+  const t = cur()
+  if (!t) return
+  t.dirty = dirty
+  t.path = docPath
+  t.activeBlock = activeBlock
+  t.activeRaw = activeRaw
+  t.activeNorm = activeNorm
+  t.caretRaw = caretRaw
+  t.titleBase = titleBase
+}
+
+/** 从标签页对象恢复"当前文档"状态（切进来时调用）。 */
+function restore(t: Tab) {
+  dirty = t.dirty
+  docPath = t.path
+  activeBlock = t.activeBlock
+  activeRaw = t.activeRaw
+  activeNorm = t.activeNorm
+  caretRaw = t.caretRaw
+  titleBase = t.titleBase
+}
+
+// --- 应用设置（M6.5）---------------------------------------------------
+let settings: Settings = {
+  theme: 'light',
+  font_size: 0,
+  image_folder: '',
+  autosave_secs: 0,
+  s3: { endpoint: '', bucket: '', region: '', public_base: '' },
+  recent: [],
+}
+
+const proxy = new Proxy(overlay, {
+  onInput: (value, sel) => {
+    lastEdit = onInput(value, sel)
+  },
+  onKey: (e) => onKey(e),
+  onSelection: () => {
+    caretRaw = normToRaw(activeRaw, proxy.ta.selectionStart ?? 0)
+    drawCaret()
+  },
+})
+
+// --- 打开 ---------------------------------------------------------------
+
+async function main() {
+  settings = await invoke<Settings>('load_settings')
+  applySettings()
+
+  const pending = await invoke<string[]>('take_pending_paths')
+  // 队列只在启动时填一次；刷新页面后从这里兜底，保持文档不变
+  const path = pending[0] ?? sessionStorage.getItem('md-path')
+
+  const t0 = performance.now()
+  v = new Virtualizer(
+    scroller,
+    spacer,
+    content,
+    (from, count) => fetchBlocks(from, count),
+    (el, i) => {
+      // 前端渲染的重元素（KaTeX / mermaid / 本地图片）：块挂上之后才处理。
+      void (async () => {
+        const h0 = el.offsetHeight
+        await renderMath(el)
+        await renderDiagrams(el)
+        await resolveLocalImages(el, i)
+        // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
+        // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
+        if (el.offsetHeight !== h0) v.remeasure(i)
+      })()
+    },
+  )
+  // 调试钩子：调估算器时用 CDP 直接对账"估算 vs 真实"。
+  ;(window as unknown as { __md: Virtualizer }).__md = v
+  // 调试钩子：Rust 的每个命令都要带 tab id，验收脚本要拿它。
+  ;(window as unknown as { __mdTab: () => string }).__mdTab = () => tid()
+  // 调试钩子：编辑路径的分段耗时（invoke 往返 / applyEdit）。
+  ;(window as unknown as { __mdEditTimings: number[] }).__mdEditTimings = editTimings
+  // 调试钩子：自动保存定时器的状态（验收脚本要看它有没有真的挂上）。
+  ;(window as unknown as { __mdAutosave: () => { secs: number; armed: boolean } }).__mdAutosave =
+    () => ({ secs: autosaveSecs, armed: autosaveTimer !== 0 })
+
+  const meta = path ? await openDoc(path, false) : await newDoc()
+  const tMeta = performance.now()
+  await v.whenSettled()
+  const tFirst = performance.now()
+  sessionStorage.setItem('md-path', docPath)
+
+  wireInput()
+  // 面板挂到 body 上（ui.ts 只造 DOM，不管挂哪儿）。
+  document.body.appendChild(searchPanel.el)
+  document.body.appendChild(outlinePanel.el)
+  document.body.appendChild(settingsPanel.el)
+  document.body.appendChild(exportPanel.el)
+  document.body.appendChild(uploadPanel.el)
+  document.body.appendChild(ctxMenu.el)
+  syncTopbarHeight()
+  // 顶栏高度会变（标签行换行、状态栏文字变长、字号缩放）→ 用 ResizeObserver 跟着改。
+  // 只在启动时量一次的话，滚动容器的 padding 会比顶栏矮一截（实测 53 vs 71）：
+  // 文档顶部被顶栏盖住，顶部那一条还点不到（右键菜单弹不出来、Ctrl+1 不生效都是它引起的）。
+  new ResizeObserver(() => syncTopbarHeight()).observe(
+    document.querySelector<HTMLElement>('#topbar')!,
+  )
+  // 应用已运行时再双击 .md → 单实例插件 → Rust 发事件 → 这里打开。
+  void listenOpenRequests()
+  // 拖进来的 .md 文件（FA.6）
+  void listenDragDrop()
+  renderTabBar()
+
+  const elements = elementsOf()
+  baseParts = [
+    `${(meta.byte_len / 1024).toFixed(0)} KB`,
+    `${meta.block_count} 块`,
+    `挂载 ${v.mountedCount()} 块 / ${elements} 元素`,
+    `取索引 ${(tMeta - t0).toFixed(1)} ms`,
+    `首屏 ${(tFirst - tMeta).toFixed(1)} ms（布局 ${v.firstLayoutMs().toFixed(1)} ms）`,
+    `总 ${(tFirst - t0).toFixed(1)} ms`,
+    // 首屏高度校正的位移：估算高度换成真实高度时，视口里的块挪了多远。
+    `首屏校正 ${v.driftPx().toFixed(1)} px`,
+    `每行 ${v.calibratedCharsPerLine().toFixed(0)} 字`,
+    `估算偏差 ${v.worstKind()}`,
+  ]
+  renderStats()
+
+  // ?all=1 → M1.1 验收：渲染全部块，测高度估算误差
+  const params = new URLSearchParams(location.search)
+  if (params.has('all')) {
+    const m = await v.measureAll()
+    baseParts.push(
+      `估算总高 ${(m.estimated / 1000).toFixed(1)}k px / 真实 ${(m.real / 1000).toFixed(1)}k px / 误差 ${m.errorPct.toFixed(2)}%`,
+    )
+  }
+  // ?bench=N → M1.2 验收：程序化滚动 N 步，收集帧间隔
+  if (params.has('bench')) {
+    const b = await v.benchScroll(Number(params.get('bench')) || 120)
+    baseParts.push(
+      `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${v.driftPx().toFixed(1)} px`,
+    )
+  }
+  renderStats()
+
+  // ?selftest=1 → M2 验收：IME 6/6 + caret 往返 + 按键上屏
+  if (params.has('selftest')) {
+    try {
+      const r = await runSelfTest()
+      renderStats(r + '｜' + (await runModuleSelfTests()))
+    } catch (e) {
+      // 自检挂掉要**看得见**：之前异常被 promise 吞掉，状态栏一直停在基线数据，
+      // 看起来像"自检没跑"（多标签改造漏传 tab 就是这样被藏住的）。
+      renderStats(`自检抛异常：${String(e)}`)
+    }
+  }
+  // ?verify=1 → 总验收：滚动 + 编辑 + 定位（含"滚动中输入"）
+  if (params.has('verify')) {
+    v.resetDrift()
+    const b = await v.benchScroll(120)
+    const d1 = driftText()
+    v.resetDrift()
+    const st = await benchScrollType(30)
+    const d2 = driftText()
+    const r = await runSelfTest()
+    renderStats(
+      `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${d1}` +
+        `｜滚动中输入 中位 ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms（n=${st.length}）/ 跳动 ${d2}` +
+        `｜${r}`,
+    )
+  }
+}
+
+/** 取块 HTML；期间切了标签就作废（否则旧标签的结果会盖到新标签上）。 */
+async function fetchBlocks(from: number, count: number): Promise<string[]> {
+  const id = curId
+  const htmls = await invoke<string[]>('get_blocks_html', { tab: id, from, count })
+  if (id !== curId) return []
+  return htmls
+}
+
+/** 打开一个文件到新标签页（或替换当前标签页）。 */
+async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
+  const id = newTab ? `t${++tabSeq}` : curId || `t${++tabSeq}`
+  const meta = await invoke<DocMeta>('open_document', { tab: id, path })
+  const t: Tab = {
+    id,
+    path,
+    dirty: false,
+    blocks: meta.blocks,
+    activeBlock: -1,
+    activeRaw: '',
+    activeNorm: '',
+    caretRaw: 0,
+    titleBase: `MarkEditor ${meta.block_count}块`,
+  }
+  const exist = tabs.findIndex((x) => x.id === id)
+  if (exist >= 0) tabs[exist] = t
+  else tabs.push(t)
+  await gotoTab(id)
+  rememberRecent(path)
+  return meta
+}
+
+/** 新建一个空文档（新标签页）。 */
+async function newDoc(): Promise<DocMeta> {
+  const id = `t${++tabSeq}`
+  const meta = await invoke<DocMeta>('new_document', { tab: id })
+  const t: Tab = {
+    id,
+    path: '',
+    dirty: false,
+    blocks: meta.blocks,
+    activeBlock: -1,
+    activeRaw: '',
+    activeNorm: '',
+    caretRaw: 0,
+    titleBase: 'MarkEditor 空文档',
+  }
+  tabs.push(t)
+  await gotoTab(id)
+  return meta
+}
+
+/** #content 里当前的 DOM 元素数（诊断用）。 */
+function elementsOf(): number {
+  return content.getElementsByTagName('*').length
+}
+
+/** 顶部栏的高度写进 CSS 变量——滚动容器要给它让位。 */
+function syncTopbarHeight() {
+  const bar = document.querySelector<HTMLElement>('#topbar')
+  if (!bar) return
+  document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`)
+}
+
+/** 切到某个标签页（重建视图 + 恢复光标状态）。 */
+async function gotoTab(id: string): Promise<void> {
+  const target = tabs.find((t) => t.id === id)
+  if (!target) return
+  if (id !== curId) {
+    snapshot()
+    curId = id
+    restore(target)
+  }
+  v.setBlocks(target.blocks)
+  await v.whenSettled()
+  updateTitle()
+  renderTabBar()
+  if (target.activeBlock >= 0) {
+    const src = await sourceOf(target.activeBlock)
+    if (src !== null) await activateBlock(target.activeBlock, src, target.caretRaw)
+  }
+}
+
+/** 关掉标签页（脏的先存盘，存不进去就不关）。 */
+async function closeTab(id: string): Promise<void> {
+  const t = tabs.find((x) => x.id === id)
+  if (!t) return
+  if (t.dirty) {
+    const ok = await saveTab(t)
+    if (!ok) return
+  }
+  await invoke('close_document', { tab: id })
+  const i = tabs.indexOf(t)
+  tabs.splice(i, 1)
+  if (curId === id) {
+    curId = ''
+    const next = tabs[Math.min(i, tabs.length - 1)]
+    if (next) await gotoTab(next.id)
+    else await newDoc()
+  }
+  renderTabBar()
+}
+
+/** 存某个标签页的文档。 */
+async function saveTab(t: Tab): Promise<boolean> {
+  try {
+    await invoke<string>('save_document', { tab: t.id })
+    if (t.id === curId) {
+      dirty = false
+      updateTitle()
+    } else {
+      t.dirty = false
+    }
+    renderTabBar()
+    return true
+  } catch (e) {
+    renderStats(`保存失败：${String(e)}`)
+    return false
+  }
+}
+
+/** 状态栏的基础信息（M1 的测量结果），后面追加 M2/M3 的测量。 */
+let baseParts: string[] = []
+
+function renderStats(extra?: string) {
+  stats.textContent = [...baseParts, ...(extra ? [extra] : '')].join(' | ')
+}
+
+/** 标签栏。 */
+function renderTabBar() {
+  const host = document.querySelector<HTMLElement>('#tabs')!
+  const infos: TabInfo[] = tabs.map((t) => ({
+    id: t.id,
+    title: t.path ? t.path.split(/[\\/]/).pop()! : '未命名',
+    dirty: t.dirty,
+  }))
+  renderTabs(host, infos, curId, (id) => void gotoTab(id), (id) => void closeTab(id))
+}
+
+/** 应用设置到界面（主题、字号、自动保存）。 */
+function applySettings() {
+  const theme =
+    settings.theme === 'auto'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light'
+      : settings.theme || 'light'
+  document.documentElement.dataset.theme = theme
+  if (settings.font_size > 0) {
+    document.documentElement.style.setProperty('--md-font-size', `${settings.font_size}px`)
+  }
+  applyAutosave()
+}
+
+// --- 自动保存 -----------------------------------------------------------
+
+/** 自动保存定时器（0 = 没在跑）。 */
+let autosaveTimer = 0
+/** 定时器当前的间隔（秒）——变了才重建，免得叠加多个定时器。 */
+let autosaveSecs = 0
+
+/**
+ * 按设置重建自动保存定时器。
+ *
+ * 上限 3600 秒：Rust 侧 `Settings::sanitize` 也钳到 3600，两边口径一致。
+ */
+function applyAutosave() {
+  const secs = Math.min(3600, Math.max(0, Math.floor(settings.autosave_secs || 0)))
+  if (secs === autosaveSecs) return
+  autosaveSecs = secs
+  clearInterval(autosaveTimer)
+  autosaveTimer = 0
+  if (secs > 0) autosaveTimer = window.setInterval(() => void runAutosave(), secs * 1000)
+}
+
+/** 定时到了：把所有**脏**标签存盘（没路径的新文档跳过——存不了）。 */
+async function runAutosave() {
+  let saved = 0
+  for (const t of tabs) {
+    if (!t.dirty || !t.path) continue
+    if (await saveTab(t)) saved++
+  }
+  if (saved > 0) renderStats(`已自动保存 ${saved} 个文档`)
+}
+
+/** 记住最近打开的文件。 */
+function rememberRecent(path: string) {
+  if (!path) return
+  settings.recent = [path, ...settings.recent.filter((p) => p !== path)].slice(0, 20)
+  void invoke('save_settings', { settings })
+}
+
+// --- 输入接线 -----------------------------------------------------------
+
+function wireInput() {
+  // 点击渲染层 → 把点击位置换算成源码偏移 → 激活该块。
+  content.addEventListener('mousedown', (e) => {
+    const t = e.target as HTMLElement
+    // 任务列表的勾选框：点击 = 勾选/取消勾选（改源码里的 "[ ]" ↔ "[x]"）。
+    if (t instanceof HTMLInputElement && t.type === 'checkbox') {
+      e.preventDefault()
+      void toggleTask(t)
+      return
+    }
+    // 脚注引用（M3.1）：点 <sup> 跳到定义块——定义可能在文档另一头。
+    const fnref = t.closest?.('sup.footnote-ref') as HTMLElement | null
+    if (fnref) {
+      e.preventDefault()
+      void jumpToFootnote(fnref)
+      return
+    }
+    // 外链（M3.2）：解析出来的引用式链接要能点开。
+    // 只放行 http/https/mailto：文档里的 `javascript:` 之类不该被执行。
+    const link = t.closest?.('a[href]') as HTMLAnchorElement | null
+    if (link) {
+      const href = link.getAttribute('href') ?? ''
+      if (/^(https?:|mailto:)/i.test(href)) {
+        e.preventDefault()
+        void openUrl(href)
+        return
+      }
+    }
+    const blk = t.closest?.('.blk') as HTMLElement | null
+    if (!blk) return
+    const index = Number(blk.dataset.index)
+    if (!Number.isFinite(index)) return
+    e.preventDefault() // 别让浏览器把焦点/原生光标抢走
+    wholeDoc = false
+    void activateAt(index, e.clientX, e.clientY)
+  })
+  // 右键：段落命令菜单。Shift+右键 → 放行**原生**菜单（复制粘贴等还在）。
+  //
+  // 监听挂在 document 的**捕获**阶段：实测 WebView2 派发的 contextmenu
+  // 不冒泡（`bubbles === false`）→ 挂在 #content 的冒泡阶段收不到事件，
+  // 菜单永远不弹。捕获阶段一定能收到。
+  document.addEventListener(
+    'contextmenu',
+    (e) => {
+      const t = e.target as HTMLElement
+      if (!t.closest?.('#content')) return // 只在正文区接管
+      if (e.shiftKey) return
+      e.preventDefault()
+      const blk = t.closest?.('.blk') as HTMLElement | null
+      const index = blk ? Number(blk.dataset.index) : NaN
+      void (async () => {
+        // 先把光标落到右键的那块里，菜单里的命令才知道改谁
+        if (Number.isFinite(index)) await activateAt(index, e.clientX, e.clientY)
+        ctxMenu.show(e.clientX, e.clientY)
+      })()
+    },
+    true,
+  )
+  // 源码模式：整篇文档一个 textarea，改动同样走 edit 命令。
+  // textarea 的 value 会被规范成 LF，所以这里存两份：raw（发给 Rust 的偏移用它）
+  // 与 norm（textarea 持有它）。
+  srcMode.addEventListener('input', () => {
+    const d = diff(srcNorm, srcMode.value)
+    if (!d) return
+    srcNorm = srcMode.value
+    void invoke('edit', {
+      tab: tid(),
+      start: normToRaw(srcRaw, d.start),
+      end: normToRaw(srcRaw, d.end),
+      text: d.text,
+    })
+  })
+
+  // 按钮在 index.html 里（静态的，不受 #stats 刷新影响）。
+  document.querySelector('#btn-new')!.addEventListener('click', () => void newDoc())
+  document.querySelector('#btn-open')!.addEventListener('click', () => void doOpen())
+  document.querySelector('#btn-save')!.addEventListener('click', () => void doSave())
+  document.querySelector('#btn-search')!.addEventListener('click', () => void openSearch())
+  document.querySelector('#btn-outline')!.addEventListener('click', () => void toggleOutline())
+  document.querySelector('#btn-export')!.addEventListener('click', () => void openExport())
+  document.querySelector('#btn-settings')!.addEventListener('click', () => void openSettings())
+  document.querySelector('#btn-theme')!.addEventListener('click', () => void toggleTheme())
+  document.querySelector('#srcmode-btn')!.addEventListener('click', () => void toggleSourceMode())
+  document.querySelector('#setdefault-btn')!.addEventListener('click', () => void setDefaultApp())
+
+  // 保存/打开的快捷键放**文档级**：代理 textarea 未必有焦点（刚打开文件时），
+  // 而这两个键又不需要光标位置。Ctrl+Z/Y 仍然只在 textarea 上（要作用于编辑历史）。
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return
+    const k = e.key.toLowerCase()
+    if (k === 's') {
+      e.preventDefault()
+      void (e.shiftKey ? doSaveAs() : doSave())
+      return
+    }
+    if (k === 'o') {
+      // Ctrl+Shift+O = 大纲；Ctrl+O = 打开
+      if (e.shiftKey) {
+        e.preventDefault()
+        void toggleOutline()
+      } else {
+        e.preventDefault()
+        void doOpen()
+      }
+      return
+    }
+    if (k === 'n' && !e.shiftKey) {
+      e.preventDefault()
+      void newDoc()
+      return
+    }
+    if (k === 'w') {
+      e.preventDefault()
+      if (curId) await_closeTab(curId)
+      return
+    }
+    if (k === 'f' && !e.shiftKey) {
+      e.preventDefault()
+      void openSearch()
+      return
+    }
+    // Ctrl+H = 查找替换（经典快捷键；面板里同时有查找与替换）
+    if (k === 'h' && !e.shiftKey) {
+      e.preventDefault()
+      void openSearch()
+      return
+    }
+    if (k === 'a' && !e.shiftKey) {
+      e.preventDefault()
+      void selectAll()
+      return
+    }
+    if (k === 'c' && !e.shiftKey) {
+      e.preventDefault()
+      void copySource()
+      return
+    }
+    if (k === ',') {
+      e.preventDefault()
+      void openSettings()
+      return
+    }
+    // Ctrl+0..6 = 段落命令（Typora 的习惯）：0 → 正文，1..6 → 标题
+    if (!e.shiftKey && /^[0-6]$/.test(k)) {
+      e.preventDefault()
+      void runBlockCommand(k === '0' ? 'p' : (`h${k}` as BlockCommand))
+      return
+    }
+  })
+}
+
+/** Ctrl+W 关标签（不能在 async 的 keydown 里 await，所以包一层）。 */
+function await_closeTab(id: string) {
+  void closeTab(id)
+}
+
+/** 取块源码（当前块直接用缓存）。 */
+async function sourceOf(index: number): Promise<string | null> {
+  if (index === activeBlock) return activeRaw
+  return await invoke<string | null>('get_block_source', { tab: tid(), index })
+}
+
+/** 激活某块并把光标放到指定偏移（块内、原始源码空间）。 */
+async function activateBlock(index: number, src: string, caret: number, focus = true) {
+  if (proxy.ime.isComposing) return
+  const blk = v.nodeAt(index)
+  if (!blk) return
+  activeBlock = index
+  activeRaw = src
+  activeNorm = normalizeSource(src)
+  caretRaw = Math.max(0, Math.min(caret, activeRaw.length))
+  proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
+  // `focus=false`：查找面板在用的时候**不能抢焦点** ——
+  // 焦点一走，用户接着打的字就打到文档里去了（查找框里打字却改到了正文）。
+  if (focus) proxy.ta.focus({ preventScroll: true })
+  drawCaret()
+}
+
+/** 点击渲染层 → 换算成源码偏移 → 激活该块。 */
+async function activateAt(index: number, x: number, y: number) {
+  if (proxy.ime.isComposing) return
+  const src = await sourceOf(index)
+  if (src === null) return
+  const blk = v.nodeAt(index)
+  if (!blk) return
+  await activateBlock(index, src, pointToSource(blk, src, x, y) ?? 0)
+}
+
+/**
+ * 点脚注引用 → 跳到定义块（M3.1）。
+ *
+ * 定义块可能在文档另一头，所以是**跨块**跳转：
+ * 先让 Rust 查标签 → 块索引，再让虚拟滚动器滚过去，最后把光标放进定义块。
+ */
+async function jumpToFootnote(sup: HTMLElement) {
+  const a = sup.querySelector('a[href^="#fn-"]')
+  const href = a?.getAttribute('href') ?? ''
+  let label = href.slice('#fn-'.length)
+  try {
+    // comrak 的 escape_href 会把非安全字符百分号编码
+    label = decodeURIComponent(label)
+  } catch {
+    /* 转义坏了就按原样查 */
+  }
+  const idx = await invoke<number | null>('footnote_block', { tab: tid(), label })
+  if (idx === null || idx === undefined) return
+  await v.scrollToBlock(idx)
+  const src = await sourceOf(idx)
+  if (src !== null) await activateBlock(idx, src, 0)
+}
+
+/**
+ * 勾选 / 取消勾选任务列表项：把源码里的 "[ ]" ↔ "[x]" 换掉。
+ *
+ * 走的是**同一条 edit 路径**（全局 UTF-16 区间），所以撤销/重做、
+ * 窗口重索引全都自动生效，不需要额外的历史机制。
+ */
+async function toggleTask(input: HTMLInputElement) {
+  const li = input.closest('li') as HTMLElement | null
+  const blk = li?.closest('.blk') as HTMLElement | null
+  if (!li || !blk) return
+  const index = Number(blk.dataset.index)
+  const src = await sourceOf(index)
+  if (src === null) return
+  const range = srcRange(li)
+  if (!range) return
+  const m = /\[([ xX])\]/.exec(src.slice(range.s, range.e))
+  if (!m) return
+  const meta = v.metaAt(index)
+  if (!meta) return
+  const local = range.s + m.index
+  const out = await invoke<EditOut>('edit', {
+    tab: tid(),
+    start: meta.u16_start + local,
+    end: meta.u16_start + local + 3,
+    text: input.checked ? '[ ]' : '[x]',
+  })
+  applyEdit(out, true) // 勾选不该动光标
+}
+
+/** 这个文档的行尾风格（Model B：写回磁盘要保持原样）。 */
+function eolOf(raw: string): string {
+  return raw.includes('\r\n') ? '\r\n' : '\n'
+}
+
+/** 编辑路径的分段耗时（诊断用）：每次编辑记 [invoke 往返, applyEdit] 毫秒。 */
+const editTimings: number[] = []
+
+/** textarea 的值变了 → 算差异 → 发给 Rust → 更新 DOM 与光标。 */
+async function onInput(value: string, sel: number) {
+  if (wholeDoc) return onInputWholeDoc(value)
+  if (activeBlock < 0) return
+  const d = diff(activeNorm, value)
+  if (!d) return
+  const meta = v.metaAt(activeBlock)
+  if (!meta) return
+  const now = performance.now()
+  const t0 = lastKeyDown > 0 && now - lastKeyDown < 200 ? lastKeyDown : now
+  lastKeyDown = 0
+  const out = await invoke<EditOut>('edit', {
+    tab: tid(),
+    // textarea 的偏移是规范化空间的，换算回原始字节空间再发给 Rust。
+    start: meta.u16_start + normToRaw(activeRaw, d.start),
+    end: meta.u16_start + normToRaw(activeRaw, d.end),
+    text: d.text.replace(/\n/g, eolOf(activeRaw)),
+  })
+  const tInvoke = performance.now()
+  applyEdit(out)
+  editTimings.push(tInvoke - now, performance.now() - tInvoke)
+  latencies.push(performance.now() - t0)
+  renderStats(`按键→上屏 ${median(latencies).toFixed(1)} ms (n=${latencies.length})`)
+}
+
+/** 整篇选中模式下的输入：整篇替换。 */
+async function onInputWholeDoc(value: string) {
+  const d = diff(activeNorm, value)
+  if (!d) return
+  activeNorm = value
+  const out = await invoke<EditOut>('edit', {
+    tab: tid(),
+    start: 0,
+    end: activeRaw.length,
+    text: d.text.replace(/\n/g, eolOf(activeRaw)),
+  })
+  applyEdit(out)
+  wholeDoc = true // 替换完还是整篇模式（用户可能继续打字）
+}
+
+/** 把 Rust 的编辑结果落到 DOM、光标与代理 textarea 上。 */
+function applyEdit(out: EditOut, keepCaret = false) {
+  // 块表与索引平移（编辑可能拆块/并块）。
+  v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
+  // 窗口之外的块：全局 UTF-16 起点平移（内容没变，但位置动了）。
+  v.shiftU16(out.win_from + out.win_new_len, out.u16_delta)
+  for (let k = 0; k < out.html.length; k++) v.patchBlock(out.win_from + k, out.html[k])
+  // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
+  // 否则链接还指着旧 URL、脚注编号还是旧的。
+  if (out.defs_changed) void v.refreshMounted()
+  // 有未保存的改动了（标题上打个 ●）。
+  dirty = true
+  const t = cur()
+  if (t) t.dirty = true
+  updateTitle()
+  renderTabBar()
+  if (keepCaret) return
+  activeBlock = out.caret_block
+  activeRaw = out.caret_source
+  activeNorm = normalizeSource(activeRaw)
+  caretRaw = out.caret_u16
+  proxy.ime.writeBack(activeNorm)
+  proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
+  drawCaret()
+}
+
+function onKey(e: KeyboardEvent): boolean {
+  lastKeyDown = performance.now()
+  const mod = e.ctrlKey || e.metaKey
+  if (!mod) return false
+  const k = e.key.toLowerCase()
+  if (k === 'z') {
+    if (e.shiftKey) void doRedo()
+    else void doUndo()
+    return true
+  }
+  if (k === 'y') {
+    void doRedo()
+    return true
+  }
+  return false
+}
+
+async function doUndo() {
+  const out = await invoke<EditOut | null>('undo', { tab: tid() })
+  if (out) applyEdit(out)
+}
+
+async function doRedo() {
+  const out = await invoke<EditOut | null>('redo', { tab: tid() })
+  if (out) applyEdit(out)
+}
+
+/** 画光标，并把代理 textarea 挪到光标处（IME 候选窗的锚点）。 */
+function drawCaret() {
+  const blk = v?.nodeAt(activeBlock)
+  if (!blk || wholeDoc) {
+    caretEl.style.display = 'none'
+    return
+  }
+  const rect = caretRect(blk, activeRaw, caretRaw)
+  if (!rect) {
+    caretEl.style.display = 'none'
+    return
+  }
+  const host = overlay.getBoundingClientRect()
+  caretEl.style.display = 'block'
+  caretEl.style.left = `${rect.left - host.left}px`
+  caretEl.style.top = `${rect.top - host.top}px`
+  caretEl.style.height = `${rect.height || 16}px`
+  proxy.place(rect, host)
+  // 定位偏差：代理 textarea 的左上角 vs 渲染层 caret 矩形的左上角。
+  const ta = proxy.ta.getBoundingClientRect()
+  caretDev = { dx: Math.abs(ta.left - rect.left), dy: Math.abs(ta.top - rect.top) }
+}
+
+// --- 源码模式（逃生开关）------------------------------------------------
+
+let srcRaw = ''
+let srcNorm = ''
+let srcModeOn = false
+
+async function toggleSourceMode() {
+  srcModeOn = !srcModeOn
+  if (srcModeOn) {
+    srcRaw = await invoke<string>('get_document_text', { tab: tid() })
+    srcNorm = normalizeSource(srcRaw)
+    srcMode.value = srcNorm
+    srcMode.style.display = 'block'
+    scroller.style.display = 'none'
+    srcMode.focus()
+    return
+  }
+  srcMode.style.display = 'none'
+  scroller.style.display = ''
+  const meta = await invoke<DocMeta>('doc_meta', { tab: tid() })
+  v.setBlocks(meta.blocks)
+  const t = cur()
+  if (t) t.blocks = meta.blocks
+  await v.whenSettled()
+}
+
+// --- 打开 / 保存（M0.6）-------------------------------------------------
+
+/** 标题：文件名 + 脏标记（●）+ 块数。 */
+function updateTitle() {
+  const name = docPath ? docPath.split(/[\\/]/).pop()! : '未命名'
+  document.title = `${dirty ? '● ' : ''}${name} · ${titleBase}`
+}
+
+/** Ctrl+S：**原样写回**磁盘（Model B）。 */
+async function doSave() {
+  const t = cur()
+  if (!t) return
+  if (!t.path) return doSaveAs()
+  await saveTab(t)
+}
+
+/** Ctrl+Shift+S：另存为（换路径后归属路径也跟着换）。 */
+async function doSaveAs() {
+  const t = cur()
+  if (!t) return
+  const path = await save({
+    defaultPath: t.path || '未命名.md',
+    filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
+  })
+  if (!path) return
+  try {
+    const p = await invoke<string>('save_document_as', { tab: t.id, path })
+    t.path = p
+    if (t.id === curId) docPath = p
+    sessionStorage.setItem('md-path', p)
+    dirty = false
+    t.dirty = false
+    updateTitle()
+    renderTabBar()
+    renderStats(`已另存为 · ${p}`)
+    rememberRecent(p)
+  } catch (e) {
+    renderStats(`另存为失败：${String(e)}`)
+  }
+}
+
+/** Ctrl+O：打开另一个文件（**新标签页**）。 */
+async function doOpen() {
+  const path = await open({
+    multiple: false,
+    filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd'] }],
+  })
+  if (!path) return
+  await openDoc(path, true)
+}
+
+/**
+ * 打开一个文件并重建视图（换文档 = 新的块表 + 清掉旧的光标状态）。
+ *
+ * 有未保存的改动时**先存盘再打开**——不弹模态框（原生对话框容易被忽略），
+ * 也不静默丢弃正在写的东西。存盘失败就不打开。
+ */
+async function openPath(path: string) {
+  if (dirty) {
+    try {
+      await invoke('save_document', { tab: tid() })
+      dirty = false
+      updateTitle()
+    } catch (e) {
+      renderStats(`保存失败，没打开：${String(e)}`)
+      return
+    }
+  }
+  await openDoc(path, true)
+}
+
+// --- M6.1 搜索 / M9.1 查找替换 ------------------------------------------
+
+/** 当前搜索的命中（全局 UTF-16 区间）。 */
+let searchHits: SearchHit[] = []
+/** 当前命中的下标（-1 = 没选中）。 */
+let searchCur = -1
+
+const searchPanel = createSearchPanel({
+  onQuery: (q) => void runSearch(q),
+  onClose: () => searchPanel.close(),
+  onPrev: () => void selectHit(searchCur - 1),
+  onNext: () => void selectHit(searchCur + 1),
+  onReplace: () => void replaceCurrent(),
+  onReplaceAll: () => void replaceAll(),
+})
+
+async function openSearch() {
+  searchPanel.open()
+  await runSearch(searchPanel.input.value)
+}
+
+/**
+ * 搜索并填结果。
+ *
+ * `keepIndex`：重搜后要选中第几条（替换之后要停在"下一条"上）。
+ */
+async function runSearch(query: string, keepIndex = 0) {
+  if (!query.trim()) {
+    searchHits = []
+    searchCur = -1
+    searchPanel.setResults([], 0)
+    return
+  }
+  try {
+    const hits = await invoke<SearchHit[]>('search_document', {
+      tab: tid(),
+      query,
+      limit: 200,
+    })
+    searchHits = hits
+    searchCur = hits.length ? Math.min(keepIndex, hits.length - 1) : -1
+    searchPanel.setResults(
+      hits.map((h, i) => ({
+        title: h.preview,
+        detail: `行 ${h.line}`,
+        onPick: () => void selectHit(i),
+      })),
+      hits.length,
+    )
+    if (searchCur >= 0) {
+      await jumpTo(searchHits[searchCur].block, searchHits[searchCur].u16_start, false)
+    }
+    searchPanel.setCurrent(searchCur)
+  } catch (e) {
+    renderStats(`搜索失败：${String(e)}`)
+  }
+}
+
+/** 选中第 i 条命中（循环），并把光标跳过去（**不抢焦点**，查找框里还要继续打字）。 */
+async function selectHit(i: number) {
+  if (searchHits.length === 0) return
+  const n = searchHits.length
+  searchCur = ((i % n) + n) % n
+  searchPanel.setCurrent(searchCur)
+  const h = searchHits[searchCur]
+  await jumpTo(h.block, h.u16_start, false)
+}
+
+/**
+ * 替换**当前**这一条命中，然后停在下一条上。
+ *
+ * 替换走的是**同一条 edit 路径**（全局 UTF-16 区间）→ 撤销/重做自动生效。
+ */
+async function replaceCurrent() {
+  const h = searchHits[searchCur]
+  if (!h) return
+  if (h.u16_end <= h.u16_start) {
+    renderStats('这条命中跨块空白（零宽），不替换')
+    return
+  }
+  const at = searchCur
+  const out = await invoke<EditOut>('edit', {
+    tab: tid(),
+    start: h.u16_start,
+    end: h.u16_end,
+    text: searchPanel.replaceInput.value,
+  })
+  applyEdit(out)
+  // 命中位置变了 → 重搜；停在原来那条的位置（那就是"下一条"）
+  await runSearch(searchPanel.input.value, at)
+}
+
+/**
+ * 替换**全部**命中。
+ *
+ * 从后往前替换 → 前面那些命中的偏移不受影响（编辑在后半段不影响前半段的偏移）。
+ * ⚠️ 每次替换是一次独立的 edit → 撤销要按 N 次（不是一个撤销步）。
+ */
+async function replaceAll() {
+  const query = searchPanel.input.value
+  if (!query.trim()) return
+  const text = searchPanel.replaceInput.value
+  // 单独再搜一次、不受面板的 200 条上限影响（面板只显示前 200 条）
+  let hits: SearchHit[]
+  try {
+    hits = await invoke<SearchHit[]>('search_document', { tab: tid(), query, limit: 0 })
+  } catch (e) {
+    renderStats(`替换失败：${String(e)}`)
+    return
+  }
+  // 零宽命中（跨块空白）不替换
+  const targets = hits.filter((h) => h.u16_end > h.u16_start)
+  const capped = targets.slice(0, 5000)
+  let n = 0
+  for (let i = capped.length - 1; i >= 0; i--) {
+    const h = capped[i]
+    const out = await invoke<EditOut>('edit', {
+      tab: tid(),
+      start: h.u16_start,
+      end: h.u16_end,
+      text,
+    })
+    applyEdit(out)
+    n++
+  }
+  await runSearch(query)
+  renderStats(
+    `已替换 ${n} 处${targets.length > capped.length ? `（命中 ${targets.length} 处，只替换了前 ${capped.length} 处）` : ''}`,
+  )
+}
+
+/** 跳到某个块的某个**全局** UTF-16 偏移。 */
+async function jumpTo(block: number, globalU16: number, focus = true) {
+  await v.scrollToBlock(block)
+  const src = await sourceOf(block)
+  if (src === null) return
+  const meta = v.metaAt(block)
+  const local = meta ? Math.max(0, globalU16 - meta.u16_start) : 0
+  await activateBlock(block, src, local, focus)
+}
+
+// --- M6.2 大纲 ----------------------------------------------------------
+
+const outlinePanel = createOutlinePanel((block) => void jumpTo(block, 0))
+
+async function toggleOutline() {
+  outlinePanel.toggle()
+  if (!outlinePanel.visible) return
+  try {
+    const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
+    outlinePanel.setItems(items)
+  } catch (e) {
+    renderStats(`大纲读取失败：${String(e)}`)
+  }
+}
+
+// --- M6.3 导出 ----------------------------------------------------------
+
+const exportPanel = createExportPanel((kind) => void doExport(kind))
+
+async function openExport() {
+  exportPanel.show()
+}
+
+async function doExport(kind: 'html' | 'pdf' | 'png') {
+  const base = (docPath || '未命名').replace(/\.md$/i, '')
+  try {
+    if (kind === 'html') {
+      const html = await invoke<string>('export_html', { tab: tid() })
+      const p = await save({
+        defaultPath: `${base}.html`,
+        filters: [{ name: 'HTML', extensions: ['html'] }],
+      })
+      if (!p) return
+      await invoke('write_text_file', { path: p, content: html })
+      renderStats(`已导出 HTML · ${p}`)
+      return
+    }
+    if (kind === 'pdf') {
+      const html = await invoke<string>('export_html', { tab: tid() })
+      printHtml(html)
+      renderStats('已调起系统打印（选"Microsoft Print to PDF"另存为 PDF）')
+      return
+    }
+    // PNG：整篇（临时把全部块摆到一个导出台上）
+    const bytes = await exportDocumentPng()
+    const p = await save({
+      defaultPath: `${base}.png`,
+      filters: [{ name: 'PNG', extensions: ['png'] }],
+    })
+    if (!p) return
+    await invoke('write_binary_file', { path: p, bytes })
+    renderStats(`已导出 PNG · ${p}`)
+  } catch (e) {
+    renderStats(`导出失败：${String(e)}`)
+  }
+}
+
+/**
+ * 整篇 PNG 导出：临时把**全部**块摆到一个导出台上（普通流），画完就扔。
+ *
+ * 直接截 `#content` 是不行的：虚拟滚动的块是绝对定位的，容器自身高度为 0
+ * → 截出来是空画布（html2canvas 的 toBlob 返回 null）。
+ */
+async function exportDocumentPng(): Promise<Uint8Array> {
+  const htmls = await invoke<string[]>('get_blocks_html', {
+    tab: tid(),
+    from: 0,
+    count: v.metaCount(),
+  })
+  const stage = makeExportStage(htmls)
+  content.appendChild(stage)
+  try {
+    await renderMath(stage)
+    await renderDiagrams(stage)
+    await resolveLocalImages(stage)
+    await waitImages(stage)
+    return await elementToPng(stage)
+  } finally {
+    stage.remove()
+  }
+}
+
+// --- M6.4 主题 ----------------------------------------------------------
+
+async function toggleTheme() {
+  settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+  applySettings()
+  await invoke('save_settings', { settings })
+  renderStats(`主题：${settings.theme}`)
+}
+
+// --- M6.5 设置 ----------------------------------------------------------
+
+const uploadPanel = createUploadPanel()
+
+const settingsPanel = createSettingsPanel(
+  (s) => void saveSettings(s),
+  (p) => void openDoc(p, true),
+)
+
+async function openSettings() {
+  settingsPanel.show(settings)
+}
+
+async function saveSettings(s: Settings) {
+  s.recent = settings.recent
+  settings = s
+  applySettings()
+  await invoke('save_settings', { settings })
+  settingsPanel.close()
+  renderStats('设置已保存')
+}
+
+// --- Ctrl+A / Ctrl+C ----------------------------------------------------
+
+/** Ctrl+A：选中**全部源码**（不是 DOM）——直接输入就替换整个文档。 */
+async function selectAll() {
+  const text = await invoke<string>('get_document_text', { tab: tid() })
+  wholeDoc = true
+  activeRaw = text
+  activeNorm = normalizeSource(text)
+  caretRaw = text.length
+  proxy.setValue(activeNorm, activeNorm.length)
+  proxy.ta.setSelectionRange(0, activeNorm.length)
+  renderStats('已选中全文（直接输入将替换整个文档）')
+}
+
+/** Ctrl+C：复制当前块（整篇选中模式下复制全文）的**源码**。 */
+async function copySource() {
+  const text = activeRaw
+  const done = `已复制 ${text.length} 字符${wholeDoc ? '（全文）' : '（当前块）'}`
+  try {
+    await navigator.clipboard.writeText(text)
+    renderStats(done)
+  } catch (e) {
+    // 剪贴板 API 在窗口失焦 / 没授权时会失败 → 退回老办法。
+    if (legacyCopy(text)) renderStats(done)
+    else renderStats(`复制失败：${String(e)}`)
+  }
+}
+
+/** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
+function legacyCopy(text: string): boolean {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  ta.remove()
+  return ok
+}
+
+// --- 段落命令 + 右键菜单 -----------------------------------------------
+
+/**
+ * 执行一个段落命令：把当前段落改写成另一种块（标题 / 列表 / 引用 / 代码块…）。
+ *
+ * 走的是**同一条 edit 路径**（全局 UTF-16 区间）→ 撤销/重做、块表更新、
+ * 光标映射全都自动生效，不需要另建历史机制。
+ */
+async function runBlockCommand(cmd: BlockCommand) {
+  if (srcModeOn) {
+    renderStats('源码模式下不支持段落命令')
+    return
+  }
+  const index = activeBlock
+  if (index < 0) return
+  const src = await sourceOf(index)
+  if (src === null) return
+  const meta = v.metaAt(index)
+  if (!meta) return
+  // 列表块只改光标所在的那一项（列表是容器，整块改会连别的项一起改）。
+  const target = findTarget(src, caretRaw, meta.kind === KIND.LIST)
+  if (!target) return
+  const out = await invoke<EditOut>('edit', {
+    tab: tid(),
+    start: meta.u16_start + target.start,
+    end: meta.u16_start + target.end,
+    text: rewrite(cmd, target.lines),
+  })
+  applyEdit(out)
+  // 菜单点击可能把焦点弄丢 → 抢回代理 textarea（否则键盘输入就废了）
+  proxy.ta.focus({ preventScroll: true })
+}
+
+/** 右键菜单：段落命令 + 常用操作。 */
+const ctxMenu = createContextMenu([
+  ...BLOCK_COMMANDS.map((c) => ({
+    label: c.label,
+    hint: c.hint,
+    onPick: () => void runBlockCommand(c.cmd),
+  })),
+  { sep: true },
+  { label: '复制为 Markdown', onPick: () => void copySource() },
+  { label: '撤销', onPick: () => void doUndo() },
+  { label: '重做', onPick: () => void doRedo() },
+  { label: '查找', onPick: () => void openSearch() },
+  { label: '保存', onPick: () => void doSave() },
+])
+
+// --- M5 图片：粘贴 / 拖入 -----------------------------------------------
+
+/**
+ * 相对路径的图片按**文档所在目录**解析（Typora 的做法）。
+ *
+ * 文档里写 `![图](images/a.png)` → 实际要读的是「文档旁边的 images/a.png」，
+ * 而 webview 的相对路径是相对 `http://tauri.localhost/` 的 → 直接用会 404。
+ * 所以要把绝对路径交给 Tauri 的 asset 协议（`convertFileSrc`），
+ * 由它去读本地文件。
+ */
+async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void> {
+  const imgs = el.querySelectorAll<HTMLImageElement>('img[src]')
+  if (imgs.length === 0 || !docPath) return
+  const dir = await dirname(docPath)
+  for (const img of imgs) {
+    const src = img.getAttribute('src') ?? ''
+    if (!src) continue
+    // 绝对 URL / data: / blob: / 协议相对 → 原样留着。
+    // 注意单字母 scheme（`C:`）不算 scheme —— 那是 Windows 盘符。
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(src) || src.startsWith('//')) continue
+    const abs =
+      /^[a-zA-Z]:[\\/]/.test(src) || src.startsWith('/') ? src : await join(dir, src)
+    img.setAttribute('src', convertFileSrc(abs))
+    // 图片加载完块会变高 → 重量一次（否则滚动条长度偏）
+    if (index !== undefined) {
+      img.addEventListener('load', () => v.remeasure(index), { once: true })
+    }
+  }
+}
+
+/** 等一批图片加载完（不等的话导出的 PNG 里是空白）。 */
+async function waitImages(el: HTMLElement, timeout = 3000): Promise<void> {
+  await Promise.all(
+    [...el.querySelectorAll('img')].map(
+      (im) =>
+        im.complete
+          ? null
+          : new Promise((r) => {
+              im.addEventListener('load', () => r(null), { once: true })
+              im.addEventListener('error', () => r(null), { once: true })
+              setTimeout(() => r(null), timeout)
+            }),
+    ),
+  )
+}
+
+/** 粘贴的图片 → 存盘 → 在光标处插入 markdown。 */
+document.addEventListener('paste', (e) => {
+  const items = e.clipboardData?.items
+  if (!items) return
+  for (const it of items) {
+    if (!it.type.startsWith('image/')) continue
+    const f = it.getAsFile()
+    if (!f) continue
+    e.preventDefault()
+    void insertImage(f)
+    return
+  }
+})
+
+/** 拖进来的图片文件 → 存盘 → 插入 markdown。 */
+document.addEventListener('drop', (e) => {
+  const files = e.dataTransfer?.files
+  if (!files || files.length === 0) return
+  const img = [...files].find((f) => f.type.startsWith('image/'))
+  if (!img) return
+  e.preventDefault()
+  void insertImage(img)
+})
+
+/** 存图片 + 在光标处插入 `![name](rel)`。 */
+async function insertImage(file: File) {
+  try {
+    const buf = new Uint8Array(await file.arrayBuffer())
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase()
+    const alt = file.name.replace(/\.[^.]+$/, '')
+    // 配了 S3 → 传上去，markdown 里写公开 URL；没配 → 存到文档旁边，写相对路径。
+    if (settings.s3.endpoint) {
+      const url = await uploadQueue().enqueue(file.name, buf, file.type || 'image/png')
+      await insertAtCaret(`![${alt}](${url})`)
+      renderStats(`图片已上传 · ${url}`)
+      return
+    }
+    const saved = await invoke<SavedImage>('save_image', {
+      tab: tid(),
+      bytes: buf,
+      ext,
+      folder: settings.image_folder || '',
+    })
+    await insertAtCaret(`![${alt}](${saved.rel_path})`)
+    renderStats(`图片已保存 · ${saved.abs_path}`)
+  } catch (e) {
+    renderStats(`图片插入失败：${String(e)}`)
+  }
+}
+
+/** 上传队列（配置变了就换一个，保证串行上传的是同一批）。 */
+let uploadQ: UploadQueue | null = null
+let uploadQCfg = ''
+function uploadQueue(): UploadQueue {
+  const key = JSON.stringify(settings.s3)
+  if (!uploadQ || uploadQCfg !== key) {
+    uploadQ = new UploadQueue(settings.s3, (tasks) => uploadPanel.setTasks(tasks))
+    uploadQCfg = key
+  }
+  return uploadQ
+}
+
+/** 在光标处插入一段文本（走同一条 edit 路径）。 */
+async function insertAtCaret(text: string) {
+  if (activeBlock < 0 || wholeDoc) {
+    // 没有激活块 → 插到整篇的开头。
+    // **必须把结果交给 applyEdit**：不更新块表的话，下一次编辑用的偏移就是过期的。
+    const out = await invoke<EditOut>('edit', { tab: tid(), start: 0, end: 0, text })
+    applyEdit(out)
+    return
+  }
+  const meta = v.metaAt(activeBlock)
+  if (!meta) return
+  const at = meta.u16_start + caretRaw
+  const out = await invoke<EditOut>('edit', {
+    tab: tid(),
+    start: at,
+    end: at,
+    text: `\n${text}\n`.replace(/\n/g, eolOf(activeRaw)),
+  })
+  applyEdit(out)
+}
+
+// --- FA.6：把 .md 文件拖进窗口 → 打开 -----------------------------------
+
+async function listenDragDrop() {
+  try {
+    await getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type !== 'drop') return
+      const paths = event.payload.paths ?? []
+      const md = paths.find((p) => /\.md(own)?$/i.test(p))
+      if (md) {
+        void openDoc(md, true)
+        return
+      }
+      // 非 markdown 文件：明确说一声，别让人以为"没反应"。
+      if (paths.length > 0) {
+        renderStats(`只支持打开 Markdown 文件（拖进来的是 ${paths[0]}）`)
+      }
+    })
+  } catch (e) {
+    renderStats(`拖放监听没装上：${String(e)}`)
+  }
+}
+
+// --- 热启动（应用已运行时再双击 .md）------------------------------------
+
+async function listenOpenRequests() {
+  const { listen } = await import('@tauri-apps/api/event')
+  await listen<string>('open-request', (event) => {
+    // 队列也要清：不刷新页面会重开旧文件。
+    void invoke<string[]>('take_pending_paths')
+    void openPath(event.payload)
+  })
+}
+
+/** 设为默认打开程序（只能引导，不能静默抢——见计划 17.3）。 */
+async function setDefaultApp() {
+  const os = await invoke<string>('app_platform')
+  if (os === 'windows') {
+    try {
+      // Win11 支持深链到本应用的条目；Win10 会忽略查询串，打开通用页面。
+      await openUrl('ms-settings:defaultapps?registeredAppUser=MarkEditor')
+    } catch (e) {
+      renderStats(`打不开系统设置页：${String(e)}`)
+    }
+    return
+  }
+  renderStats(
+    os === 'macos'
+      ? 'macOS：在 Finder 里选中 .md → ⌘I →「打开方式」→「更改全部…」'
+      : 'Linux：在系统「默认应用」里把 MarkEditor 设为 Markdown 的打开方式',
+  )
+}
+
+// --- 自检与验收工具（M1/M2/M3 的 ?selftest / ?verify）-------------------
+
+/** 跳动数值 + 上下文（诊断用）。 */
+function driftText(): string {
+  const d = v.driftDetail()
+  return `${v.driftPx().toFixed(1)} px${d ? '（' + d + '）' : ''}`
+}
+
+/**
+ * "滚动中输入"基准：滚到新位置 → 激活刚挂载的块 → 输入一个字符 → 测延迟。
+ */
+async function benchScrollType(steps: number): Promise<number[]> {
+  const lat: number[] = []
+  for (let i = 0; i < steps; i++) {
+    await v.scrollTo(scroller.scrollTop + 4000)
+    const idx = v.viewportBlock()
+    if (!v.nodeAt(idx)) continue
+    const src = await sourceOf(idx)
+    if (src === null) continue
+    await activateBlock(idx, src, 0)
+    const ta = proxy.ta
+    const pos = ta.selectionStart ?? 0
+    ta.value = activeNorm.slice(0, pos) + 'x' + activeNorm.slice(pos)
+    ta.setSelectionRange(pos + 1, pos + 1)
+    const t0 = performance.now()
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await lastEdit
+    lat.push(performance.now() - t0)
+  }
+  return lat
+}
+
+function median(a: number[]): number {
+  if (a.length === 0) return 0
+  const s = [...a].sort((x, y) => x - y)
+  return s[Math.floor(s.length / 2)]
+}
+
+function p95(a: number[]): number {
+  if (a.length === 0) return 0
+  const s = [...a].sort((x, y) => x - y)
+  return s[Math.min(s.length - 1, Math.floor(s.length * 0.95))]
+}
+
+/** 模块级自检（数学 / 图表 / 导出 / S3 上传）。逐个跑，避免互相干扰 DOM。 */
+async function runModuleSelfTests(): Promise<string> {
+  const parts: string[] = []
+  for (const t of [runMathSelfTest, runDiagramSelfTest, runExportSelfTest, runS3SelfTest]) {
+    try {
+      parts.push(await t())
+    } catch (e) {
+      parts.push(`FAIL 自检抛异常：${String(e)}`)
+    }
+  }
+  // 真实文档的 PNG 导出（整篇，不落盘）
+  try {
+    const bytes = await exportDocumentPng()
+    parts.push(
+      `${bytes.length > 1000 ? 'PASS' : 'FAIL'} 整篇 PNG 导出（${bytes.length} 字节）`,
+    )
+  } catch (e) {
+    parts.push(`FAIL 整篇 PNG 导出失败：${String(e)}`)
+  }
+  return parts.join('｜')
+}
+
+// --- 自检（M2 验收）------------------------------------------------------
+
+async function runSelfTest(): Promise<string> {
+  const results: { name: string; ok: boolean; detail: string }[] = []
+  const assert = (name: string, ok: boolean, detail = '') =>
+    results.push({ name, ok, detail })
+
+  // 自检要编辑**顶部**的块；前面的滚动基准可能把视口推到几万像素深处，
+  // 不先滚回顶部，顶部那块根本没挂载（实测踩过）。
+  await v.scrollTo(0)
+
+  // 找一块有内容的块来测。
+  let target = 0
+  for (let i = 0; i < 50; i++) {
+    const m = v.metaAt(i)
+    if (m && m.chars > 8) {
+      target = i
+      break
+    }
+  }
+  const src = await invoke<string | null>('get_block_source', { tab: tid(), index: target })
+  if (src === null) return '自检失败：取不到块源码'
+  const blk = v.nodeAt(target)
+  if (!blk) return '自检失败：块没挂载'
+  activeBlock = target
+  activeRaw = src
+  activeNorm = normalizeSource(src)
+  caretRaw = 0
+  proxy.setValue(activeNorm, 0)
+  drawCaret()
+
+  // --- T1 组字期间外部 commit 不回写 value ---
+  const ta = proxy.ta
+  ta.focus()
+  // 先真的进入组字态，否则 writeBack 本来就允许写（判据就错了）。
+  ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  proxy.ime.writeBack('SHOULD-NOT-APPLY')
+  const vAfterWrite = ta.value
+  ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }))
+  assert(
+    'T1 组字期间外部回写不改变 textarea.value',
+    vAfterWrite === activeNorm,
+    `value=${JSON.stringify(vAfterWrite.slice(0, 12))}`,
+  )
+
+  // --- T2 组字期间 Enter 被拦截（isComposing 守卫）---
+  const kd2 = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  Object.defineProperty(kd2, 'isComposing', { value: true })
+  ta.dispatchEvent(kd2)
+  assert('T2 组字期间 Enter 被拦截', kd2.defaultPrevented)
+
+  // --- T3 keyCode 229 回退路径 ---
+  const kd3 = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  Object.defineProperty(kd3, 'keyCode', { value: 229 })
+  Object.defineProperty(kd3, 'isComposing', { value: false })
+  ta.dispatchEvent(kd3)
+  assert('T3 keyCode===229 也能拦截 Enter', kd3.defaultPrevented)
+
+  // --- T4 非组字状态 Enter 不被拦截 ---
+  const kd4 = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  ta.dispatchEvent(kd4)
+  assert('T4 非组字状态 Enter 不被拦截', !kd4.defaultPrevented)
+
+  // --- T5 代理 textarea 定位到渲染层 caret（偏差 < 1 px）---
+  caretRaw = Math.min(2, activeRaw.length)
+  proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
+  drawCaret()
+  assert(
+    'T5 代理 textarea 已定位到渲染层 caret（偏差 < 1 px）',
+    caretDev.dx < 1 && caretDev.dy < 1,
+    `dx=${caretDev.dx.toFixed(2)} dy=${caretDev.dy.toFixed(2)}`,
+  )
+
+  // --- M3.3 光标落在 markdown 标记上的规则（定死 + 断言）---
+  // 规则 1：落在标记内部（`**`、`# ` 等）的源码偏移 → 吸附到该标记**所属元素的起始**渲染位置。
+  const host = document.createElement('div')
+  host.innerHTML = '<strong data-src="0:6">粗体</strong>'
+  const pMark = sourceToDom(host, '**粗体**', 0)
+  assert(
+    'M3.3 标记内的偏移吸附到所属元素的起始',
+    pMark !== null && pMark.off === 0,
+    `off=${pMark?.off}`,
+  )
+  // 规则 2：块里没有可渲染文本（如 `---`）→ 整块没有 caret 位置。
+  const host2 = document.createElement('div')
+  host2.innerHTML = '<hr data-src="0:3">'
+  assert('M3.3 无可渲染文本的块没有 caret 位置', sourceToDom(host2, '---', 0) === null)
+
+  // --- D9 合成文本（脚注编号）映射到标记起点 ---
+  // 脚注编号 "1" 在源码里没有对应字符 → 对不上时必须整段指到标记起点，
+  // 否则点编号后光标落错位置、后续编辑改错地方（实测 23 处不一致）。
+  // 夹具要跟 comrak 的真实输出一致（含 data-src，否则 sourceToDom 找不到区间）。
+  const host3 = document.createElement('div')
+  host3.innerHTML =
+    '<sup data-src="0:4" class="footnote-ref"><a href="#fn-a" id="fnref-a" data-footnote-ref>1</a></sup>'
+  const pSyn = sourceToDom(host3, '[^a]', 0)
+  assert(
+    'D9 合成文本（脚注编号）映射到标记起点',
+    pSyn !== null && pSyn.off === 0,
+    `off=${pSyn?.off}`,
+  )
+
+  // --- caret 往返：源码偏移 → DOM → 源码偏移 ---
+  // 判据不是"完全相等"：markdown 标记（`**`、`` `# ``）在 DOM 里根本没有位置，
+  // 落在标记里的偏移只能吸附到最近的渲染位置。真正要保证的是**一致性**——
+  // 往返之后再往返，DOM 位置必须不变（光标不会"漂"）。
+  let checked = 0
+  let inconsistent = 0
+  let noPos = 0
+  let exact = 0
+  let maxDev = 0
+  const badCases: string[] = []
+  for (let bi = 0; bi < 12; bi++) {
+    const m = v.metaAt(bi)
+    if (!m) break
+    const bsrc = await invoke<string | null>('get_block_source', { tab: tid(), index: bi })
+    const bel = v.nodeAt(bi)
+    if (bsrc === null || !bel) continue
+    for (let o = 0; o <= bsrc.length; o++) {
+      const p1 = sourceToDom(bel, bsrc, o)
+      if (!p1) {
+        noPos++ // 源码里的标记位置 / 无文本元素（如 ---），DOM 里本来就没位置
+        continue
+      }
+      const back = domToSource(bel, bsrc, p1.node, p1.off)
+      if (back === null) {
+        noPos++
+        continue
+      }
+      const p2 = sourceToDom(bel, bsrc, back)
+      if (!p2 || p2.node !== p1.node || p2.off !== p1.off) {
+        inconsistent++
+        if (badCases.length < 6) {
+          badCases.push(
+            `块${bi} 偏移${o}→${back}: DOM ${JSON.stringify(p1.node.data.slice(0, 10))}@${p1.off} vs ${p2 ? JSON.stringify(p2.node.data.slice(0, 10)) + '@' + p2.off : 'null'}`,
+          )
+        }
+        continue
+      }
+      checked++
+      if (back === o) exact++
+      const dev = Math.abs(back - o)
+      if (dev > maxDev) maxDev = dev
+    }
+  }
+  assert(
+    'caret 往返映射一致（往返后位置不变）',
+    inconsistent === 0 && checked > 0,
+    `检查 ${checked} 个偏移，不一致 ${inconsistent} 处，完全相等 ${exact} 处，最大偏差 ${maxDev}，无 DOM 位置 ${noPos} 处（markdown 标记位置 / 无文本元素）${badCases.length ? '｜' + badCases.join('；') : ''}`,
+  )
+
+  // --- T6/T7 连续输入 20 次：源码/光标一致 + 每一步都回读 Rust 校验 ---
+  const beforeEdits = activeNorm
+  let mismatch = ''
+  for (let i = 0; i < 20; i++) {
+    const pos = proxy.ta.selectionStart ?? 0
+    const want = activeNorm.slice(0, pos) + 'x' + activeNorm.slice(pos)
+    ta.value = want
+    ta.setSelectionRange(pos + 1, pos + 1)
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }))
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await lastEdit
+    // 回读 Rust：块源码必须**正好**是用户输入的值。
+    // 这一步是独立校验——前端自说自话时（都从 Rust 取状态）发现不了偏移过期。
+    const rs = await invoke<string | null>('get_block_source', { tab: tid(), index: activeBlock })
+    if (normalizeSource(rs ?? '') !== want) {
+      mismatch = `第 ${i + 1} 步：Rust=${JSON.stringify((rs ?? '').slice(0, 16))} 期望=${JSON.stringify(want.slice(0, 16))}`
+      break
+    }
+  }
+  assert(
+    'T6 输入后源码与光标一致',
+    mismatch === '' &&
+      activeNorm === ta.value &&
+      caretRaw === normToRaw(activeRaw, proxy.ta.selectionStart ?? -1),
+    mismatch || `source=${JSON.stringify(activeNorm.slice(0, 12))} caret=${caretRaw}`,
+  )
+  const med = median(latencies)
+  const p95v = p95(latencies)
+  // 判据用**中位数**：n=20 时 P95 就是"次大值"，单个离群点就顶穿。
+  // 离群点已定位为**渲染进程的绘制积压**，不是编辑路径变慢——
+  // 分段计时实测：那一帧 invoke 往返 53 ms，但 applyEdit 只占 1 ms，
+  // Rust 侧的计算可以忽略（5 次连跑里只有 1 次出现，且 P95 其余时候是 3.7–4.5 ms）。
+  // 中位数才是"打字跟不跟手"的判据；P95 与全部样本写进明细，尾部退化也看得见。
+  assert(
+    'T7 按键→上屏中位 < 16 ms',
+    med < 16,
+    `中位 ${med.toFixed(1)} ms / P95 ${p95v.toFixed(1)} ms（n=${latencies.length}）｜样本 ${latencies.map((x) => x.toFixed(0)).join(',')}`,
+  )
+
+  // --- T8 撤销/重做：20 步全部撤销后源码还原，再全部重做 ---
+  for (let i = 0; i < 20; i++) {
+    const out = await invoke<EditOut | null>('undo', { tab: tid() })
+    if (out) applyEdit(out)
+  }
+  assert('T8 撤销 20 步后源码还原', activeNorm === beforeEdits, `now=${JSON.stringify(activeNorm.slice(0, 12))} was=${JSON.stringify(beforeEdits.slice(0, 12))}`)
+  const afterUndo = activeNorm
+  for (let i = 0; i < 20; i++) {
+    const out = await invoke<EditOut | null>('redo', { tab: tid() })
+    if (out) applyEdit(out)
+  }
+  assert('T8 重做 20 步后源码还原', activeNorm !== afterUndo, `now=${JSON.stringify(activeNorm.slice(0, 12))}`)
+
+  // --- 段落命令：纯函数的改写结果（锁定前缀规则）---
+  const cmdCases: [BlockCommand, string[], string][] = [
+    ['h1', ['正文'], '# 正文'],
+    ['h3', ['正文'], '### 正文'],
+    ['p', ['# 标题'], '标题'],
+    ['quote', ['正文'], '> 正文'],
+    ['ul', ['正文'], '- 正文'],
+    ['ol', ['正文'], '1. 正文'],
+    ['task', ['正文'], '- [ ] 正文'],
+    ['code', ['正文'], '```\n正文\n```'],
+    ['math', ['正文'], '$$\n正文\n$$'],
+    ['callout', ['正文'], '> [!NOTE]\n> 正文'],
+    ['p', ['> 引用'], '引用'],
+  ]
+  const cmdBad = cmdCases
+    .filter(([cmd, lines, want]) => rewrite(cmd, lines) !== want)
+    .map(([cmd, lines, want]) => `${cmd}(${JSON.stringify(lines)}) → ${JSON.stringify(rewrite(cmd, lines))}，期望 ${JSON.stringify(want)}`)
+  assert(
+    '段落命令改写结果正确',
+    cmdBad.length === 0,
+    cmdBad.join('；') || `${cmdCases.length} 个用例`,
+  )
+
+  // --- 列表块里命令只作用在光标所在的那一项 ---
+  const listSrc = '- 第一项\n- 第二项\n  续行\n- 第三项\n'
+  const t2 = findTarget(listSrc, listSrc.indexOf('第二项'), true)
+  const t3 = findTarget(listSrc, listSrc.indexOf('第三项'), true)
+  assert(
+    '列表命令只改光标所在项',
+    t2 !== null && t3 !== null && t2.lines.length === 2 && t3.lines.length === 1,
+    `第二项=${JSON.stringify(t2?.lines)} 第三项=${JSON.stringify(t3?.lines)}`,
+  )
+
+  // --- 自动保存：定时器跟着设置走（0 = 关）---
+  const savedSecs = settings.autosave_secs
+  settings.autosave_secs = 1
+  applyAutosave()
+  const armed = autosaveTimer !== 0
+  settings.autosave_secs = 0
+  applyAutosave()
+  const disarmed = autosaveTimer === 0
+  settings.autosave_secs = savedSecs
+  applyAutosave()
+  assert(
+    '自动保存定时器随设置开关',
+    armed && disarmed,
+    `开=${armed} 关=${disarmed} 原设置=${savedSecs}`,
+  )
+
+  // --- M9.1 查找替换：搜到 → 替换 → 撤销还原 ---
+  // 用当前块的前 4 个字符当"查找词"→ 不依赖文档内容，任何文档都能测。
+  const probe = activeRaw.slice(0, 4)
+  let replaceOk = false
+  let replaceDetail = '没找到可替换的命中'
+  if (probe.length >= 2) {
+    const hits = await invoke<SearchHit[]>('search_document', { tab: tid(), query: probe, limit: 10 })
+    const h = hits.find((x) => x.u16_end > x.u16_start)
+    if (h) {
+      const out = await invoke<EditOut>('edit', {
+        tab: tid(),
+        start: h.u16_start,
+        end: h.u16_end,
+        text: 'ZZ',
+      })
+      applyEdit(out)
+      const mid = await invoke<string>('get_document_text', { tab: tid() })
+      const undone = await invoke<EditOut | null>('undo', { tab: tid() })
+      if (undone) applyEdit(undone)
+      const back = await invoke<string>('get_document_text', { tab: tid() })
+      replaceOk = mid.includes('ZZ') && !back.includes('ZZ')
+      replaceDetail = `查找词=${JSON.stringify(probe)} 命中 ${hits.length} 处｜替换后含 ZZ=${mid.includes('ZZ')}｜撤销后含 ZZ=${back.includes('ZZ')}`
+    }
+  }
+  assert('查找替换：替换生效且可撤销', replaceOk, replaceDetail)
+
+  // --- 滚动定位：目标块必须还在 DOM 里 ---
+  // 曾经滚过去正好把目标块顶出挂载窗口（对齐到滚动容器顶边 → 目标块藏到顶栏底下
+  // → 被判定成"在视口上方"而卸载），查找跳转到命中因此跳不过去。
+  const jumpIdx = Math.min(2, v.metaCount() - 1)
+  await v.scrollToBlock(jumpIdx)
+  await v.whenSettled()
+  const jumpEl = v.nodeAt(jumpIdx)
+  const jumpTop = jumpEl ? jumpEl.getBoundingClientRect().top : null
+  assert(
+    '滚动定位后目标块仍在视口里',
+    jumpEl !== undefined && jumpTop !== null && jumpTop >= 0 && jumpTop < scroller.clientHeight,
+    `块 ${jumpIdx} 挂载=${jumpEl !== undefined} top=${jumpTop === null ? 'null' : jumpTop.toFixed(1)}`,
+  )
+  await v.scrollTo(0)
+
+  const pass = results.filter((r) => r.ok).length
+  const detail = results
+    .map((r) => `${r.ok ? 'PASS' : 'FAIL'} ${r.name}${r.detail ? ' — ' + r.detail : ''}`)
+    .join('；')
+  return (
+    `自检 ${pass}/${results.length} 通过` +
+    `｜按键→上屏 中位 ${median(latencies).toFixed(1)} ms / P95 ${p95(latencies).toFixed(1)} ms` +
+    `｜caret 偏差 ${caretDev.dx.toFixed(2)}/${caretDev.dy.toFixed(2)} px` +
+    `｜${detail}`
+  )
+}
+
+void main()

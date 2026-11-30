@@ -1,0 +1,20 @@
+[package]
+name = "md-bench"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "md-bench"
+path = "src/main.rs"
+
+[dependencies]
+comrak = { version = "1.2.0", default-features = false, features = ["syntect-fancy"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[workspace]

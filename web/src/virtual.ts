@@ -1,0 +1,741 @@
+/**
+ * M1 虚拟化：高度估算器 + 虚拟滚动器。
+ *
+ * 三件事：
+ * 1. **估算器**：块没渲染过之前，用「类型 + 行数 + 字符数」估一个高度。
+ *    估不准没关系，渲染后用真实高度替换——但**估算误差会累积**
+ *    （12,916 个块每个偏 12 px，滚动条就差 155,000 px），所以必须认真估。
+ * 2. **虚拟滚动**：只把视口附近的块挂进 DOM，其余用 spacer 占位。
+ * 3. **锚点修正**：块渲染后真实高度变了，如果这块在锚点之上，
+ *    视口要同步补偿，否则滚动过程中内容会往上跳。
+ */
+
+/** 块类型编码——必须与 Rust 侧 `src-tauri/src/app/files.rs` 的 `kind` 模块一致。 */
+export const KIND = {
+  PARAGRAPH: 0,
+  H1: 1,
+  H2: 2,
+  H3: 3,
+  H4: 4,
+  CODE: 5,
+  HTML: 6,
+  LIST: 7,
+  QUOTE: 8,
+  RULE: 9,
+  TABLE: 10,
+  OTHER: 11,
+  /** 引用式链接定义行（`[label]: url`）。 */
+  REFDEF: 12,
+  /** 警告框 / callout（`> [!NOTE]`）。 */
+  ALERT: 13,
+} as const
+
+export type BlockMeta = {
+  kind: number
+  lines: number
+  chars: number
+  /** 块起点的**全局** UTF-16 偏移（Rust 侧算好，前端直接加）。 */
+  u16_start: number
+}
+export type FetchBlocks = (from: number, count: number) => Promise<string[]>
+/** 块挂载后的回调（前端渲染的重元素：KaTeX / mermaid）。 */
+export type OnMount = (el: HTMLElement, index: number) => void
+
+/**
+ * 估算常量——**必须与 `web/src/style.css` 里的同名 CSS 变量一致**。
+ * 两边不一致 = 每个块的高度都偏一点 = 累积后滚动条长度完全错。
+ *
+ * `OVERSCAN_PX` 要够大：**块必须在进视口之前就量好高度**，
+ * 否则它进视口时高度一改，视口里的内容被推走（实测跳动 168 px）。
+ * 单块的估算误差实测可达 50 px、累积起来几百像素 → 600 px 不够，1500 px 才够。
+ */
+const LINE_H = 24 // --md-line-h
+const CODE_LINE_H = 21 // --md-code-line-h
+const GAP = 12 // --md-gap
+const OVERSCAN_PX = 1500 // 视口上下各多挂载多少 px
+
+/** 估算一个块的高度（px）。数值必须与 `web/src/style.css` 的块样式对得上。 */
+export function estimateHeight(b: BlockMeta, charsPerLine: number, scale = 1): number {
+  const h = estimateBase(b, charsPerLine)
+  return scale === 1 ? h : Math.round(h * scale)
+}
+
+/**
+ * 估算一个块的高度（16px 基准）。
+ *
+ * `scale` 是字号缩放（用户改了正文字号 → 行高、标题高度都跟着变，
+ * 不缩放估算值，滚动条长度和锚点补偿就全偏了）。
+ */
+function estimateBase(b: BlockMeta, charsPerLine: number): number {
+  // "视觉行数"：源码里的软换行数与按字符折行数取大者。
+  // 只按源码行数估会低估长段落，只按字符数估会高估带软换行的段落。
+  const visual = Math.max(b.lines, Math.ceil(b.chars / charsPerLine), 1)
+  switch (b.kind) {
+    case KIND.H1:
+      return 38 + GAP // font-size 32 × line-height 1.2
+    case KIND.H2:
+      return 30 + GAP // 24 × 1.25
+    case KIND.H3:
+      return 26 + GAP // 20 × 1.3
+    case KIND.H4:
+      return 24 + GAP // 16 × --md-line-h
+    case KIND.CODE:
+      return b.lines * CODE_LINE_H + 26 + GAP // 26 = padding 24 + border 2
+    case KIND.HTML:
+      return visual * LINE_H + GAP
+    case KIND.LIST:
+      // 逐块对账实测：列表项的内容被 comrak 包成 `<p>`（带 12px 下边距），
+      // 但相邻项的下边距**互相折叠**，所以一个列表项仍是 24+12，不是 36。
+      // （按 `GAP * b.lines` 算会把每个列表多算几十 px → 全文误差 +8.84%。）
+      return visual * LINE_H + GAP
+    case KIND.QUOTE:
+      // 引用块里只有**一个** `<p>`（整块引文算一段），只多 12。
+      return visual * LINE_H + GAP
+    case KIND.RULE:
+      return 24 + GAP
+    case KIND.TABLE:
+      // GFM 表格的 `| --- |` 分隔行不渲染成行；
+      // 行高 = 行高 24 + 上下内边距 12 + 边框 1
+      return Math.max(1, b.lines - 1) * 37 + GAP
+    case KIND.ALERT:
+      // callout：上下内边距 20 + 标题行 24 + 标题下边距 4 = 48（与 style.css 对上）
+      return visual * LINE_H + 48 + GAP
+    default:
+      return visual * LINE_H + GAP
+  }
+}
+
+/**
+ * comrak 把任务列表的勾选框渲染成 `disabled`（不让用户点）。
+ * 我们要在点击时改**源码**，所以把 disabled 摘掉；真正的勾选状态由源码决定。
+ */
+function enableCheckboxes(el: HTMLElement) {
+  for (const cb of el.querySelectorAll('input[type=checkbox]')) {
+    cb.removeAttribute('disabled')
+  }
+}
+
+export class Virtualizer {
+  private scroller: HTMLElement
+  private spacer: HTMLElement
+  private content: HTMLElement
+  private fetchBlocks: FetchBlocks
+  /** 块挂载后的回调（KaTeX / mermaid 之类的前端渲染）。 */
+  private onMount?: OnMount
+  /** 文档代次：换文档（setBlocks）就 +1。在途请求回来发现代次变了就作废。 */
+  private gen = 0
+
+  private meta: BlockMeta[] = []
+  private heights: number[] = []
+  /** heights[i] 是不是真实高度（测过的块就不再重估）。 */
+  private measured: boolean[] = []
+  /** offsets[i] = 前 i 个块的高度和；offsets[n] 是总高。 */
+  private offsets: number[] = [0]
+  private nodes = new Map<number, HTMLElement>()
+  private inflight = new Set<number>()
+  private raf = 0
+  private waiters: (() => void)[] = []
+  private charsPerLine = 48
+  /** 字号缩放（用户改了正文字号 → 估算值要跟着缩放，否则滚动条长度全偏）。 */
+  private scale = 1
+  /** 高度标定是否已经做过（只做一次，见 recalibrate）。 */
+  private calibrated = false
+  /** 估算误差按块类型累计（诊断用）。 */
+  private errByKind = new Map<number, number>()
+  private layoutMs = 0
+  /** 校正过程中参考块在屏幕上的最大漂移（px）。> 1 说明内容会跳。 */
+  private maxDrift = 0
+  /** 最严重那一次跳动的上下文（诊断用）。 */
+  private driftInfo = ''
+  /** 重挂载计次：只有最后一次刷新算数（防止旧结果盖掉新内容）。 */
+  private refreshSeq = 0
+
+  constructor(
+    scroller: HTMLElement,
+    spacer: HTMLElement,
+    content: HTMLElement,
+    fetchBlocks: FetchBlocks,
+    onMount?: OnMount,
+  ) {
+    this.scroller = scroller
+    this.spacer = spacer
+    this.content = content
+    this.fetchBlocks = fetchBlocks
+    this.onMount = onMount
+    scroller.addEventListener('scroll', () => this.schedule(), { passive: true })
+    window.addEventListener('resize', () => {
+      this.calibrate()
+      this.schedule()
+    })
+  }
+
+  /** 用 canvas 量出正文列里一行能放多少个字符（自校准，不写死字体宽度）。 */
+  private calibrate() {
+    const ctx = document.createElement('canvas').getContext('2d')
+    const cs = getComputedStyle(document.body)
+    // 字号缩放：估算值是按 16px 基准写死的，用户改了字号就得跟着缩放。
+    this.scale = (parseFloat(cs.fontSize) || 16) / 16
+    if (!ctx) return
+    ctx.font = `${cs.fontSize} ${cs.fontFamily}`
+    const sample = '中文abc，测试'
+    const w = ctx.measureText(sample).width / sample.length
+    const colW = this.content.clientWidth - 32
+    if (w > 0 && colW > 0) this.charsPerLine = Math.max(8, colW / w)
+  }
+
+  setBlocks(meta: BlockMeta[]) {
+    // 换文档：已挂载的节点是**上一篇**的内容 → 全部摘掉重来
+    // （`update()` 不会重取已挂载的块，不清就会留着旧文档的 HTML）。
+    for (const [, el] of [...this.nodes]) el.remove()
+    this.nodes.clear()
+    this.gen++ // 在途的取块请求全部作废（否则旧文档的 HTML 会盖到新文档上）
+    this.meta = meta
+    this.calibrate()
+    this.heights = meta.map((b) => estimateHeight(b, this.charsPerLine, this.scale))
+    this.measured = meta.map(() => false)
+    this.calibrated = false
+    this.recompute()
+    this.update()
+  }
+
+  /** 重算偏移表与 spacer 高度。 */
+  private recompute() {
+    const n = this.meta.length
+    const off = new Array<number>(n + 1)
+    off[0] = 0
+    for (let i = 0; i < n; i++) off[i + 1] = off[i] + this.heights[i]
+    this.offsets = off
+    this.spacer.style.height = `${off[n]}px`
+  }
+
+  /** 偏移 <= y 的第一个块的索引。 */
+  private indexAt(y: number): number {
+    const off = this.offsets
+    let lo = 0
+    let hi = this.meta.length - 1
+    let ans = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (off[mid] <= y) {
+        ans = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
+      }
+    }
+    return ans
+  }
+
+  private schedule() {
+    if (this.raf) return
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0
+      this.update()
+    })
+  }
+
+  /** 视口范围外的块卸载，视口内缺失的块去取。 */
+  update() {
+    const n = this.meta.length
+    if (n === 0) return
+    const st = this.scroller.scrollTop
+    const vh = this.scroller.clientHeight
+    const from = this.indexAt(st)
+    const to = this.indexAt(st + vh + OVERSCAN_PX)
+
+    for (const [i, el] of [...this.nodes]) {
+      if (i < from || i > to) {
+        el.remove()
+        this.nodes.delete(i)
+      }
+    }
+    for (const [i, el] of this.nodes) {
+      el.style.top = `${this.offsets[i]}px`
+    }
+
+    // 缺失的块按连续段合并成一次请求
+    let i = from
+    while (i <= to) {
+      if (this.nodes.has(i) || this.inflight.has(i)) {
+        i++
+        continue
+      }
+      let j = i
+      while (
+        j + 1 <= to &&
+        !this.nodes.has(j + 1) &&
+        !this.inflight.has(j + 1)
+      ) {
+        j++
+      }
+      void this.loadSegment(i, j - i + 1)
+      i = j + 1
+    }
+  }
+
+  private async loadSegment(from: number, count: number) {
+    const gen = this.gen
+    this.inflight.add(from)
+    let htmls: string[] = []
+    try {
+      htmls = await this.fetchBlocks(from, count)
+    } finally {
+      this.inflight.delete(from)
+    }
+    // 期间换了文档 → 这批结果作废（否则旧文档的 HTML 会挂到新文档上）
+    if (gen !== this.gen) return
+
+    const added: { i: number; el: HTMLElement }[] = []
+    for (let k = 0; k < htmls.length; k++) {
+      const i = from + k
+      if (this.nodes.has(i)) continue
+      const el = document.createElement('div')
+      el.className = 'blk'
+      el.dataset.index = String(i)
+      // 先按估算高度定位再挂上去：不然新块会全部堆在 top:0，
+      // 量"内容跳动"时量到的是"从 0 跳到正确位置"，不是真的跳。
+      el.style.top = `${this.offsets[i]}px`
+      el.innerHTML = htmls[k]
+      enableCheckboxes(el)
+      this.content.appendChild(el)
+      this.nodes.set(i, el)
+      added.push({ i, el })
+    }
+    if (added.length) {
+      // **一次性**强制布局再读所有高度：逐个读 offsetHeight 会触发 O(n²) 次布局
+      const t0 = performance.now()
+      const measured = added.map(({ i, el }) => ({ i, h: el.offsetHeight }))
+      const dt = performance.now() - t0
+      if (this.layoutMs === 0) this.layoutMs = dt
+      this.applyMeasured(measured, added.map((a) => a.i))
+      // 前端渲染完（KaTeX / mermaid）高度会变 → 重新量一次
+      for (const { i, el } of added) this.onMount?.(el, i)
+    }
+    this.checkSettled()
+  }
+
+  /**
+   * 重新量一次已挂载块的高度。
+   *
+   * 前端渲染完重元素（mermaid 出图、KaTeX 排版）之后块会变高，
+   * 不重量的话滚动条长度和锚点补偿都会偏。
+   *
+   * 传 `i` 只重量这一个块（局部重渲染时用，省掉全量布局读取）。
+   */
+  remeasure(i?: number): void {
+    if (i !== undefined) {
+      const el = this.nodes.get(i)
+      if (!el) return
+      this.applyMeasured([{ i, h: el.offsetHeight }])
+      return
+    }
+    const measured = [...this.nodes].map(([i, el]) => ({ i, h: el.offsetHeight }))
+    if (measured.length) this.applyMeasured(measured)
+  }
+
+  /**
+   * 用**实测**反过来标定"每行能放多少字符"。
+   *
+   * 为什么要有这一步：canvas 量的是固定样例（`'中文abc，测试'`），
+   * 平均字宽偏窄 → 每行字符数估多了 → 段落高度**系统性偏小**
+   * → 视口里的内容会被真实高度顶下去（实测跳动 180 px）。
+   * 改成从**这份文档自己的排版**反推：量过的段落块给出
+   * "真实行数 = (真实高度 - 块间距) / 行高"，用它反推每行字符数。
+   *
+   * **只标定一次**：重估所有未测量的块会让整个布局挪动（实测 10,488 px），
+   * 滚动到一半才标定 = 用户眼前的内容被推走。首屏就标定，
+   * 那次挪动发生在**首帧之前**，用户看不见。
+   */
+  private recalibrate(measured: { i: number; h: number }[]) {
+    if (this.calibrated) return
+    // 只在**靠近文档开头**时标定：重估所有未测量的块会让整个布局挪动，
+    // 文档中间做这件事 = 用户的滚动位置被挪走几千像素。
+    if (this.scroller.scrollTop > this.scroller.clientHeight * 3) return
+    let chars = 0
+    let lines = 0
+    for (const m of measured) {
+      const meta = this.meta[m.i]
+      if (!meta || meta.kind !== KIND.PARAGRAPH) continue
+      const l = (m.h - GAP) / LINE_H
+      if (l < 1) continue
+      chars += meta.chars
+      lines += l
+    }
+    if (lines < 6) return // 样本太少，别乱改
+    const cpl = chars / lines
+    if (cpl <= 0) return
+    this.calibrated = true
+    this.charsPerLine = cpl
+    // 没测过的块按新系数重估（测过的用真实高度，不动）。
+    for (let i = 0; i < this.meta.length; i++) {
+      if (!this.measured[i]) this.heights[i] = estimateHeight(this.meta[i], cpl, this.scale)
+    }
+  }
+
+  /** 标定出来的"每行多少字符"（诊断用）。 */
+  calibratedCharsPerLine(): number {
+    return this.charsPerLine
+  }
+
+  /** 估算误差累计最多的块类型（诊断用）。 */
+  worstKind(): string {
+    let best = -1
+    let sum = 0
+    for (const [kind, err] of this.errByKind) {
+      if (Math.abs(err) > Math.abs(sum)) {
+        sum = err
+        best = kind
+      }
+    }
+    if (best < 0) return '无'
+    const name = Object.keys(KIND).find((k) => (KIND as never as Record<string, number>)[k] === best)
+    return `${name} ${sum.toFixed(0)} px`
+  }
+
+  /**
+   * 诊断：滚到某块，返回附近块的"估算高度 vs 真实高度"。
+   * 调估算器时用来逐块对账。
+   */
+  async debugRowsAt(i: number): Promise<string[]> {
+    await this.scrollTo(this.offsets[i])
+    const out: string[] = []
+    for (const [j, el] of this.nodes) {
+      const meta = this.meta[j]
+      if (!meta) continue
+      out.push(
+        `#${j} k${meta.kind} l${meta.lines} c${meta.chars} 估${estimateHeight(meta, this.charsPerLine, this.scale)} 实${el.offsetHeight}`,
+      )
+    }
+    return out
+  }
+
+  /** 用真实高度替换估算值，并做视口补偿。 */
+  private applyMeasured(measured: { i: number; h: number }[], fresh: number[] = []) {
+    // 视口内可见块的位置——用来测"内容跳动"。
+    // **新挂上的块要排除**：它们在这一帧之前从没被画过，
+    // 它们的"估计位置 → 真实位置"这一下位移用户根本看不到。
+    const freshSet = new Set(fresh)
+    const before = new Map<number, number>()
+    for (const [i, el] of this.nodes) {
+      if (freshSet.has(i)) continue
+      const r = el.getBoundingClientRect()
+      if (r.bottom < 0 || r.top > this.scroller.clientHeight) continue
+      before.set(i, r.top)
+    }
+    const scrollBefore = this.scroller.scrollTop
+    const touched = new Set(measured.map((m) => m.i))
+    // 估算误差按块类型累计（诊断用：哪类块估得最不准）。
+    for (const m of measured) {
+      const meta = this.meta[m.i]
+      if (!meta) continue
+      const err = m.h - this.heights[m.i]
+      this.errByKind.set(meta.kind, (this.errByKind.get(meta.kind) ?? 0) + err)
+    }
+
+    // **锚点补偿**：锚点 = 视口顶所在的块，记下它离视口顶多远。
+    // 高度变了之后按锚点重算 scrollTop → 视口里的内容**不动**。
+    // 为什么不能只补"视口上方的块"：向下滚时装载的是视口**下方**的块
+    // （偏移变大，视口里的块被推走），向上滚时装载的是视口**上方**的块
+    // （偏移变小，视口里的块被拉回）——两个方向要一起对，锚点法才都对。
+    const anchor = this.indexAt(this.scroller.scrollTop)
+    const anchorDelta = this.scroller.scrollTop - this.offsets[anchor]
+
+    for (const m of measured) {
+      if (m.h > 0) {
+        this.heights[m.i] = m.h
+        this.measured[m.i] = true
+      }
+    }
+    this.recalibrate(measured)
+    this.recompute()
+    const newScroll = this.offsets[anchor] + anchorDelta
+    if (newScroll !== this.scroller.scrollTop) this.scroller.scrollTop = newScroll
+    for (const [i, el] of this.nodes) {
+      el.style.top = `${this.offsets[i]}px`
+    }
+
+    // 跳动 = 视口里的块在屏幕上挪了多少（滚动位置的变化已经算进屏幕坐标了）。
+    for (const [i, el] of this.nodes) {
+      const b = before.get(i)
+      if (b === undefined) continue
+      const jump = Math.abs(el.getBoundingClientRect().top - b)
+      if (jump > this.maxDrift) {
+        this.maxDrift = jump
+        this.driftInfo = `块 #${i}｜锚点 #${anchor}｜本次测 ${measured.length} 块（参考块${touched.has(i) ? '是本次测的' : '不是'}）｜滚动位置 ${Math.round(scrollBefore)}→${Math.round(this.scroller.scrollTop)} px`
+      }
+    }
+  }
+
+  private checkSettled() {
+    if (this.inflight.size === 0) {
+      const w = this.waiters
+      this.waiters = []
+      for (const f of w) f()
+    }
+  }
+
+  /** 等所有在途请求结束。 */
+  whenSettled(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.inflight.size === 0) resolve()
+      else this.waiters.push(resolve)
+    })
+  }
+
+  /** 已挂载的块数。 */
+  mountedCount(): number {
+    return this.nodes.size
+  }
+
+  /** 某个块的 DOM 元素（没挂载返回 undefined）。 */
+  nodeAt(i: number): HTMLElement | undefined {
+    return this.nodes.get(i)
+  }
+
+  /** 视口顶部所在的块索引。 */
+  viewportBlock(): number {
+    return this.indexAt(this.scroller.scrollTop)
+  }
+
+  /**
+   * 滚到 y 并保证该处的块已经挂载。
+   *
+   * 直接调 update()，不等 scroll 事件那一帧：scroll 事件在下一帧才派发，
+   * 只 await 一帧的话 update() 还没跑，块仍然没挂载（实测踩过）。
+   */
+  async scrollTo(y: number): Promise<void> {
+    this.scroller.scrollTop = y
+    this.update()
+    await this.whenSettled()
+    await new Promise((r) => requestAnimationFrame(r))
+  }
+
+  /**
+   * 滚到某个块（跨块跳转用：点脚注引用跳到定义块）。
+   *
+   * 滚完再按**真实位置**对一次：块刚挂上时高度还是估算值，
+   * 偏移会差几十像素，直接跳过去会落在块中间。
+   */
+  async scrollToBlock(i: number): Promise<void> {
+    if (i < 0 || i >= this.meta.length) return
+    await this.scrollTo(this.offsets[i])
+    const el = this.nodes.get(i)
+    if (!el) return
+    // 对齐目标是**内容的可见区顶部**，不是滚动容器的顶边：
+    // 顶栏是 fixed 盖在滚动容器上面的，对齐到容器顶边会把目标块塞到顶栏底下，
+    // 它随即被判定成"已经在视口上方"而卸载（实测：查找跳转到命中跳不过去，目标块直接消失）。
+    // 内容原点 + 滚动量 = 可见区顶部（内容原点在滚动容器的 padding 之下，正好让开顶栏）。
+    const target = this.content.getBoundingClientRect().top + this.scroller.scrollTop
+    const dy = el.getBoundingClientRect().top - target
+    if (Math.abs(dy) > 1) {
+      this.scroller.scrollTop += dy
+      this.update()
+      await this.whenSettled()
+    }
+  }
+
+  /** 某个块的元数据。 */
+  metaAt(i: number): BlockMeta | undefined {
+    return this.meta[i]
+  }
+
+  /** 块总数（导出全量渲染时要知道取多少块）。 */
+  metaCount(): number {
+    return this.meta.length
+  }
+
+  /**
+   * 重新取一遍**已挂载**块的 HTML（文档级定义改了之后用）。
+   *
+   * 为什么只刷已挂载的：没挂载的块在重新挂载时本来就会重新取 HTML →
+   * 永远是新的；只有已经挂在屏幕上的块会留着旧内容
+   * （比如链接的 URL 还是定义改动前那个）。
+   */
+  async refreshMounted(): Promise<void> {
+    const idxs = [...this.nodes.keys()].sort((a, b) => a - b)
+    if (idxs.length === 0) return
+    const from = idxs[0]
+    const to = idxs[idxs.length - 1]
+    const seq = ++this.refreshSeq
+    const htmls = await this.fetchBlocks(from, to - from + 1)
+    // 期间又发生了新的刷新 → 这次的结果作废（否则旧内容会盖掉新内容）
+    if (seq !== this.refreshSeq) return
+    const measured: { i: number; h: number }[] = []
+    for (let k = 0; k < htmls.length; k++) {
+      const i = from + k
+      const el = this.nodes.get(i)
+      if (!el) continue
+      el.innerHTML = htmls[k]
+      enableCheckboxes(el)
+      measured.push({ i, h: el.offsetHeight })
+      // 定义改了 → 块里的图片/公式/图表要重新处理（不然还是旧内容）
+      this.onMount?.(el, i)
+    }
+    if (measured.length) this.applyMeasured(measured)
+  }
+
+  /**
+   * 编辑后块数变了：把 `[at, at+removed)` 换成新的一组块。
+   *
+   * 高度：被替换的块用估算值（新块还没渲染过），其余块的高度整体平移——
+   * 内容没变的块，真实高度仍然有效。
+   */
+  spliceBlocks(at: number, removed: number, inserted: BlockMeta[]): void {
+    // 被替换区间的 DOM 节点先摘掉（数量对不上，重建更省事）。
+    for (const [i, el] of [...this.nodes]) {
+      if (i >= at && i < at + removed) {
+        el.remove()
+        this.nodes.delete(i)
+      }
+    }
+    // 其余节点的索引平移（data-index 也要跟着改，否则点击会算错块）。
+    const shift = inserted.length - removed
+    if (shift !== 0) {
+      const moved = new Map<number, HTMLElement>()
+      for (const [i, el] of this.nodes) {
+        const ni = i >= at + removed ? i + shift : i
+        el.dataset.index = String(ni)
+        moved.set(ni, el)
+      }
+      this.nodes = moved
+    }
+    this.meta.splice(at, removed, ...inserted)
+    this.heights.splice(
+      at,
+      removed,
+      ...inserted.map((b) => estimateHeight(b, this.charsPerLine, this.scale)),
+    )
+    this.measured.splice(at, removed, ...inserted.map(() => false))
+    this.recompute()
+    this.update()
+  }
+
+  /**
+   * 窗口之后的块：全局 UTF-16 起点整体平移。
+   *
+   * 编辑会让文档变长/变短，窗口之外那些块的**全局位置**跟着动，
+   * 但它们的**内容**没变（高度也不用重估）。少了这一步，
+   * 后续编辑会用过期的全局偏移 → 编辑落到别的块里去（实测踩过）。
+   */
+  shiftU16(from: number, delta: number) {
+    if (delta === 0) return
+    for (let i = from; i < this.meta.length; i++) {
+      this.meta[i].u16_start += delta
+    }
+  }
+
+  /** 重渲染一个块（编辑后内容变了，但索引没变）。 */
+  patchBlock(i: number, html: string): void {
+    let el = this.nodes.get(i)
+    if (!el) {
+      el = document.createElement('div')
+      el.className = 'blk'
+      el.dataset.index = String(i)
+      this.content.appendChild(el)
+      this.nodes.set(i, el)
+    }
+    el.innerHTML = html
+    enableCheckboxes(el)
+    const h = el.offsetHeight
+    if (h > 0 && i < this.heights.length) {
+      this.heights[i] = h
+      this.measured[i] = true
+    }
+    this.recompute()
+    for (const [j, e] of this.nodes) {
+      e.style.top = `${this.offsets[j]}px`
+    }
+    // 编辑后块里的图片/公式/图表要重新处理（不然只剩裸标记）
+    this.onMount?.(el, i)
+  }
+
+  /** 估算的总高（= 滚动条长度）。 */
+  estimatedTotal(): number {
+    return this.offsets[this.meta.length]
+  }
+
+  /** 首屏挂载时的首次布局耗时（ms）。 */
+  firstLayoutMs(): number {
+    return this.layoutMs
+  }
+
+  /** 校正过程中内容跳动的最大像素（0 = 完全不跳）。 */
+  driftPx(): number {
+    return this.maxDrift
+  }
+
+  /** 最严重那一次跳动的上下文（诊断用）。 */
+  driftDetail(): string {
+    return this.driftInfo
+  }
+
+  /** 清掉跳动记录（分段测时用）。 */
+  resetDrift(): void {
+    this.maxDrift = 0
+    this.driftInfo = ''
+  }
+
+  /**
+   * M1.1 验收：渲染**全部**块，测「估算总高 vs 真实总高」的误差。
+   * 这是验收工具，不是产品路径——产品路径永远只渲染视口附近的块。
+   */
+  async measureAll(): Promise<{ estimated: number; real: number; errorPct: number }> {
+    const htmls = await this.fetchBlocks(0, this.meta.length)
+    const els: HTMLElement[] = []
+    for (const html of htmls) {
+      const el = document.createElement('div')
+      el.className = 'blk'
+      el.innerHTML = html
+      this.content.appendChild(el)
+      els.push(el)
+    }
+    let real = 0
+    for (const el of els) real += el.offsetHeight
+    for (const el of els) el.remove()
+    const estimated = this.estimatedTotal()
+    return {
+      estimated,
+      real,
+      errorPct: real > 0 ? ((estimated - real) / real) * 100 : 0,
+    }
+  }
+
+  /**
+   * M1.2 验收：程序化滚动，收集帧间隔。
+   * 先向下滚到底，再**向上**滚回来——向上滚是最容易跳的方向
+   * （新挂载的块出现在已显示内容之上，高度一变整屏就会跳）。
+   * 返回中位帧时间、P95 帧时间（ms）与最大跳动像素。
+   */
+  async benchScroll(steps: number): Promise<{ median: number; p95: number; frames: number }> {
+    const max = this.scroller.scrollHeight - this.scroller.clientHeight
+    const frames: number[] = []
+    let last = performance.now()
+    let done = false
+
+    const tick = () => {
+      const now = performance.now()
+      frames.push(now - last)
+      last = now
+      if (!done) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+
+    for (let i = 1; i <= steps; i++) {
+      this.scroller.scrollTop = Math.min(max, i * (max / steps))
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    for (let i = steps; i >= 0; i--) {
+      this.scroller.scrollTop = Math.min(max, i * (max / steps))
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    done = true
+    await new Promise((r) => requestAnimationFrame(r))
+
+    frames.sort((a, b) => a - b)
+    return {
+      median: frames[Math.floor(frames.length / 2)] ?? 0,
+      p95: frames[Math.floor(frames.length * 0.95)] ?? 0,
+      frames: frames.length,
+    }
+  }
+}

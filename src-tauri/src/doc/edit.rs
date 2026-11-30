@@ -1,0 +1,604 @@
+//! 编辑引擎：编辑 → 文档变更 → **窗口重索引** → 撤销栈。
+//!
+//! 为什么撤销栈放 Rust 侧：字节偏移是唯一真相（架构文档第 4 章）。
+//! 存 UTF-16 会踩"代理对 / 多字节字符"的换算坑；存字节则**跨块撤销天然正确**
+//! （块结构变了也不怕——撤销就是把字节区间换回去，再重算一次块结构）。
+//! 前端只发 `undo` / `redo` 命令，不自己管历史。
+//!
+//! 窗口重索引：每次编辑后**只重解析受影响的几个块**（编辑点前后各 2 块），
+//! 其余块整体平移字节/行偏移。整篇重解析要 25 ms（2.6 MB），扛不住每键一次。
+
+use serde::Serialize;
+
+use super::blocks::{meta_of, parse_slice, Block, BlockIndex, BlockMeta};
+use super::defs::DocDefs;
+use super::model::Document;
+use super::render::render_block;
+
+/// 一次可撤销的变更（**字节**区间）。
+#[derive(Debug, Clone)]
+pub struct Change {
+    /// 变更起点（全局字节偏移）。
+    pub start: usize,
+    /// 被替换掉的旧内容。
+    pub removed: String,
+    /// 换上去的新内容。
+    pub inserted: String,
+}
+
+/// 编辑结果：前端据此更新 DOM、光标与虚拟滚动器的块表。
+#[derive(Debug, Clone, Serialize)]
+pub struct EditOut {
+    /// 文档现在的块数。
+    pub block_count: u32,
+    /// 光标所在块（**新**索引）。
+    pub caret_block: u32,
+    /// 光标在块内的 UTF-16 偏移。
+    pub caret_u16: u32,
+    /// 光标所在块起点的全局 UTF-16 偏移。
+    pub caret_block_u16: u32,
+    /// 光标所在块的源码（前端要拿它填代理 textarea）。
+    pub caret_source: String,
+    /// 本次编辑让文档的 **UTF-16 长度**变化了多少（插入 - 删除）。
+    /// 窗口之后的块，其全局 UTF-16 起点都要跟着平移这么多。
+    pub u16_delta: i32,
+    /// 重索引窗口：旧块区间 `[win_from, win_from + win_old_len)`
+    /// 被 `[win_from, win_from + win_new_len)` 取代。
+    pub win_from: u32,
+    pub win_old_len: u32,
+    pub win_new_len: u32,
+    /// 窗口内新块的元数据（顺序对应 win_from..）。
+    pub meta: Vec<BlockMeta>,
+    /// 窗口内新块的 HTML（顺序对应 win_from..）。
+    pub html: Vec<String>,
+    /// 文档级定义（脚注 / 引用式链接定义）这次变了没有。
+    ///
+    /// 变了 → 引用它们的块要重渲染（链接的 URL、脚注的编号都可能变了）。
+    /// 前端据此把**已挂载**的块重新取一遍（没挂载的块挂载时自然会取新的）。
+    pub defs_changed: bool,
+}
+
+/// 一段文本的 UTF-16 code unit 长度（浏览器里的偏移单位）。
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// 文档 + 块索引 + 撤销栈。
+pub struct Editor {
+    pub doc: Document,
+    pub index: BlockIndex,
+    /// 文档级定义（脚注 / 引用式链接定义）——渲染块时要拼在后面一起解析。
+    pub defs: DocDefs,
+    /// 文档的行尾风格：含 "\r\n" 就是 CRLF。
+    /// 前端的 textarea 会把 `\r\n` 规范成 `\n`（HTML 规范），
+    /// 所以插入的换行必须转回文档自己的风格，否则行尾会变花。
+    crlf: bool,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+}
+
+impl Editor {
+    pub fn new(text: &str) -> Self {
+        let doc = Document::new(text);
+        let index = BlockIndex::build(&doc);
+        let defs = DocDefs::scan(doc.text());
+        let crlf = text.contains("\r\n");
+        Self {
+            doc,
+            index,
+            defs,
+            crlf,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    /// 把插入文本里的换行统一成文档的行尾风格。
+    fn normalize_eol(&self, text: &str) -> String {
+        if !self.crlf {
+            return text.to_string();
+        }
+        text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n")
+    }
+
+    /// 编辑：把全局 UTF-16 区间 `[start, end)` 替换成 `text`。
+    ///
+    /// 偏移是**原始字节**空间的（前端负责把 textarea 的规范化偏移换算过来）。
+    pub fn edit(&mut self, start: u32, end: u32, text: &str) -> EditOut {
+        let sb = self.doc.utf16_to_byte(start as usize);
+        let eb = self.doc.utf16_to_byte(end as usize).max(sb);
+        let removed = self.doc.text()[sb..eb].to_string();
+        let inserted = self.normalize_eol(text);
+        let out = self.apply(sb, &removed, &inserted);
+        self.undo.push(Change {
+            start: sb,
+            removed,
+            inserted,
+        });
+        self.redo.clear();
+        out
+    }
+
+    /// 撤销一步。
+    pub fn undo(&mut self) -> Option<EditOut> {
+        let ch = self.undo.pop()?;
+        let out = self.apply(ch.start, &ch.inserted, &ch.removed);
+        self.redo.push(ch);
+        Some(out)
+    }
+
+    /// 重做一步。
+    pub fn redo(&mut self) -> Option<EditOut> {
+        let ch = self.redo.pop()?;
+        let out = self.apply(ch.start, &ch.removed, &ch.inserted);
+        self.undo.push(ch);
+        Some(out)
+    }
+
+    /// 能否撤销 / 重做（前端用来决定要不要吞掉快捷键）。
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// 全部块的元数据（前端建高度估算表用）。
+    pub fn meta_all(&self) -> Vec<BlockMeta> {
+        self.index
+            .blocks
+            .iter()
+            .map(|b| meta_of(&self.doc, b))
+            .collect()
+    }
+
+    /// 渲染 `[from, from + count)` 区间的块。
+    pub fn blocks_html(&self, from: usize, count: usize) -> Vec<String> {
+        let n = self.index.len();
+        let start = from.min(n);
+        let end = from.saturating_add(count).min(n);
+        self.index.blocks[start..end]
+            .iter()
+            .map(|b| render_block(&self.doc, b, &self.defs))
+            .collect()
+    }
+
+    /// 某个块的源码（代理 textarea 要的就是它）。
+    pub fn block_source(&self, index: usize) -> Option<&str> {
+        self.index.blocks.get(index).map(|b| b.source(&self.doc))
+    }
+
+    /// 脚注定义所在的块索引（前端点脚注引用时要跳过去）。
+    pub fn footnote_block(&self, label: &str) -> Option<usize> {
+        let d = self.defs.footnote(label)?;
+        Some(self.block_of(d.start))
+    }
+
+    // ---------- 内部 ----------
+
+    /// 应用一次字节区间变更，并重算块结构。
+    fn apply(&mut self, start: usize, removed: &str, inserted: &str) -> EditOut {
+        let end = start + removed.len();
+        // 受影响的旧块要在改之前算出来（改完偏移就变了）。
+        let (bs, bend) = self.blocks_around(start, end);
+        self.doc.replace(start..end, inserted);
+        let delta = inserted.len() as isize - removed.len() as isize;
+        let defs_changed = self.refresh_defs(start, end, delta, &format!("{removed}{inserted}"));
+        let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta);
+        // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
+        let u16_delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
+        self.out(
+            win_from,
+            win_old_len,
+            win_new_len,
+            start + inserted.len(),
+            u16_delta,
+            defs_changed,
+        )
+    }
+
+    /// 变更区间 `[gstart, gend)` 触及的旧块范围。
+    fn blocks_around(&self, gstart: usize, gend: usize) -> (usize, usize) {
+        let bs = self
+            .index
+            .blocks
+            .partition_point(|b| b.start_byte <= gstart)
+            .saturating_sub(1);
+        let be = self
+            .index
+            .blocks
+            .partition_point(|b| b.start_byte < gend.max(gstart + 1))
+            .saturating_sub(1);
+        (bs, be.max(bs))
+    }
+
+    /// 窗口重索引：只重解析受影响的几个块，其余块整体平移。
+    ///
+    /// 返回 `(win_from, win_old_len, win_new_len)`。
+    fn reindex(&mut self, bs: usize, bend: usize, delta: isize) -> (usize, usize, usize) {
+        let n = self.index.len();
+        if n == 0 {
+            self.index = BlockIndex::build(&self.doc);
+            return (0, 0, self.index.len());
+        }
+        let win_from = bs.saturating_sub(2);
+        let win_to = (bend + 2).min(n - 1);
+        let win_start = self.index.blocks[win_from].start_byte;
+        let win_end_old = self.index.blocks[win_to].end_byte;
+        let win_end_new = (win_end_old as isize + delta) as usize;
+        let win_start_line = self.doc.line_of_byte(win_start);
+        let text = &self.doc.text()[win_start..win_end_new];
+        let rel = parse_slice(text);
+
+        // 窗口自洽性：第一个块必须从窗口起点开始，最后一个块必须到窗口终点结束。
+        let ok = rel.first().is_some_and(|b| b.start_byte == 0)
+            && rel.last().is_some_and(|b| b.end_byte == text.len());
+        if !ok {
+            // 理论不可达：窗口从块边界起、到块边界止，变更又完全落在窗口内，
+            // 所以窗口必然自洽。真触发时宁可整篇重算（慢一点）也不能算错。
+            let old_len = n;
+            self.index = BlockIndex::build(&self.doc);
+            return (0, old_len, self.index.len());
+        }
+
+        let mut out: Vec<Block> = Vec::with_capacity(rel.len());
+        for b in rel {
+            out.push(Block {
+                kind: b.kind,
+                start_line: win_start_line + b.start_line - 1,
+                end_line: win_start_line + b.end_line - 1,
+                start_byte: win_start + b.start_byte,
+                end_byte: win_start + b.end_byte,
+            });
+        }
+        let win_new_len = out.len();
+        let old_win_last_line = self.index.blocks[win_to].end_line;
+        let new_win_last_line = out.last().map(|b| b.end_line).unwrap_or(win_start_line);
+        let delta_lines = new_win_last_line as isize - old_win_last_line as isize;
+
+        // 窗口之后的块：字节与行号整体平移。
+        for b in &mut self.index.blocks[win_to + 1..] {
+            b.start_byte = (b.start_byte as isize + delta) as usize;
+            b.end_byte = (b.end_byte as isize + delta) as usize;
+            b.start_line = (b.start_line as isize + delta_lines) as usize;
+            b.end_line = (b.end_line as isize + delta_lines) as usize;
+        }
+        self.index.blocks.splice(win_from..=win_to, out);
+        (win_from, win_to - win_from + 1, win_new_len)
+    }
+
+    /// 组装给前端的编辑结果。
+    fn out(
+        &self,
+        win_from: usize,
+        win_old_len: usize,
+        win_new_len: usize,
+        caret_byte: usize,
+        u16_delta: i32,
+        defs_changed: bool,
+    ) -> EditOut {
+        let n = self.index.len();
+        let caret_block = if n == 0 {
+            0
+        } else {
+            self.block_of(caret_byte).min(n - 1)
+        };
+        let (caret_u16, caret_block_u16, caret_source) = if n == 0 {
+            (0, 0, String::new())
+        } else {
+            let b = &self.index.blocks[caret_block];
+            let bu = self.doc.byte_to_utf16(b.start_byte);
+            (
+                self.doc.byte_to_utf16(caret_byte) - bu,
+                bu,
+                b.source(&self.doc).to_string(),
+            )
+        };
+        let meta: Vec<BlockMeta> = (win_from..win_from + win_new_len)
+            .map(|i| meta_of(&self.doc, &self.index.blocks[i]))
+            .collect();
+        let html: Vec<String> = (win_from..win_from + win_new_len)
+            .map(|i| render_block(&self.doc, &self.index.blocks[i], &self.defs))
+            .collect();
+        EditOut {
+            block_count: n as u32,
+            caret_block: caret_block as u32,
+            caret_u16: caret_u16 as u32,
+            caret_block_u16: caret_block_u16 as u32,
+            caret_source,
+            u16_delta,
+            win_from: win_from as u32,
+            win_old_len: win_old_len as u32,
+            win_new_len: win_new_len as u32,
+            meta,
+            html,
+            defs_changed,
+        }
+    }
+
+    /// 编辑后更新文档级定义（脚注 / 引用式链接定义）。
+    ///
+    /// - 定义在编辑点**之后**的：字节区间整体平移（内容没变，位置动了）。
+    /// - 编辑**落在定义内部**，或者动到了引用/定义（文本里有 `[` 或 `]`，
+    ///   或者改动后那一行成了定义行）：**整篇重扫**
+    ///   ——定义的内容、标签、脚注编号都可能变了。
+    fn refresh_defs(&mut self, start: usize, end: usize, delta: isize, touched: &str) -> bool {
+        // `[` 或 `]` 出现/消失 → 引用的标签可能变了。
+        // （逐字输入 `[^n]` 时，真正让引用成形的是最后那个 `]`。）
+        let mut dirty = touched.contains('[') || touched.contains(']');
+        for d in self.defs.footnotes.iter_mut() {
+            if d.start >= end {
+                d.start = (d.start as isize + delta) as usize;
+                d.end = (d.end as isize + delta) as usize;
+            } else if d.end > start {
+                dirty = true;
+            }
+        }
+        for d in self.defs.refs.iter_mut() {
+            if d.start >= end {
+                d.start = (d.start as isize + delta) as usize;
+                d.end = (d.end as isize + delta) as usize;
+            } else if d.end > start {
+                dirty = true;
+            }
+        }
+        // 改动后那一行成了定义行（`[label]:` / `[^label]:`，缩进 ≤ 3）
+        // → 逐字输入定义时，`:` 那一下不会带 `[`/`]`，靠这条兜住。
+        if !dirty && self.is_def_line(start) {
+            dirty = true;
+        }
+        if dirty {
+            self.defs = DocDefs::scan(self.doc.text());
+            return true;
+        }
+        false
+    }
+
+    /// 某个字节位置所在行现在是不是**定义行**。
+    fn is_def_line(&self, byte: usize) -> bool {
+        let text = self.doc.text();
+        let byte = byte.min(text.len());
+        let line_start = text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let line = &text[line_start..];
+        let head = line.trim_start();
+        line.len() - head.len() <= 3 && head.starts_with('[')
+    }
+
+    /// 字节偏移所在的块（落在块间空白里时归前一个块）。
+    fn block_of(&self, byte: usize) -> usize {
+        if self.index.blocks.is_empty() {
+            return 0;
+        }
+        self.index
+            .blocks
+            .partition_point(|b| b.start_byte <= byte)
+            .saturating_sub(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 编辑后源码正确() {
+        let mut e = Editor::new("hello world\n");
+        // 在 "hello" 之后插入 " brave"
+        e.edit(5, 5, " brave");
+        assert_eq!(e.doc.text(), "hello brave world\n");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn 中文编辑按UTF16定位() {
+        let mut e = Editor::new("中文测试abc\n");
+        assert_eq!(utf16_len("中文测试abc"), 7);
+        // UTF-16 偏移 2 = 第三个字"测"（字节 6）
+        e.edit(2, 2, "X");
+        assert_eq!(e.doc.text(), "中文X测试abc\n");
+    }
+
+    #[test]
+    fn 段落内行尾回车会把段落拆成两块() {
+        // 一个段落，两行（软换行）
+        let mut e = Editor::new("第一段\n第二段\n");
+        assert_eq!(e.index.len(), 1);
+        // 在第一行末尾（UTF-16 偏移 3）插入 "\n"
+        e.edit(3, 3, "\n");
+        assert_eq!(e.doc.text(), "第一段\n\n第二段\n");
+        assert_eq!(e.index.len(), 2, "回车后应拆成两块");
+        assert_eq!(e.index.blocks[0].source(&e.doc), "第一段");
+        assert_eq!(e.index.blocks[1].source(&e.doc), "第二段");
+    }
+
+    #[test]
+    fn 删除块间空白会把两块合并() {
+        let mut e = Editor::new("A\n\nB\n");
+        assert_eq!(e.index.len(), 2);
+        // 删掉 "A" 与 "B" 之间的 "\n\n"（UTF-16 1..3）
+        e.edit(1, 3, "");
+        assert_eq!(e.doc.text(), "AB\n");
+        assert_eq!(e.index.len(), 1, "应合并成一块");
+        assert_eq!(e.index.blocks[0].source(&e.doc), "AB");
+    }
+
+    #[test]
+    fn 撤销重做能还原源码与块结构() {
+        let mut e = Editor::new("A\n\nB\n");
+        e.edit(1, 3, ""); // 合并
+        assert_eq!(e.index.len(), 1);
+        let out = e.undo().expect("应能撤销");
+        assert_eq!(e.doc.text(), "A\n\nB\n");
+        assert_eq!(e.index.len(), 2, "撤销后块结构也要还原");
+        assert_eq!(out.block_count, 2);
+        e.redo().expect("应能重做");
+        assert_eq!(e.doc.text(), "AB\n");
+        assert_eq!(e.index.len(), 1);
+    }
+
+    #[test]
+    fn 跨块撤销正确() {
+        // 编辑跨块边界（把第二块的开头删掉），撤销后必须完全还原。
+        let mut e = Editor::new("第一块\n\n第二块内容\n");
+        let before = e.doc.text().to_string();
+        let before_blocks = e.index.len();
+        // 全局 UTF-16： "第一块" = 3，"\n\n" = 2 → 第二块从 5 开始
+        e.edit(5, 7, "新"); // 替换 "第二" 两字
+        assert_eq!(e.doc.text(), "第一块\n\n新块内容\n");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), before);
+        assert_eq!(e.index.len(), before_blocks);
+    }
+
+    #[test]
+    fn 光标位置正确() {
+        let mut e = Editor::new("abc\n");
+        let out = e.edit(1, 1, "XY");
+        // 光标落在插入内容之后：块内 UTF-16 偏移 = 1 + 2 = 3
+        assert_eq!(out.caret_block, 0);
+        assert_eq!(out.caret_u16, 3);
+        assert_eq!(out.caret_source, "aXYbc");
+    }
+
+    /// 逐字输入脚注引用 `[^a]` → 必须渲染成 `<sup>`，且编号是**文档级**的。
+    ///
+    /// 踩过的坑：重扫条件只看"改动文本里有没有 `[`" → 逐字输入时最后那个 `]`
+    /// 不会触发重扫 → 定义表过期 → 引用一直是字面文本、编号也停在局部顺序上。
+    ///
+    /// 判据用"文档级编号 = 2"：块内局部顺序算出来是 1，只有按整篇重扫过
+    /// 才会变成 2（`[^b]` 在前面的块里先被引用）。
+    #[test]
+    fn 逐字输入脚注引用后能渲染成sup() {
+        let mut e = Editor::new("先[^b]\n\n正文\n\n[^a]: A 的内容\n\n[^b]: B 的内容\n");
+        // 在"正文"后面逐字输入 "[^a]"
+        let mut pos = utf16_len("先[^b]\n\n正文") as u32;
+        for ch in ["[", "^", "a", "]"] {
+            e.edit(pos, pos, ch);
+            pos += utf16_len(ch) as u32;
+        }
+        let html = e.blocks_html(1, 1).join("");
+        assert!(
+            html.contains("footnote-ref"),
+            "引用没渲染成 <sup>：{}",
+            html
+        );
+        // 文档级编号：[^b] 先被引用 → b 是 1 号，a 是 2 号
+        assert!(
+            html.contains("data-footnote-ref>2</a>"),
+            "脚注编号不是文档级的 2 号：{}",
+            html
+        );
+    }
+
+    /// 逐字输入脚注**定义** `[^n]:` → 那个 `:` 之后定义必须被认出来。
+    #[test]
+    fn 逐字输入脚注定义后能被认出来() {
+        let mut e = Editor::new("正文\n\n");
+        let mut pos = utf16_len("正文\n\n") as u32;
+        for ch in ["[", "^", "n", "]", ":"] {
+            e.edit(pos, pos, ch);
+            pos += utf16_len(ch) as u32;
+        }
+        assert_eq!(e.defs.footnotes.len(), 1, "定义没被认出来");
+        assert_eq!(e.defs.footnotes[0].label, "n");
+    }
+
+    /// 编辑引用定义行 → 块结构不能丢块（脚注定义块还在）。
+    ///
+    /// 踩过的坑：窗口重索引时，脚注定义块被 comrak 挪到窗口末尾，
+    /// 块区间重排后**少了一块** → 后面的块索引全错位。
+    #[test]
+    fn 编辑引用定义行后块结构不丢块() {
+        let src = "正文\n\n[^beta]: 第二个脚注。\n\n[docs]: https://example.com/docs\n\n结尾一段\n";
+        let mut e = Editor::new(src);
+        assert_eq!(e.index.len(), 4, "初始块数不对");
+        let at = src.find("example.com/docs").unwrap();
+        let u16 = e.doc.byte_to_utf16(at) as u32;
+        e.edit(
+            u16,
+            u16 + "example.com/docs".len() as u32,
+            "example.org/new",
+        );
+        assert_eq!(e.index.len(), 4, "编辑后块数不对");
+        assert!(
+            e.index
+                .blocks
+                .iter()
+                .any(|b| b.source(&e.doc).starts_with("[^beta]")),
+            "脚注定义块丢了：{:?}",
+            e.index.blocks
+        );
+        assert!(
+            e.index
+                .blocks
+                .iter()
+                .any(|b| b.source(&e.doc).starts_with("[docs]")),
+            "引用定义块丢了：{:?}",
+            e.index.blocks
+        );
+    }
+
+    /// 窗口重索引后其余块的偏移正确平移。
+    #[test]
+    fn 窗口重索引后其余块的偏移正确平移() {
+        let mut e = Editor::new("A\n\nB\n\nC\n\nD\n");
+        assert_eq!(e.index.len(), 4);
+        // 在 A 末尾插 3 个字节，后面所有块的字节偏移应 +3
+        e.edit(1, 1, "xxx");
+        let bs: Vec<usize> = e.index.blocks.iter().map(|b| b.start_byte).collect();
+        assert_eq!(bs, vec![0, 6, 9, 12]);
+        // 源码仍然能对上
+        for b in &e.index.blocks {
+            assert_eq!(&e.doc.text()[b.start_byte..b.end_byte], b.source(&e.doc));
+        }
+    }
+
+    #[test]
+    fn 连续编辑一百步不崩且可完全撤销() {
+        let mut e = Editor::new("起点\n");
+        for i in 0..100 {
+            let pos = utf16_len("起点") as u32 + (i % 3) as u32;
+            e.edit(pos, pos, "x");
+        }
+        assert_eq!(utf16_len(e.doc.text()), utf16_len("起点\n") + 100);
+        for _ in 0..100 {
+            e.undo().unwrap();
+        }
+        assert_eq!(e.doc.text(), "起点\n");
+        assert_eq!(e.index.len(), 1);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn CRLF文档插入的换行保持CRLF() {
+        // 前端的 textarea 会把 \r\n 规范成 \n，所以插入的换行必须由 Rust 转回 CRLF，
+        // 否则文档的行尾会变花（实测 2.6 MB 样本全是 CRLF）。
+        let mut e = Editor::new("A\r\nB\r\n");
+        e.edit(1, 1, "\n");
+        assert_eq!(e.doc.text(), "A\r\n\r\nB\r\n");
+        // 撤销后完全还原（连行尾一起）
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "A\r\nB\r\n");
+    }
+
+    #[test]
+    fn 编辑会报告UTF16长度变化() {
+        // 前端靠这个值把"窗口之外的块"的全局 UTF-16 起点平移。
+        // 少了它，后续编辑会落到错误的全局位置（实测踩过：勾选框改到了别的块里）。
+        let mut e = Editor::new("abc\n");
+        assert_eq!(e.edit(0, 0, "中").u16_delta, 1); // 1 个 UTF-16 unit
+        assert_eq!(e.edit(0, 0, "😀").u16_delta, 2); // 代理对占 2 个 unit
+        assert_eq!(e.edit(0, 3, "").u16_delta, -3); // 删掉 "中😀x" 之外的部分
+    }
+
+    #[test]
+    fn 空文档能编辑() {
+        let mut e = Editor::new("");
+        assert_eq!(e.index.len(), 0);
+        let out = e.edit(0, 0, "hello");
+        assert_eq!(e.doc.text(), "hello");
+        assert_eq!(out.block_count, 1);
+        assert_eq!(out.caret_u16, 5);
+    }
+}

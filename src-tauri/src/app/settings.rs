@@ -1,0 +1,282 @@
+//! 应用级设置的持久化：读写磁盘上的 `settings.json`。
+//!
+//! 读不到 / 读坏了都不许崩——一律回退默认值（老版本的配置文件缺字段也能读）。
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use tauri::ipc::{IpcResponse, InvokeResponseBody};
+
+/// 应用级设置。
+///
+/// Default **手写**（见下面的 impl）：派生 Default 会造出空主题（非法值）。
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct Settings {
+    /// "light" | "dark" | "auto"
+    #[serde(default)]
+    pub theme: String,
+    /// 正文字号（px），0 表示用默认
+    #[serde(default)]
+    pub font_size: u32,
+    /// 图片存放子目录（相对文档目录），空 = 默认 `<文档名>.assets`
+    #[serde(default)]
+    pub image_folder: String,
+    /// 自动保存间隔（秒），0 = 关闭
+    #[serde(default)]
+    pub autosave_secs: u32,
+    /// S3 预签名服务配置（**本地绝不存 AWS 密钥**，只存服务端点与桶名）
+    #[serde(default)]
+    pub s3: S3Config,
+    /// 最近打开的文件（最多 20 条，新的在前）
+    #[serde(default)]
+    pub recent: Vec<String>,
+}
+
+/// Default 手写而不是 derive：主题的合法值只有 light/dark/auto，
+/// `String::default()` 给的是空串，派生 Default 会造出一个非法主题。
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "light".to_string(),
+            font_size: 0,
+            image_folder: String::new(),
+            autosave_secs: 0,
+            s3: S3Config::default(),
+            recent: Vec::new(),
+        }
+    }
+}
+
+/// S3 配置：只指向一个"预签名服务"，应用自己不发签名请求。
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct S3Config {
+    /// 预签名服务地址，如 "https://api.example.com/presign"
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub bucket: String,
+    #[serde(default)]
+    pub region: String,
+    /// 上传后公开访问 URL 的前缀，如 "https://cdn.example.com"
+    #[serde(default)]
+    pub public_base: String,
+}
+
+/// 设置文件的存放位置（Windows: %APPDATA%/MarkEditor/settings.json；
+/// 其他平台用 $HOME/.config/markeditor/settings.json）。
+pub fn settings_path() -> PathBuf {
+    if cfg!(windows) {
+        match std::env::var_os("APPDATA").map(PathBuf::from) {
+            Some(base) => base.join("MarkEditor").join("settings.json"),
+            None => PathBuf::from("MarkEditor").join("settings.json"),
+        }
+    } else {
+        match std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")) {
+            Some(base) => base.join("markeditor").join("settings.json"),
+            None => PathBuf::from("markeditor").join("settings.json"),
+        }
+    }
+}
+
+/// 读设置；文件不存在 / 读失败 / JSON 损坏 → 返回**默认值**（不能崩）。
+pub fn load_settings() -> Settings {
+    load_settings_from(&settings_path())
+}
+
+/// 读设置（指定路径版，测试和"读另一个文件"用）。
+pub(crate) fn load_settings_from(path: &Path) -> Settings {
+    let mut s = match std::fs::read_to_string(path) {
+        Ok(text) => from_json::<Settings>(&text).unwrap_or_default(),
+        Err(_) => Settings::default(),
+    };
+    s.sanitize();
+    s
+}
+
+/// 写设置（原子写：先写临时文件再改名，避免写一半断电损坏文件）。
+pub fn save_settings(s: &Settings) -> Result<(), String> {
+    save_settings_to(&settings_path(), s)
+}
+
+/// 写设置（指定路径版，测试用）。
+pub(crate) fn save_settings_to(path: &Path, s: &Settings) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("创建目录 {} 失败：{e}", dir.display()))?;
+        }
+    }
+    let json = to_json(s)?;
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+
+    std::fs::write(&tmp, json.as_bytes())
+        .map_err(|e| format!("写入 {} 失败：{e}", tmp.display()))?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // Windows 上 rename 目标存在会失败 → 先删旧文件再改名。
+            // 取舍：删与改名之间有个极小的丢数据窗口（此刻文件不存在），
+            // 但比"写一半断电留下半截 JSON"好；Unix 上 rename 本身是原子的。
+            if cfg!(windows) && path.exists() {
+                std::fs::remove_file(path)
+                    .map_err(|e| format!("删除 {} 失败：{e}", path.display()))?;
+                std::fs::rename(&tmp, path)
+                    .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
+                Ok(())
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+                Err(format!("写入 {} 失败：{e}", path.display()))
+            }
+        }
+    }
+}
+
+impl Settings {
+    /// 清洗读到的值：非法主题回退 light，字号超出 12..=48 回退 0，
+    /// 自动保存上限 3600 秒，最近文件最多 20 条。
+    fn sanitize(&mut self) {
+        if !matches!(self.theme.as_str(), "light" | "dark" | "auto") {
+            self.theme = "light".to_string();
+        }
+        if !(12..=48).contains(&self.font_size) {
+            self.font_size = 0;
+        }
+        if self.autosave_secs > 3600 {
+            self.autosave_secs = 3600;
+        }
+        self.recent.truncate(20);
+    }
+}
+
+/// JSON 序列化走 `tauri::ipc` 的公开 API：serde_json 只是 tauri 的传递依赖，
+/// 本 crate 没直接依赖它，而 Cargo.toml 不在本模块的改动范围内。
+fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
+    match v.body() {
+        Ok(InvokeResponseBody::Json(text)) => Ok(text),
+        Ok(InvokeResponseBody::Raw(_)) => Err("序列化设置失败".to_string()),
+        Err(e) => Err(format!("序列化设置失败：{e}")),
+    }
+}
+
+/// JSON 反序列化同理，走 `InvokeResponseBody::deserialize`。
+fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    InvokeResponseBody::Json(text.to_string())
+        .deserialize::<T>()
+        .map_err(|e| format!("解析设置失败：{e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试专用路径（**不碰**用户真实的 %APPDATA% 目录）。
+    fn tmp_settings_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("md_editor_settings_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
+
+    #[test]
+    fn 存取往返一致() {
+        let p = tmp_settings_path("roundtrip");
+        let mut s = Settings::default();
+        s.theme = "dark".to_string();
+        s.font_size = 16;
+        s.image_folder = "img".to_string();
+        s.autosave_secs = 30;
+        s.s3.endpoint = "https://api.example.com/presign".to_string();
+        s.s3.bucket = "b".to_string();
+        s.s3.region = "cn-east-1".to_string();
+        s.s3.public_base = "https://cdn.example.com".to_string();
+        s.recent = vec!["a.md".to_string(), "b.md".to_string()];
+
+        save_settings_to(&p, &s).unwrap();
+        let back = load_settings_from(&p);
+
+        assert_eq!(back.theme, s.theme);
+        assert_eq!(back.font_size, s.font_size);
+        assert_eq!(back.image_folder, s.image_folder);
+        assert_eq!(back.autosave_secs, s.autosave_secs);
+        assert_eq!(back.s3.endpoint, s.s3.endpoint);
+        assert_eq!(back.s3.bucket, s.s3.bucket);
+        assert_eq!(back.s3.region, s.s3.region);
+        assert_eq!(back.s3.public_base, s.s3.public_base);
+        assert_eq!(back.recent, s.recent);
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn 缺字段的老配置文件能读() {
+        let p = tmp_settings_path("partial");
+        std::fs::write(&p, r#"{"theme":"dark"}"#).unwrap();
+
+        let s = load_settings_from(&p);
+        assert_eq!(s.theme, "dark");
+        // 其余字段取默认值
+        assert_eq!(s.font_size, 0);
+        assert_eq!(s.image_folder, "");
+        assert_eq!(s.autosave_secs, 0);
+        assert_eq!(s.s3.endpoint, "");
+        assert!(s.recent.is_empty());
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn 损坏的json回退默认值不崩() {
+        let p = tmp_settings_path("broken");
+        std::fs::write(&p, "{not json").unwrap();
+
+        let s = load_settings_from(&p);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.font_size, 0);
+        assert!(s.recent.is_empty());
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn 文件不存在回退默认值不崩() {
+        let p = tmp_settings_path("missing");
+        let s = load_settings_from(&p);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.font_size, 0);
+    }
+
+    #[test]
+    fn 越界的值被清洗() {
+        let p = tmp_settings_path("sanitize");
+        std::fs::write(&p, r#"{"theme":"rainbow","font_size":999,"autosave_secs":99999}"#).unwrap();
+
+        let s = load_settings_from(&p);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.font_size, 0);
+        assert_eq!(s.autosave_secs, 3600);
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn 最近文件超过20条会被截断() {
+        let p = tmp_settings_path("recent");
+        let many: Vec<String> = (0..30).map(|i| format!("f{i}.md")).collect();
+        let mut s = Settings::default();
+        s.recent = many;
+        save_settings_to(&p, &s).unwrap();
+
+        let back = load_settings_from(&p);
+        assert_eq!(back.recent.len(), 20);
+        assert_eq!(back.recent[0], "f0.md");
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn 设置文件路径以settings_json结尾() {
+        assert!(settings_path().ends_with("settings.json"));
+    }
+}

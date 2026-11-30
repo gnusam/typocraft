@@ -1,0 +1,2005 @@
+---
+title: 含图片样例
+---
+
+# 含图片的大文档
+
+## 1. 架构示意图
+
+![架构示意 0](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMDwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 2. 架构示意图
+
+![架构示意 1](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 3. 架构示意图
+
+![架构示意 2](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 4. 架构示意图
+
+![架构示意 3](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 5. 架构示意图
+
+![架构示意 4](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 6. 架构示意图
+
+![架构示意 5](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 7. 架构示意图
+
+![架构示意 6](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 8. 架构示意图
+
+![架构示意 7](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 9. 架构示意图
+
+![架构示意 8](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 10. 架构示意图
+
+![架构示意 9](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTwvdGV4dD48L3N2Zz4=)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 11. 架构示意图
+
+![架构示意 10](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 12. 架构示意图
+
+![架构示意 11](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 13. 架构示意图
+
+![架构示意 12](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 14. 架构示意图
+
+![架构示意 13](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 15. 架构示意图
+
+![架构示意 14](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 16. 架构示意图
+
+![架构示意 15](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 17. 架构示意图
+
+![架构示意 16](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 18. 架构示意图
+
+![架构示意 17](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 19. 架构示意图
+
+![架构示意 18](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 20. 架构示意图
+
+![架构示意 19](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 21. 架构示意图
+
+![架构示意 20](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 22. 架构示意图
+
+![架构示意 21](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 23. 架构示意图
+
+![架构示意 22](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 24. 架构示意图
+
+![架构示意 23](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 25. 架构示意图
+
+![架构示意 24](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 26. 架构示意图
+
+![架构示意 25](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 27. 架构示意图
+
+![架构示意 26](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 28. 架构示意图
+
+![架构示意 27](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 29. 架构示意图
+
+![架构示意 28](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 30. 架构示意图
+
+![架构示意 29](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMjk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 31. 架构示意图
+
+![架构示意 30](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 32. 架构示意图
+
+![架构示意 31](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 33. 架构示意图
+
+![架构示意 32](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 34. 架构示意图
+
+![架构示意 33](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 35. 架构示意图
+
+![架构示意 34](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 36. 架构示意图
+
+![架构示意 35](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 37. 架构示意图
+
+![架构示意 36](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 38. 架构示意图
+
+![架构示意 37](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 39. 架构示意图
+
+![架构示意 38](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 40. 架构示意图
+
+![架构示意 39](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMzk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 41. 架构示意图
+
+![架构示意 40](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 42. 架构示意图
+
+![架构示意 41](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 43. 架构示意图
+
+![架构示意 42](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 44. 架构示意图
+
+![架构示意 43](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 45. 架构示意图
+
+![架构示意 44](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 46. 架构示意图
+
+![架构示意 45](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 47. 架构示意图
+
+![架构示意 46](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 48. 架构示意图
+
+![架构示意 47](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 49. 架构示意图
+
+![架构示意 48](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 50. 架构示意图
+
+![架构示意 49](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNDk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 51. 架构示意图
+
+![架构示意 50](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 52. 架构示意图
+
+![架构示意 51](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 53. 架构示意图
+
+![架构示意 52](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 54. 架构示意图
+
+![架构示意 53](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 55. 架构示意图
+
+![架构示意 54](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 56. 架构示意图
+
+![架构示意 55](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 57. 架构示意图
+
+![架构示意 56](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 58. 架构示意图
+
+![架构示意 57](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 59. 架构示意图
+
+![架构示意 58](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 60. 架构示意图
+
+![架构示意 59](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNTk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 61. 架构示意图
+
+![架构示意 60](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 62. 架构示意图
+
+![架构示意 61](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 63. 架构示意图
+
+![架构示意 62](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 64. 架构示意图
+
+![架构示意 63](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 65. 架构示意图
+
+![架构示意 64](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 66. 架构示意图
+
+![架构示意 65](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 67. 架构示意图
+
+![架构示意 66](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 68. 架构示意图
+
+![架构示意 67](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 69. 架构示意图
+
+![架构示意 68](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 70. 架构示意图
+
+![架构示意 69](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNjk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 71. 架构示意图
+
+![架构示意 70](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 72. 架构示意图
+
+![架构示意 71](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 73. 架构示意图
+
+![架构示意 72](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 74. 架构示意图
+
+![架构示意 73](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 75. 架构示意图
+
+![架构示意 74](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 76. 架构示意图
+
+![架构示意 75](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 77. 架构示意图
+
+![架构示意 76](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 78. 架构示意图
+
+![架构示意 77](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 79. 架构示意图
+
+![架构示意 78](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 80. 架构示意图
+
+![架构示意 79](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgNzk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 81. 架构示意图
+
+![架构示意 80](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 82. 架构示意图
+
+![架构示意 81](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 83. 架构示意图
+
+![架构示意 82](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 84. 架构示意图
+
+![架构示意 83](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 85. 架构示意图
+
+![架构示意 84](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 86. 架构示意图
+
+![架构示意 85](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 87. 架构示意图
+
+![架构示意 86](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 88. 架构示意图
+
+![架构示意 87](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 89. 架构示意图
+
+![架构示意 88](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 90. 架构示意图
+
+![架构示意 89](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgODk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 91. 架构示意图
+
+![架构示意 90](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTA8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 92. 架构示意图
+
+![架构示意 91](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTE8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 93. 架构示意图
+
+![架构示意 92](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTI8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 94. 架构示意图
+
+![架构示意 93](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTM8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 95. 架构示意图
+
+![架构示意 94](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTQ8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 96. 架构示意图
+
+![架构示意 95](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTU8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 97. 架构示意图
+
+![架构示意 96](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTY8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 98. 架构示意图
+
+![架构示意 97](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTc8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 99. 架构示意图
+
+![架构示意 98](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTg8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 100. 架构示意图
+
+![架构示意 99](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgOTk8L3RleHQ+PC9zdmc+)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 101. 架构示意图
+
+![架构示意 100](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTAwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 102. 架构示意图
+
+![架构示意 101](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTAxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 103. 架构示意图
+
+![架构示意 102](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTAyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 104. 架构示意图
+
+![架构示意 103](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTAzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 105. 架构示意图
+
+![架构示意 104](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 106. 架构示意图
+
+![架构示意 105](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 107. 架构示意图
+
+![架构示意 106](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 108. 架构示意图
+
+![架构示意 107](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 109. 架构示意图
+
+![架构示意 108](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 110. 架构示意图
+
+![架构示意 109](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTA5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 111. 架构示意图
+
+![架构示意 110](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTEwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 112. 架构示意图
+
+![架构示意 111](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTExPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 113. 架构示意图
+
+![架构示意 112](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTEyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 114. 架构示意图
+
+![架构示意 113](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTEzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 115. 架构示意图
+
+![架构示意 114](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 116. 架构示意图
+
+![架构示意 115](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 117. 架构示意图
+
+![架构示意 116](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 118. 架构示意图
+
+![架构示意 117](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 119. 架构示意图
+
+![架构示意 118](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 120. 架构示意图
+
+![架构示意 119](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTE5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 121. 架构示意图
+
+![架构示意 120](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTIwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 122. 架构示意图
+
+![架构示意 121](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTIxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 123. 架构示意图
+
+![架构示意 122](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTIyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 124. 架构示意图
+
+![架构示意 123](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTIzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 125. 架构示意图
+
+![架构示意 124](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 126. 架构示意图
+
+![架构示意 125](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 127. 架构示意图
+
+![架构示意 126](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 128. 架构示意图
+
+![架构示意 127](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 129. 架构示意图
+
+![架构示意 128](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 130. 架构示意图
+
+![架构示意 129](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTI5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 131. 架构示意图
+
+![架构示意 130](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTMwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 132. 架构示意图
+
+![架构示意 131](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTMxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 133. 架构示意图
+
+![架构示意 132](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTMyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 134. 架构示意图
+
+![架构示意 133](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTMzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 135. 架构示意图
+
+![架构示意 134](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 136. 架构示意图
+
+![架构示意 135](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 137. 架构示意图
+
+![架构示意 136](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 138. 架构示意图
+
+![架构示意 137](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 139. 架构示意图
+
+![架构示意 138](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 140. 架构示意图
+
+![架构示意 139](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTM5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 141. 架构示意图
+
+![架构示意 140](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 142. 架构示意图
+
+![架构示意 141](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 143. 架构示意图
+
+![架构示意 142](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 144. 架构示意图
+
+![架构示意 143](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 145. 架构示意图
+
+![架构示意 144](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 146. 架构示意图
+
+![架构示意 145](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 147. 架构示意图
+
+![架构示意 146](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 148. 架构示意图
+
+![架构示意 147](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 149. 架构示意图
+
+![架构示意 148](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 150. 架构示意图
+
+![架构示意 149](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTQ5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 151. 架构示意图
+
+![架构示意 150](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTUwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 152. 架构示意图
+
+![架构示意 151](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTUxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 153. 架构示意图
+
+![架构示意 152](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTUyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 154. 架构示意图
+
+![架构示意 153](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTUzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 155. 架构示意图
+
+![架构示意 154](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 156. 架构示意图
+
+![架构示意 155](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 157. 架构示意图
+
+![架构示意 156](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 158. 架构示意图
+
+![架构示意 157](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 159. 架构示意图
+
+![架构示意 158](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 160. 架构示意图
+
+![架构示意 159](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTU5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 161. 架构示意图
+
+![架构示意 160](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTYwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 162. 架构示意图
+
+![架构示意 161](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTYxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 163. 架构示意图
+
+![架构示意 162](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTYyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 164. 架构示意图
+
+![架构示意 163](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTYzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 165. 架构示意图
+
+![架构示意 164](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 166. 架构示意图
+
+![架构示意 165](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 167. 架构示意图
+
+![架构示意 166](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 168. 架构示意图
+
+![架构示意 167](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 169. 架构示意图
+
+![架构示意 168](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 170. 架构示意图
+
+![架构示意 169](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTY5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 171. 架构示意图
+
+![架构示意 170](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTcwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 172. 架构示意图
+
+![架构示意 171](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTcxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 173. 架构示意图
+
+![架构示意 172](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTcyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 174. 架构示意图
+
+![架构示意 173](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTczPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 175. 架构示意图
+
+![架构示意 174](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 176. 架构示意图
+
+![架构示意 175](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 177. 架构示意图
+
+![架构示意 176](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 178. 架构示意图
+
+![架构示意 177](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 179. 架构示意图
+
+![架构示意 178](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 180. 架构示意图
+
+![架构示意 179](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTc5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 181. 架构示意图
+
+![架构示意 180](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTgwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 182. 架构示意图
+
+![架构示意 181](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTgxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 183. 架构示意图
+
+![架构示意 182](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTgyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 184. 架构示意图
+
+![架构示意 183](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTgzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 185. 架构示意图
+
+![架构示意 184](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 186. 架构示意图
+
+![架构示意 185](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 187. 架构示意图
+
+![架构示意 186](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 188. 架构示意图
+
+![架构示意 187](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 189. 架构示意图
+
+![架构示意 188](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 190. 架构示意图
+
+![架构示意 189](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTg5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 191. 架构示意图
+
+![架构示意 190](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTkwPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 192. 架构示意图
+
+![架构示意 191](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTkxPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 193. 架构示意图
+
+![架构示意 192](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTkyPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 194. 架构示意图
+
+![架构示意 193](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTkzPC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 195. 架构示意图
+
+![架构示意 194](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk0PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 196. 架构示意图
+
+![架构示意 195](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk1PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 197. 架构示意图
+
+![架构示意 196](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk2PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 198. 架构示意图
+
+![架构示意 197](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk3PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 199. 架构示意图
+
+![架构示意 198](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk4PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射
+
+## 200. 架构示意图
+
+![架构示意 199](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMzYwIj48cmVjdCB3aWR0aD0iNjQwIiBoZWlnaHQ9IjM2MCIgZmlsbD0iI2RmZTZlZiIvPjx0ZXh0IHg9IjMyMCIgeT0iMTgwIiBmb250LXNpemU9IjE4IiBmaWxsPSIjNWE2YjdkIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5pbWcgMTk5PC90ZXh0Pjwvc3ZnPg==)
+
+该图展示了模块之间的调用关系。上面的架构图是本节的核心内容，其余文字用于填充上下文，制造真实的段落密度。
+
+- 视图层：负责把抽象语法树映射为视图节点
+- 编辑层：维护光标、选区与撤销栈
+- 同步层：在源码与预览间做位置映射

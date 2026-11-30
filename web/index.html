@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MarkEditor</title>
+  </head>
+  <body>
+    <div id="topbar">
+      <div id="stats"></div>
+      <div id="tabrow">
+        <div id="tabs"></div>
+        <div id="toolbar">
+          <button id="btn-new" title="新建文档 (Ctrl+N)">新建</button>
+          <button id="btn-open" title="打开 (Ctrl+O)">打开</button>
+          <button id="btn-save" title="保存 (Ctrl+S)">保存</button>
+          <button id="btn-search" title="搜索 (Ctrl+F)">搜索</button>
+          <button id="btn-outline" title="大纲 (Ctrl+Shift+O)">大纲</button>
+          <button id="btn-export" title="导出">导出</button>
+          <button id="btn-settings" title="设置 (Ctrl+,)">设置</button>
+          <button id="btn-theme" title="切换明暗主题">主题</button>
+          <button id="srcmode-btn" title="源码模式">源码模式</button>
+          <button id="setdefault-btn" title="设为默认 Markdown 编辑器">设为默认</button>
+        </div>
+      </div>
+    </div>
+    <div id="scroller">
+      <div id="spacer">
+        <div id="content"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

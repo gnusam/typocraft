@@ -1,0 +1,204 @@
+//! 导出**自包含 HTML**（M6.3）：内联 CSS，不依赖外部资源。
+//!
+//! 导出件要能单独打开、能打印 → CSS 全内联；图片仍用文档里的相对路径
+//! （导出到文档旁边时才看得到图，这是有意的：自包含指的是样式，不含二进制）。
+
+use crate::doc::blocks::BlockIndex;
+use crate::doc::defs::DocDefs;
+use crate::doc::edit::Editor;
+use crate::doc::render::render_block;
+
+/// 导出用的内联 CSS（打印友好）。
+const CSS: &str = "\
+body {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+  font: 16px/1.75 -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;
+  color: #1f2328;
+  background: #fff;
+}
+h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.6em 0 .6em; font-weight: 600; }
+h1 { font-size: 1.9em; }
+h2 { font-size: 1.5em; }
+h3 { font-size: 1.25em; }
+h4, h5, h6 { font-size: 1.05em; }
+p { margin: .8em 0; }
+a { color: #0969da; }
+img { max-width: 100%; height: auto; }
+pre {
+  background: #f6f8fa;
+  border-radius: 6px;
+  padding: .8em 1em;
+  overflow: auto;
+}
+code { font-family: ui-monospace, Consolas, \"Courier New\", monospace; font-size: .9em; }
+pre code { background: none; padding: 0; font-size: 1em; }
+blockquote {
+  margin: 1em 0;
+  padding: .2em 1em;
+  border-left: 4px solid #d0d7de;
+  color: #59636e;
+}
+ul, ol { padding-left: 1.6em; }
+li { margin: .25em 0; }
+table { border-collapse: collapse; margin: 1em 0; }
+th, td { border: 1px solid #d0d7de; padding: .45em .7em; }
+th { background: #f6f8fa; }
+hr { border: none; border-top: 1px solid #d0d7de; }
+.md-refdef { font-family: ui-monospace, Consolas, monospace; font-size: .9em; color: #59636e; }
+.markdown-alert {
+  margin: 1em 0;
+  padding: .6em 1em;
+  border-left: 4px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+.markdown-alert-title { margin: 0 0 .4em; font-weight: 600; }
+.markdown-alert p:last-child { margin-bottom: 0; }
+.markdown-alert-note { border-left-color: #0969da; }
+.markdown-alert-tip { border-left-color: #1a7f37; }
+.markdown-alert-important { border-left-color: #8250df; }
+.markdown-alert-warning { border-left-color: #9a6700; }
+.markdown-alert-caution { border-left-color: #cf222e; }
+@media print {
+  body { max-width: none; padding: 0; color: #000; background: #fff; }
+  pre, blockquote, table, tr, h1, h2, h3, h4, h5, h6 { break-inside: avoid; page-break-inside: avoid; }
+  pre { background: none; border: 1px solid #ccc; }
+  a { color: inherit; text-decoration: underline; }
+}
+";
+
+/// 导出自包含 HTML（内联 CSS，不依赖外部资源）。
+pub fn export_html(editor: &Editor, title: &str) -> String {
+    // 用整篇的块索引 + 文档级定义渲染 → 跨块的结构（引用式链接、脚注）才对得上。
+    let index = BlockIndex::build(&editor.doc);
+    let defs = DocDefs::scan(editor.doc.text());
+    let mut body = String::new();
+    for b in &index.blocks {
+        body.push_str(&strip_internal_attrs(&render_block(&editor.doc, b, &defs)));
+    }
+
+    let mut html = String::with_capacity(body.len() + CSS.len() + 256);
+    html.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n");
+    html.push_str(&format!("<title>{}</title>\n", escape_html(title)));
+    html.push_str("<style>\n");
+    html.push_str(CSS);
+    html.push_str("</style>\n</head>\n<body>\n");
+    html.push_str(&body);
+    html.push_str("\n</body>\n</html>");
+    html
+}
+
+/// HTML 转义（`&` `<` `>` `"`）。
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// 去掉渲染结果里的内部属性（`data-src` / `data-sourcepos`）——导出件用不着它们。
+fn strip_internal_attrs(html: &str) -> String {
+    const ATTRS: [&str; 2] = [" data-src=\"", " data-sourcepos=\""];
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    loop {
+        let mut hit: Option<(usize, &str)> = None;
+        for a in ATTRS {
+            if let Some(p) = rest.find(a) {
+                if hit.map_or(true, |(bp, _)| p < bp) {
+                    hit = Some((p, a));
+                }
+            }
+        }
+        let Some((p, attr)) = hit else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..p]);
+        let after = &rest[p + attr.len()..];
+        match after.find('"') {
+            Some(q) => rest = &after[q + 1..],
+            // 属性没闭合（用户自己写的畸形 HTML）→ 原样保留
+            None => {
+                out.push_str(&rest[p..]);
+                return out;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 输出是完整的html文档() {
+        let e = Editor::new("# 标题\n\n正文段落\n");
+        let html = export_html(&e, "我的文档");
+        assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+        assert!(html.ends_with("</html>"), "{html}");
+        assert!(html.contains("<style>"));
+        assert!(html.contains("body {"));
+        assert!(html.contains("<title>我的文档</title>"));
+    }
+
+    #[test]
+    fn 含全部块的内容() {
+        let e = Editor::new("# 标题\n\n正文段落\n\n- 列表项\n");
+        let html = export_html(&e, "t");
+        assert!(html.contains("<h1"), "标题没渲染出来：{html}");
+        assert!(html.contains("标题"));
+        assert!(html.contains("正文段落"));
+        assert!(html.contains("列表项"));
+    }
+
+    #[test]
+    fn 标题里的尖括号被转义() {
+        let e = Editor::new("正文\n");
+        let html = export_html(&e, "a<b&c\"d");
+        assert!(
+            html.contains("<title>a&lt;b&amp;c&quot;d</title>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn 内部属性被去掉() {
+        let e = Editor::new("# 标题\n\n正文 **粗体**\n");
+        let html = export_html(&e, "t");
+        assert!(!html.contains("data-src"), "还残留 data-src：{html}");
+        assert!(!html.contains("data-sourcepos"), "还残留 data-sourcepos：{html}");
+    }
+
+    #[test]
+    fn 样式覆盖正文标题代码表格引用图片与打印() {
+        let css = CSS;
+        for need in [
+            "max-width",
+            "line-height",
+            "h1",
+            "pre",
+            "overflow: auto",
+            "table",
+            "blockquote",
+            "ul, ol",
+            "img { max-width: 100%",
+            "@media print",
+            "break-inside: avoid",
+            "markdown-alert",
+            "markdown-alert-note",
+        ] {
+            assert!(css.contains(need), "CSS 里少了 {need}");
+        }
+        assert!(css.lines().count() < 100, "CSS 太长了");
+    }
+}
