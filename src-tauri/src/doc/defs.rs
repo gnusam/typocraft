@@ -324,6 +324,28 @@ impl DocDefs {
 mod tests {
     use super::*;
 
+    /// 整篇重扫一次要多久——这个数字决定"增量定义索引"值不值得做。
+    ///
+    /// release 实测跑在 CI 的 build job 里（`cargo test --release`，Linux）：
+    /// 数字打在 CI 日志里；这里的断言只防"慢得离谱"。
+    #[test]
+    fn 整篇重扫耗时() {
+        // 合成一个 ~2.4 MB 的文档（大小对齐真实样本）
+        let mut text = String::new();
+        while text.len() < 2_400_000 {
+            text.push_str("段落内容，测试用。\n\n[a]: http://example.com/x\n\n[^b]: 脚注\n\n");
+        }
+        let t = std::time::Instant::now();
+        let defs = DocDefs::scan(&text);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "整篇重扫 {} 字节：{ms:.2} ms（{} 个定义）",
+            text.len(),
+            defs.refs.len() + defs.footnotes.len()
+        );
+        assert!(ms < 2000.0, "重扫慢得离谱：{ms:.2} ms");
+    }
+
     #[test]
     fn 扫出两种定义() {
         let text = "正文见 [文档][doc] 与脚注[^n]。\n\n[doc]: https://example.com\n\n[^n]: 脚注内容\n";

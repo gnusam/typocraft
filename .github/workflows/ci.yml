@@ -102,6 +102,12 @@ jobs:
         if: runner.os == 'Linux'
         run: npx tauri build --bundles "deb,appimage"
 
+      # release 实测：整篇重扫定义表要多久（数字打在日志里，架构文档 3.11 引用它）。
+      # 只在 Linux 跑一次：release 依赖已经被上面的 tauri build 编译过，基本是秒级增量。
+      - name: 整篇重扫耗时（release 实测）
+        if: runner.os == 'Linux'
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib -- --nocapture 整篇重扫耗时
+
       - name: 打包（macOS）
         if: runner.os == 'macOS'
         run: npx tauri build --bundles dmg
