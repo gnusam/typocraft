@@ -330,10 +330,13 @@ mod tests {
     /// 数字打在 CI 日志里；这里的断言只防"慢得离谱"。
     #[test]
     fn 整篇重扫耗时() {
-        // 合成一个 ~2.4 MB 的文档（大小对齐真实样本）
+        // 合成一个 ~2.4 MB 的文档：大小和定义密度都对齐真实样本（464 个脚注定义）
         let mut text = String::new();
+        let mut i = 0usize;
         while text.len() < 2_400_000 {
-            text.push_str("段落内容，测试用。\n\n[a]: http://example.com/x\n\n[^b]: 脚注\n\n");
+            text.push_str("段落内容，测试用。\n\n");
+            text.push_str(&format!("[a{i}]: http://example.com/x\n\n[^b{i}]: 脚注\n\n"));
+            i += 1;
         }
         let t = std::time::Instant::now();
         let defs = DocDefs::scan(&text);
