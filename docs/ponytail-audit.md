@@ -214,3 +214,59 @@
 ## 没查
 
 没在真窗口里复现第 1、4、6 条的点击和粘贴。`cargo test` 没跑成。macOS / Linux 的打包和真实输入法没看。S3 没有连真实的预签名服务。`md-bench` 里除 `probe_mem.mjs` 以外的探针没有逐行读。
+
+---
+
+## 复核（2026-12-02）：13 条已全部落地，但引入了 3 个新问题
+
+核查方式：逐条读 `46306bb` 的全部改动；CI 三平台验证（静态检查 + 119 单测全绿 + 三平台打包全绿）；`tsc --noEmit` 0 错。
+
+13 条审计项的「改法」都落到了代码里（必须修 7/7、应修 6/6），但引入了 3 个需要处理的问题：
+
+### 高：窗口可能关不掉
+
+`lib.rs:471-476` 无条件 `api.prevent_close()`，把关闭权完全交给前端；
+而前端的 `listenClose()`（`main.ts:1909`）是在 `main()` 里注册的（`main.ts:330`）。
+前端白屏 / JS 报错 / 启动没完成时，用户点 X **没有任何反应**，只能杀进程。
+
+改法：Rust 侧加一个「前端已就绪」标志（前端注册监听后置位），只有就绪了才 `prevent_close()`。
+
+### 中：本地图片改走 IPC JSON，内存 / CPU 明显回归
+
+`read_doc_image`（`lib.rs:278-286`）返回 `Vec<u8>` → Tauri 序列化成 JSON 数字数组 →
+前端 `invoke<number[]>`（`main.ts:1744`）→ `new Uint8Array(bytes)`（`main.ts:1746`）。
+一张 2 MB PNG：约 7 MB JSON 文本 + 200 万元素的 JS 数组 + 再拷一份 `Uint8Array`，
+而且**每次块重挂载都重来一遍**。原来走 asset 协议是按文件流读的。
+
+改法：用 `tauri::ipc::Response` 直接回原始字节（`settings.rs` 已经引了 `tauri::ipc`），
+或保留 asset 协议并把 scope 在运行时收成文档目录。
+
+### 中：队列回写会抹掉用户已敲下的字符
+
+`main.ts:1137` 的 `proxy.ime.writeBack(activeNorm)` 无条件把代理框回写成「本笔确认过的文本」。
+第二笔的 `value` 在入队时已捕获（`main.ts:236`），但回写会把 textarea 里更新的内容覆盖 →
+快打时可见字符闪一下；若第三次 input 事件发生在回写之后，捕获到的 `value` 会缺字，那一键被丢掉。
+
+改法：回写前先判断 textarea 当前值是否仍等于本笔 `value`。
+
+### 其余（低优先级，但都是审计范围外的额外行为变更）
+
+- `virtual.ts` 新增约 250 行「延迟平移」（`foldU16/foldNum/clipU16` + `from/bias` 不变量），
+  **零测试覆盖**（`web/` 下没有测试框架）——一处下标写错就是整篇偏移错位且无告警。
+  第 6 条本来只需清 `inflight` 或补一次 `update()`。
+- `edit.rs:354-390` `refresh_defs` 改了行为：文档里还没有任何定义 / 引用时就不扫 →
+  空文档里粘贴一段定义行在第二行往后的文本，这个定义永远进不了 `defs`。
+- `edit.rs:66` 撤销栈上限 1024 步（超限每键一次 `drain(0..1)`，约 57 KB memmove）——审计没要求的行为变更，没有设置项。
+- `lib.rs:105-118`、`:233-268`、`:289-330` 在 `async fn` 里调阻塞式文件对话框 → 占住 tokio worker 直到用户关掉对话框。
+- `atomic.rs:8-33` 原子写丢原文件权限位（Unix 下 `File::create` + 改名不再继承 mode）。
+- `package.json` 仍带 `@tauri-apps/plugin-dialog`、`@tauri-apps/plugin-fs`（前端已不再 import），
+  `capabilities/default.json` 仍留 `dialog:default`。
+- `virtual.ts:324` `addHeightDelta` 每次都写 `spacer.style.height`，`recalibrate` 对每个未测量块调一次
+  → 4.4 万行文档 = 4.4 万次样式写。
+
+### 连带影响：本机的实测路径变了
+
+`open_document` 强制 `require_grant`（`lib.rs:69-80`），而授权只来自原生对话框或
+**debug-only** 的 `debug_grant_path`（`lib.rs:95-100`）→ **`probe_mem.mjs` 在普通 release 构建里打不开文档**。
+做内存 / 计时实测时要用 `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` 编
+（opt-level 仍是 3，计时仍与旧数据可比）。
