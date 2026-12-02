@@ -276,11 +276,16 @@ Rust 只有在就绪后才 `prevent_close()`，否则放行（前端没起来时
   （第 6 条本来只需清 `inflight` 或补一次 `update()`。）
 - ✅ 已修：`virtual.ts` 的 `addHeightDelta` 原来每块都写一次 `spacer.style.height`
   → `recalibrate` 对 4.4 万个未测量块就是 4.4 万次样式写；现在批量时最后统一写一次。
-- `edit.rs:354-390` `refresh_defs` 改了行为：文档里还没有任何定义 / 引用时就不扫 →
-  空文档里粘贴一段定义行在第二行往后的文本，这个定义永远进不了 `defs`。
-- `edit.rs:66` 撤销栈上限 1024 步（超限每键一次 `drain(0..1)`，约 57 KB memmove）——审计没要求的行为变更，没有设置项。
-- `lib.rs:105-118`、`:233-268`、`:289-330` 在 `async fn` 里调阻塞式文件对话框 → 占住 tokio worker 直到用户关掉对话框。
-- `atomic.rs:8-33` 原子写丢原文件权限位（Unix 下 `File::create` + 改名不再继承 mode）。
+- ✅ 已修：`edit.rs` 的 `refresh_defs` 只看「编辑起点那一行是不是定义行」+「文档里有没有已有定义」
+  → 空文档里粘贴一段定义行在第二行往后的文本，不触发整篇重扫 → 这个定义永远进不了 `defs`。
+  现在也扫这次改动涉及的**所有行**（宁可多扫一遍，也不能漏）。补了单测。
+- `edit.rs:66` 撤销栈上限 1024 步（超限每键一次 `drain(0..1)`，约 57 KB memmove）——审计没要求的行为变更，没有设置项。**留着**：对「少占内存」是加分项，但要动得你点头。
+- 不改（已评估）：`lib.rs` 在 `async fn` 里调阻塞式文件对话框，占住一个 tokio worker 直到用户关掉对话框。
+  这正是 `tauri-plugin-dialog` 文档给的用法（`#[tauri::command] async fn` + `blocking_pick_file`，
+  文档原话是 blocking 版「should *NOT* be used when running on the main thread」），
+  对话框开着的时候应用本来就在等用户，影响很小；换 `spawn_blocking` 只是换了个池占线程。
+- ✅ 已修：`atomic.rs` 原子写丢原文件权限位（Unix 下 `File::create` + 改名不再继承 mode）——
+  `chmod 600` 的笔记保存一次就变成 644。现在写临时文件时把原文件的权限位拷过去（补了 Unix 单测）。
 - ✅ 已清：`package.json` 去掉前端已不再 import 的 `@tauri-apps/plugin-dialog`、
   `@tauri-apps/plugin-fs`（Rust 侧的插件还在，对话框走 Rust API，不受影响）；
   `capabilities/default.json` 去掉 `dialog:default`——前端没有调用对话框插件的 IPC 命令，

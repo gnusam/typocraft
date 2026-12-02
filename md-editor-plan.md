@@ -785,6 +785,12 @@ JS 侧（偏移表重建，等价实现 A/B，Node 实测，44,172 块 / 200 键
   前端另留数字数组兜底分支（别的 IPC 通路也不至于图片全裂）。
 - 5 项低优先级行为变更待定：`refresh_defs` 空文档行为、撤销栈 1024 步上限、
   `async fn` 里调阻塞式文件对话框、`atomic.rs` 丢 Unix 权限位、`package.json` / `capabilities` 的无用依赖与权限。
+  → 本轮清了 3 项：`refresh_defs`（粘贴的定义行进不了 `defs`，已修 + 单测）、
+  `atomic.rs` 的 Unix 权限位（已修 + 单测）、无用依赖与 `dialog:default` 权限（已清）。
+  剩下 2 项：撤销栈 1024 步上限（**留着**，对少占内存是加分项，但要动得你点头）；
+  `async fn` 里调阻塞对话框（**不改**——这正是 `tauri-plugin-dialog` 文档给的用法，
+  文档原话是 blocking 版「should *NOT* be used when running on the main thread」，
+  对话框开着时应用本来就在等用户）。
 - 合 `main` 的条件：真窗口验收通过；当前只能靠 CI 的编译 + 静态检查 + 单测。
 
 ## 6. 已固化的设计决策（不要再讨论）
