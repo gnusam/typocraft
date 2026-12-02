@@ -268,9 +268,12 @@ Rust 只有在就绪后才 `prevent_close()`，否则放行（前端没起来时
 
 ### 其余（低优先级，但都是审计范围外的额外行为变更）
 
-- `virtual.ts` 新增约 250 行「延迟平移」（`foldU16/foldNum/clipU16` + `from/bias` 不变量），
-  **零测试覆盖**（`web/` 下没有测试框架）——一处下标写错就是整篇偏移错位且无告警。
-  第 6 条本来只需清 `inflight` 或补一次 `update()`。
+- ✅ 已补测试：`virtual.ts` 新增约 250 行「延迟平移」（`foldU16/foldNum/clipU16` + `from/bias` 不变量），
+  原来零测试覆盖（`web/` 下没有测试框架）——一处下标写错就是整篇偏移错位且无告警。
+  现在 `web/test/virtual-fold.test.mjs` 拿「朴素模型」随机对账 6.7 万次操作，
+  CI 三平台都跑（`npm test`）。
+  没覆盖的：新块来自 Rust 的**绝对偏移**那一段——要对齐得让 Rust 和前端跑同一个文档。
+  （第 6 条本来只需清 `inflight` 或补一次 `update()`。）
 - ✅ 已修：`virtual.ts` 的 `addHeightDelta` 原来每块都写一次 `spacer.style.height`
   → `recalibrate` 对 4.4 万个未测量块就是 4.4 万次样式写；现在批量时最后统一写一次。
 - `edit.rs:354-390` `refresh_defs` 改了行为：文档里还没有任何定义 / 引用时就不扫 →

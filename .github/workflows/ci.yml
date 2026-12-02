@@ -44,6 +44,10 @@ jobs:
       - name: 前端类型检查 + 构建
         run: npm run build
 
+      # 虚拟滚动的"延迟平移"对账测试（纯 Node，不依赖 cargo）
+      - name: 前端单元测试
+        run: npm test
+
       # Linux 上 tauri/wry 链接需要 webkit2gtk，缺了会链接失败
       - name: 安装 Linux 依赖
         if: runner.os == 'Linux'
