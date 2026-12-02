@@ -20,6 +20,7 @@ export function renderTabs(
   curId: string,
   onSelect: (id: string) => void,
   onClose: (id: string) => void,
+  onNew: () => void,
 ): void {
   host.textContent = ''
   for (const t of tabs) {
@@ -47,7 +48,7 @@ export function renderTabs(
   add.className = 'tab-add'
   add.textContent = '+'
   add.title = '新建文档'
-  add.onclick = () => onSelect('__new__')
+  add.onclick = () => onNew()
   host.appendChild(add)
 }
 
@@ -271,7 +272,7 @@ export type Settings = {
 /** 设置面板。 */
 export function createSettingsPanel(
   onSave: (s: Settings) => void,
-  onOpenRecent: (path: string) => void,
+  onOpenRecent: (index: number) => void,
 ) {
   const el = document.createElement('div')
   el.id = 'settings-panel'
@@ -391,13 +392,13 @@ export function createSettingsPanel(
       ]
       inputs.forEach((i, k) => (i.value = values[k]))
       recentBox.textContent = ''
-      for (const p of s.recent ?? []) {
+      ;(s.recent ?? []).forEach((p, index) => {
         const row = document.createElement('div')
         row.className = 'settings-recent-row'
         row.textContent = p
-        row.onclick = () => onOpenRecent(p)
+        row.onclick = () => onOpenRecent(index)
         recentBox.appendChild(row)
-      }
+      })
       el.hidden = false
     },
     close(): void {

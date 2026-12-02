@@ -1,3 +1,4 @@
+pub mod atomic;
 pub mod export;
 pub mod files;
 pub mod media;

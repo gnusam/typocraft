@@ -56,6 +56,8 @@ export class UploadQueue {
   private payloads = new Map<string, { bytes: Uint8Array; contentType: string }>()
   private running = false
   private fetchImpl: FetchLike
+  /** 每个任务在自己的 run 结束时才结算，不跟着某一次 pump 的返回走。 */
+  private waiters = new Map<string, { resolve: (url: string) => void; reject: (err: Error) => void }>()
 
   constructor(
     cfg: S3Config,
@@ -84,13 +86,11 @@ export class UploadQueue {
     this.tasks.push(task)
     this.payloads.set(task.id, { bytes, contentType })
     this.emit()
-    return new Promise<string>((resolve, reject) => {
-      void this.pump().then(() => {
-        const done = this.tasks.find((t) => t.id === task.id)
-        if (done?.state === 'done' && done.publicUrl) resolve(done.publicUrl)
-        else reject(new Error(done?.error ?? '上传失败'))
-      })
+    const pending = new Promise<string>((resolve, reject) => {
+      this.waiters.set(task.id, { resolve, reject })
     })
+    void this.pump()
+    return pending
   }
 
   /** 依次把队列里的任务传完。 */
@@ -105,6 +105,8 @@ export class UploadQueue {
       }
     } finally {
       this.running = false
+      // 循环决定退出的同一瞬间又有人入队时，这一轮已经看不到它。再踢一次。
+      if (this.tasks.some((t) => t.state === 'queued')) void this.pump()
     }
   }
 
@@ -112,6 +114,7 @@ export class UploadQueue {
     const payload = this.payloads.get(task.id)
     try {
       if (!payload) throw new Error('上传内容丢了')
+      assertHttps(this.cfg.endpoint, '预签名服务')
       task.state = 'signing'
       task.progress = 0.1
       this.emit()
@@ -132,6 +135,7 @@ export class UploadQueue {
       const uploadUrl = reply.upload_url ?? reply.uploadUrl
       const publicUrl = reply.public_url ?? reply.publicUrl
       if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
+      assertHttps(uploadUrl, '上传地址')
 
       task.state = 'uploading'
       task.progress = 0.5
@@ -145,12 +149,24 @@ export class UploadQueue {
       task.state = 'done'
       task.progress = 1
       task.publicUrl = publicUrl ?? `${this.cfg.public_base}/${key}`
+      this.payloads.delete(task.id)
       this.emit()
+      this.settle(task.id, null, task.publicUrl)
     } catch (e) {
       task.state = 'error'
       task.error = String(e)
+      this.payloads.delete(task.id)
       this.emit()
+      this.settle(task.id, e instanceof Error ? e : new Error(String(e)))
     }
+  }
+
+  private settle(id: string, err: Error | null, url?: string): void {
+    const waiter = this.waiters.get(id)
+    this.waiters.delete(id)
+    if (!waiter) return
+    if (err || !url) waiter.reject(err ?? new Error('上传失败'))
+    else waiter.resolve(url)
   }
 
   private emit(): void {
@@ -158,72 +174,105 @@ export class UploadQueue {
   }
 }
 
-/**
- * 真正上传一张图（拿到公开 URL）。
- *
- * 拆成两个函数是为了能测：预签名与 PUT 都要走网络，自检里用假的 fetch 顶上。
- */
-export async function uploadImage(
-  cfg: S3Config,
-  name: string,
-  bytes: Uint8Array,
-  contentType: string,
-  fetchImpl?: FetchLike,
-): Promise<string> {
-  const f = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
-  const key = `${Date.now()}-${name}`
-  const res = await f(cfg.endpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      bucket: cfg.bucket,
-      region: cfg.region,
-      key,
-      content_type: contentType,
-      size: bytes.byteLength,
-    }),
-  })
-  if (!res.ok) throw new Error(`预签名失败：HTTP ${res.status}`)
-  const reply = (await res.json()) as PresignReply
-  const uploadUrl = reply.upload_url ?? reply.uploadUrl
-  if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
-  const put = await f(uploadUrl, {
-    method: 'PUT',
-    headers: { 'content-type': contentType },
-    body: '' as unknown as string,
-  })
-  if (!put.ok) throw new Error(`上传失败：HTTP ${put.status}`)
-  return reply.public_url ?? reply.publicUrl ?? `${cfg.public_base}/${key}`
+function assertHttps(url: string, label: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`${label} 不是合法地址`)
+  }
+  if (parsed.protocol !== 'https:') throw new Error(`${label} 必须是 https`)
 }
 
-/** 自检：用假的 fetch 跑一遍"预签名 → PUT → 拿到公开 URL"。 */
+const TEST_CFG: S3Config = {
+  endpoint: 'https://api.example/presign',
+  bucket: 'b',
+  region: 'r',
+  public_base: 'https://cdn.example',
+}
+
+/** 自检走生产队列：第二张不能在自己完成前被报失败，非 https 地址要被拒绝。 */
 export async function runS3SelfTest(): Promise<string> {
   const out: string[] = []
+  let releaseFirst: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  let posts = 0
   const calls: string[] = []
   const fake: FetchLike = async (input, init) => {
     calls.push(`${init?.method ?? 'GET'} ${input}`)
     if ((init?.method ?? 'GET') === 'POST') {
+      posts++
+      if (posts === 1) await gate
       return {
         ok: true,
         status: 200,
-        json: async () => ({ upload_url: 'https://s3.example/put?sig=x', public_url: 'https://cdn.example/a.png' }),
+        json: async () => ({
+          upload_url: 'https://s3.example/put?sig=x',
+          public_url: 'https://cdn.example/a.png',
+        }),
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({}) }
+  }
+  const queue = new UploadQueue(TEST_CFG, () => {}, fake)
+  const first = queue.enqueue('a.png', new Uint8Array([1]), 'image/png')
+  const second = queue.enqueue('b.png', new Uint8Array([2]), 'image/png')
+  let early = false
+  void second.then(
+    () => {
+      early = true
+    },
+    () => {
+      early = true
+    },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const held = !early
+  releaseFirst()
+  try {
+    const [a, b] = await Promise.all([first, second])
+    const puts = calls.filter((c) => c.startsWith('PUT')).length
+    const ok = held && a === 'https://cdn.example/a.png' && b === a && puts === 2
+    out.push(`${ok ? 'PASS' : 'FAIL'} 两张图都等自己传完（提前结束=${!held}，PUT ${puts}）`)
+  } catch (e) {
+    out.push(`FAIL 上传队列出错：${String(e)}`)
+  }
+
+  const httpUrl: FetchLike = async (_input, init) => {
+    if ((init?.method ?? 'GET') === 'POST') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ upload_url: 'http://127.0.0.1/put', public_url: 'http://127.0.0.1/a.png' }),
       }
     }
     return { ok: true, status: 200, json: async () => ({}) }
   }
   try {
-    const url = await uploadImage(
-      { endpoint: 'https://api.example/presign', bucket: 'b', region: 'r', public_base: 'https://cdn.example' },
-      'shot.png',
-      new Uint8Array([1, 2, 3]),
-      'image/png',
-      fake,
-    )
-    const ok = url === 'https://cdn.example/a.png' && calls.length === 2
-    out.push(`${ok ? 'PASS' : 'FAIL'} 预签名→上传→拿到公开 URL（${url}）`)
-  } catch (e) {
-    out.push(`FAIL 上传流程出错：${String(e)}`)
+    await new UploadQueue(TEST_CFG, () => {}, httpUrl).enqueue('c.png', new Uint8Array([1]), 'image/png')
+    out.push('FAIL 非 https 的上传地址应当被拒绝')
+  } catch {
+    out.push('PASS 拒绝非 https 的上传地址')
   }
+
+  let called = false
+  const httpEndpoint: FetchLike = async () => {
+    called = true
+    return { ok: true, status: 200, json: async () => ({}) }
+  }
+  try {
+    await new UploadQueue(
+      { ...TEST_CFG, endpoint: 'http://127.0.0.1/presign' },
+      () => {},
+      httpEndpoint,
+    ).enqueue('d.png', new Uint8Array([1]), 'image/png')
+    out.push('FAIL 非 https 的预签名服务应当被拒绝')
+  } catch {
+    out.push(`${called ? 'FAIL' : 'PASS'} 拒绝非 https 的预签名服务`)
+  }
+
   const pass = out.filter((s) => s.startsWith('PASS')).length
   return `S3 自检 ${pass}/${out.length} 通过｜${out.join('；')}`
 }

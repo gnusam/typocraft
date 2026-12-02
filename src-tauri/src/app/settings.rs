@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::atomic::atomic_write;
+
 use serde::Serialize;
 use tauri::ipc::{IpcResponse, InvokeResponseBody};
 
@@ -107,30 +109,7 @@ pub(crate) fn save_settings_to(path: &Path, s: &Settings) -> Result<(), String> 
         }
     }
     let json = to_json(s)?;
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-
-    std::fs::write(&tmp, json.as_bytes())
-        .map_err(|e| format!("写入 {} 失败：{e}", tmp.display()))?;
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            // Windows 上 rename 目标存在会失败 → 先删旧文件再改名。
-            // 取舍：删与改名之间有个极小的丢数据窗口（此刻文件不存在），
-            // 但比"写一半断电留下半截 JSON"好；Unix 上 rename 本身是原子的。
-            if cfg!(windows) && path.exists() {
-                std::fs::remove_file(path)
-                    .map_err(|e| format!("删除 {} 失败：{e}", path.display()))?;
-                std::fs::rename(&tmp, path)
-                    .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
-                Ok(())
-            } else {
-                let _ = std::fs::remove_file(&tmp);
-                Err(format!("写入 {} 失败：{e}", path.display()))
-            }
-        }
-    }
+    atomic_write(path, json.as_bytes())
 }
 
 impl Settings {

@@ -75,6 +75,69 @@ pub fn save_image_near(
     })
 }
 
+/// 读文档目录里的一张图。`src` 可以是相对路径或绝对路径，解析后必须仍在文档目录中。
+///
+/// 不走 asset 协议：那个范围一旦放开就收不回来，后面打开的笔记还能用它读之前的目录。
+pub fn read_image_in_doc(doc_path: &str, src: &str) -> Result<Vec<u8>, String> {
+    let path = image_path_in_doc(doc_path, src)?;
+    std::fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))
+}
+
+fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
+    if doc_path.trim().is_empty() {
+        return Err("文档还没保存，先存盘再显示本地图片".to_string());
+    }
+    let src = src.trim();
+    if src.is_empty() || src.contains('\0') {
+        return Err("图片路径无效".to_string());
+    }
+    let lower = src.to_ascii_lowercase();
+    if lower.starts_with("http:")
+        || lower.starts_with("https:")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("asset:")
+        || lower.starts_with("//")
+    {
+        return Err("不是文档目录里的图片".to_string());
+    }
+    let doc_dir = Path::new(doc_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let doc_dir = std::fs::canonicalize(doc_dir).map_err(|e| format!("文档目录无效：{e}"))?;
+    let joined = if Path::new(src).is_absolute() {
+        PathBuf::from(src)
+    } else {
+        doc_dir.join(src)
+    };
+    let real = std::fs::canonicalize(&joined).map_err(|_| "图片不在文档目录里".to_string())?;
+    if !contained(&doc_dir, &real) {
+        return Err("图片不在文档目录里".to_string());
+    }
+    Ok(real)
+}
+
+/// `file` 必须是 `dir` 下面的文件，不能只是字符串前缀（`docs` 不能盖住 `docs-secret`）。
+fn contained(dir: &Path, file: &Path) -> bool {
+    let dir = strip_key(dir).trim_end_matches(['/', '\\']).replace('\\', "/");
+    let file = strip_key(file).replace('\\', "/");
+    let dir = dir.to_ascii_lowercase();
+    let file = file.to_ascii_lowercase();
+    file.starts_with(&(dir + "/"))
+}
+
+fn strip_key(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    s.into_owned()
+}
+
 /// 校验图片子目录：必须是文档目录下的**相对**路径，且不能含 ".."（防目录穿越）。
 fn check_subdir(folder: &str) -> Result<String, String> {
     let mut parts: Vec<String> = Vec::new();
@@ -241,6 +304,31 @@ mod tests {
         assert_eq!(std::fs::read(d.join(&b.rel_path)).unwrap(), b"BBB");
 
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 本地图片出了文档目录就读不到() {
+        let d = tmp_dir("imgscope");
+        let doc = d.join("notes.md");
+        std::fs::write(&doc, "").unwrap();
+        std::fs::write(d.join("a.png"), b"PNG").unwrap();
+        let outside = tmp_dir("imgout");
+        let secret = outside.join("secret.png");
+        std::fs::write(&secret, b"SECRET").unwrap();
+
+        assert_eq!(read_image_in_doc(doc.to_str().unwrap(), "a.png").unwrap(), b"PNG");
+        let up = format!(
+            "../{}/secret.png",
+            outside.file_name().unwrap().to_string_lossy()
+        );
+        let escaped = read_image_in_doc(doc.to_str().unwrap(), &up).unwrap_err();
+        assert!(escaped.contains("文档目录"), "{escaped}");
+        let abs = read_image_in_doc(doc.to_str().unwrap(), secret.to_str().unwrap()).unwrap_err();
+        assert!(abs.contains("文档目录"), "{abs}");
+        assert_eq!(std::fs::read(&secret).unwrap(), b"SECRET");
+
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

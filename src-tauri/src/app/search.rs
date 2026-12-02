@@ -153,9 +153,18 @@ impl<'a> BackMapper<'a> {
     }
 
     /// 推进游标，返回小写展开包含 `t` 的那个原文字符。
+    ///
+    /// `t` 正好等于小写串长度时，这是合法的区间终点（命中停在没有尾换行的文末），
+    /// 不再去读下一个字符。
     fn char_at(&mut self, t: usize) -> OrigChar {
         loop {
-            let ch = self.text[self.orig..].chars().next().expect("游标越界");
+            let Some(ch) = self.text[self.orig..].chars().next() else {
+                return OrigChar {
+                    start: self.text.len(),
+                    end: self.text.len(),
+                    low_start: self.low,
+                };
+            };
             let low_end = self.low + lower_len(ch);
             if low_end > t {
                 return OrigChar {
@@ -282,5 +291,15 @@ mod tests {
     fn 没有命中返回空() {
         let e = ed(DOC);
         assert!(search_doc(&e, "找不到", 0).is_empty());
+    }
+
+    #[test]
+    fn 无尾换行时命中可以停在文末() {
+        let e = ed("Hello World");
+        let hits = search_doc(&e, "World", 0);
+        assert_eq!(hits.len(), 1, "{:?}", hits);
+        assert_eq!(hits[0].u16_start, 6);
+        assert_eq!(hits[0].u16_end, 11);
+        assert_eq!(hits[0].preview, "Hello World");
     }
 }

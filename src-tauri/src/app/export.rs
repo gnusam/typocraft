@@ -76,7 +76,8 @@ pub fn export_html(editor: &Editor, title: &str) -> String {
     let defs = DocDefs::scan(editor.doc.text());
     let mut body = String::new();
     for b in &index.blocks {
-        body.push_str(&strip_internal_attrs(&render_block(&editor.doc, b, &defs)));
+        let rendered = strip_internal_attrs(&render_block(&editor.doc, b, &defs));
+        body.push_str(&sanitize_html(&rendered));
     }
 
     let mut html = String::with_capacity(body.len() + CSS.len() + 256);
@@ -103,6 +104,278 @@ fn escape_html(s: &str) -> String {
         }
     }
     out
+}
+
+const ALLOW_TAGS: &[&str] = &[
+    "a", "blockquote", "br", "code", "del", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
+    "img", "input", "kbd", "li", "mark", "ol", "p", "pre", "s", "section", "span", "strong", "sub",
+    "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+];
+
+/// 这些标签连同里面的内容一起丢掉（脚本、嵌入、矢量图）。
+const DROP_CONTENT: &[&str] = &[
+    "script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript", "link",
+    "meta",
+];
+
+/// 按允许列表留下排版标签。去掉 `script`、事件属性和 `javascript:` 链接。
+fn sanitize_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    let mut dropping: Vec<String> = Vec::new();
+    while !rest.is_empty() {
+        if !rest.starts_with('<') {
+            if dropping.is_empty() {
+                if let Some(i) = rest.find('<') {
+                    out.push_str(&rest[..i]);
+                    rest = &rest[i..];
+                } else {
+                    out.push_str(rest);
+                    break;
+                }
+            } else if let Some(i) = rest.find('<') {
+                rest = &rest[i..];
+            } else {
+                break;
+            }
+            continue;
+        }
+        if rest.starts_with("<!--") {
+            match rest.find("-->") {
+                Some(end) => rest = &rest[end + 3..],
+                None => break,
+            }
+            continue;
+        }
+        let Some(end_rel) = tag_end(rest) else {
+            break;
+        };
+        let raw = rest[1..end_rel].to_string();
+        rest = &rest[end_rel + 1..];
+        let self_close = raw.trim_end().ends_with('/');
+        let body = raw.trim().trim_end_matches('/').trim();
+        let closing = body.starts_with('/');
+        let name_src = if closing { body[1..].trim() } else { body };
+        let name = tag_name(name_src);
+        if closing {
+            if dropping.last().is_some_and(|t| t == &name) {
+                dropping.pop();
+            } else if dropping.is_empty() && allowed(&name) {
+                out.push_str("</");
+                out.push_str(&name);
+                out.push('>');
+            }
+            continue;
+        }
+        if !dropping.is_empty() {
+            if drop_content(&name) && !self_close {
+                dropping.push(name);
+            }
+            continue;
+        }
+        if drop_content(&name) {
+            if !self_close {
+                dropping.push(name);
+            }
+            continue;
+        }
+        if !allowed(&name) {
+            continue;
+        }
+        if name == "input" && attr_value(name_src, "type").as_deref() != Some("checkbox") {
+            continue;
+        }
+        out.push('<');
+        out.push_str(&name);
+        write_attrs(&mut out, &name, name_src);
+        out.push('>');
+    }
+    out
+}
+
+fn allowed(name: &str) -> bool {
+    ALLOW_TAGS.contains(&name)
+}
+
+fn drop_content(name: &str) -> bool {
+    DROP_CONTENT.contains(&name)
+}
+
+fn tag_name(raw: &str) -> String {
+    raw.split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(['/', '>'])
+        .to_ascii_lowercase()
+}
+
+/// `raw` 从 `<` 的下一个字符开始，返回标签在 `raw` 所属字符串里的 `>` 下标（相对含 `<` 的原串，所以是 raw 内下标 + 1 的那个 `>`）。
+fn tag_end(src: &str) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let mut i = 1;
+    let mut quote = 0u8;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn write_attrs(out: &mut String, tag: &str, raw: &str) {
+    let Some(after) = raw.find(char::is_whitespace) else {
+        return;
+    };
+    let mut rest = raw[after..].trim_start();
+    while !rest.is_empty() {
+        let name_end = rest
+            .find(|c: char| c == '=' || c.is_whitespace() || c == '/')
+            .unwrap_or(rest.len());
+        if name_end == 0 {
+            break;
+        }
+        let name = rest[..name_end].to_ascii_lowercase();
+        rest = rest[name_end..].trim_start();
+        let value = if rest.starts_with('=') {
+            rest = rest[1..].trim_start();
+            if rest.starts_with('"') || rest.starts_with('\'') {
+                let q = rest.as_bytes()[0];
+                rest = &rest[1..];
+                match rest.find(q as char) {
+                    Some(i) => {
+                        let v = rest[..i].to_string();
+                        rest = rest[i + 1..].trim_start();
+                        v
+                    }
+                    None => {
+                        let v = rest.to_string();
+                        rest = "";
+                        v
+                    }
+                }
+            } else {
+                let i = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let v = rest[..i].to_string();
+                rest = rest[i..].trim_start();
+                v
+            }
+        } else {
+            String::new()
+        };
+        if !attr_ok(tag, &name, &value) {
+            continue;
+        }
+        out.push(' ');
+        out.push_str(&name);
+        if !value.is_empty() || rest_needs_value(&name) {
+            out.push_str("=\"");
+            out.push_str(&escape_html(&value));
+            out.push('"');
+        }
+    }
+}
+
+fn rest_needs_value(name: &str) -> bool {
+    !matches!(name, "checked" | "disabled")
+}
+
+fn attr_ok(tag: &str, name: &str, value: &str) -> bool {
+    if name.starts_with("on") || name == "srcset" || name == "srcdoc" {
+        return false;
+    }
+    if name == "style" {
+        let lower = value.to_ascii_lowercase();
+        return !lower.contains("javascript:")
+            && !lower.contains("expression(")
+            && !lower.contains("url(");
+    }
+    let plain = matches!(name, "class" | "id" | "title" | "alt" | "colspan" | "rowspan" | "align" | "start" | "width" | "height" | "span" | "scope" | "checked" | "disabled");
+    if plain {
+        return true;
+    }
+    if tag == "a" && name == "href" {
+        return safe_url(value);
+    }
+    if tag == "img" && name == "src" {
+        return safe_url(value);
+    }
+    if tag == "input" && name == "type" {
+        return value.eq_ignore_ascii_case("checkbox");
+    }
+    false
+}
+
+fn safe_url(value: &str) -> bool {
+    let t = value.trim();
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("//")
+    {
+        return false;
+    }
+    if let Some(scheme) = lower.split(':').next() {
+        if lower.contains(':') && !matches!(scheme, "https" | "http" | "mailto") {
+            return false;
+        }
+    }
+    true
+}
+
+fn attr_value(raw: &str, want: &str) -> Option<String> {
+    let Some(after) = raw.find(char::is_whitespace) else {
+        return None;
+    };
+    let mut rest = raw[after..].trim_start();
+    while !rest.is_empty() {
+        let name_end = rest
+            .find(|c: char| c == '=' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        if name_end == 0 {
+            break;
+        }
+        let name = rest[..name_end].to_ascii_lowercase();
+        rest = rest[name_end..].trim_start();
+        let value = if rest.starts_with('=') {
+            rest = rest[1..].trim_start();
+            if rest.starts_with('"') || rest.starts_with('\'') {
+                let q = rest.as_bytes()[0] as char;
+                rest = &rest[1..];
+                match rest.find(q) {
+                    Some(i) => {
+                        let v = rest[..i].to_string();
+                        rest = rest[i + 1..].trim_start();
+                        v
+                    }
+                    None => {
+                        let v = rest.to_string();
+                        rest = "";
+                        v
+                    }
+                }
+            } else {
+                let i = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let v = rest[..i].to_string();
+                rest = rest[i..].trim_start();
+                v
+            }
+        } else {
+            String::new()
+        };
+        if name == want {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// 去掉渲染结果里的内部属性（`data-src` / `data-sourcepos`）——导出件用不着它们。
@@ -169,6 +442,21 @@ mod tests {
             html.contains("<title>a&lt;b&amp;c&quot;d</title>"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn 导出保留排版并去掉脚本与事件() {
+        let e = Editor::new(
+            "<div class=\"x\">hello</div>\n\n<script>alert(1)</script>\n\n[点我](javascript:alert(1))\n\n<img src=\"x\" onerror=\"alert(1)\">\n",
+        );
+        let html = export_html(&e, "t");
+        let lower = html.to_ascii_lowercase();
+        assert!(html.contains("hello"), "{html}");
+        assert!(html.contains("class=\"x\""), "{html}");
+        assert!(!lower.contains("<script"), "{html}");
+        assert!(!lower.contains("javascript:"), "{html}");
+        assert!(!lower.contains("onerror"), "{html}");
+        assert!(html.contains("<p") || html.contains("点我"), "{html}");
     }
 
     #[test]

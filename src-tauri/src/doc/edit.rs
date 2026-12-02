@@ -63,6 +63,9 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
+/// 撤销栈上限。再老的步骤丢掉，内存不跟着会话时长涨。
+const UNDO_LIMIT: usize = 1024;
+
 /// 文档 + 块索引 + 撤销栈。
 pub struct Editor {
     pub doc: Document,
@@ -115,6 +118,11 @@ impl Editor {
             removed,
             inserted,
         });
+        // 长会话里每键一条记录。超过上限就丢掉最老的，避免撤销栈跟打字时长一起涨。
+        if self.undo.len() > UNDO_LIMIT {
+            let drop_n = self.undo.len() - UNDO_LIMIT;
+            self.undo.drain(0..drop_n);
+        }
         self.redo.clear();
         out
     }
@@ -185,7 +193,8 @@ impl Editor {
         self.doc.replace(start..end, inserted);
         let delta = inserted.len() as isize - removed.len() as isize;
         let defs_changed = self.refresh_defs(start, end, delta, &format!("{removed}{inserted}"));
-        let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta);
+        let new_end = start + inserted.len();
+        let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta, new_end);
         // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
         let u16_delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
         self.out(
@@ -216,7 +225,16 @@ impl Editor {
     /// 窗口重索引：只重解析受影响的几个块，其余块整体平移。
     ///
     /// 返回 `(win_from, win_old_len, win_new_len)`。
-    fn reindex(&mut self, bs: usize, bend: usize, delta: isize) -> (usize, usize, usize) {
+    ///
+    /// `edit_new_end` 是这次编辑在**新**文本里的终点。块内容不含行尾换行，
+    /// 窗口必须盖住真实被改的字节，并且先和文档长度比过再切片。
+    fn reindex(
+        &mut self,
+        bs: usize,
+        bend: usize,
+        delta: isize,
+        edit_new_end: usize,
+    ) -> (usize, usize, usize) {
         let n = self.index.len();
         if n == 0 {
             self.index = BlockIndex::build(&self.doc);
@@ -226,7 +244,17 @@ impl Editor {
         let win_to = (bend + 2).min(n - 1);
         let win_start = self.index.blocks[win_from].start_byte;
         let win_end_old = self.index.blocks[win_to].end_byte;
-        let win_end_new = (win_end_old as isize + delta) as usize;
+        let doc_len = self.doc.len();
+        let mut end = win_end_old as isize + delta;
+        if edit_new_end as isize > end {
+            end = edit_new_end as isize;
+        }
+        if win_start > doc_len || end < win_start as isize || end > doc_len as isize {
+            let old_len = n;
+            self.index = BlockIndex::build(&self.doc);
+            return (0, old_len, self.index.len());
+        }
+        let win_end_new = end as usize;
         let win_start_line = self.doc.line_of_byte(win_start);
         let text = &self.doc.text()[win_start..win_end_new];
         let rel = parse_slice(text);
@@ -326,7 +354,9 @@ impl Editor {
     fn refresh_defs(&mut self, start: usize, end: usize, delta: isize, touched: &str) -> bool {
         // `[` 或 `]` 出现/消失 → 引用的标签可能变了。
         // （逐字输入 `[^n]` 时，真正让引用成形的是最后那个 `]`。）
-        let mut dirty = touched.contains('[') || touched.contains(']');
+        // 文档里还没有任何定义、这一行也不是定义行时，括号只是正文，不必整篇重扫。
+        let brackets = touched.contains('[') || touched.contains(']');
+        let mut dirty = false;
         for d in self.defs.footnotes.iter_mut() {
             if d.start >= end {
                 d.start = (d.start as isize + delta) as usize;
@@ -342,6 +372,10 @@ impl Editor {
             } else if d.end > start {
                 dirty = true;
             }
+        }
+        // 已经有定义时，新的方括号可能改脚注编号或链接标签，仍要整篇重扫。
+        if brackets && (!self.defs.footnotes.is_empty() || !self.defs.refs.is_empty()) {
+            dirty = true;
         }
         // 改动后那一行成了定义行（`[label]:` / `[^label]:`，缩进 ≤ 3）
         // → 逐字输入定义时，`:` 那一下不会带 `[`/`]`，靠这条兜住。
@@ -600,5 +634,58 @@ mod tests {
         assert_eq!(e.doc.text(), "hello");
         assert_eq!(out.block_count, 1);
         assert_eq!(out.caret_u16, 5);
+    }
+
+    fn matches_rebuild(e: &Editor) {
+        let fresh = Document::new(e.doc.text());
+        assert_eq!(e.doc.line_count(), fresh.line_count(), "{:?}", e.doc.text());
+        for i in 1..=e.doc.line_count() {
+            assert_eq!(e.doc.line_start_byte(i), fresh.line_start_byte(i));
+            assert_eq!(e.doc.line_start_utf16(i), fresh.line_start_utf16(i));
+        }
+        let full = BlockIndex::build(&e.doc);
+        assert_eq!(e.index.len(), full.len(), "{:?}", e.doc.text());
+        for (a, b) in e.index.blocks.iter().zip(&full.blocks) {
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(a.start_line, b.start_line);
+            assert_eq!(a.end_line, b.end_line);
+            assert_eq!(a.start_byte, b.start_byte);
+            assert_eq!(a.end_byte, b.end_byte);
+        }
+    }
+
+    #[test]
+    fn 清空连续编辑与撤销后索引跟全量重建一致() {
+        let cases: &[(&str, &[(u32, u32, &str)])] = &[
+            ("A\nB", &[(1, 2, "")]),
+            ("A", &[(0, 1, "")]),
+            ("A", &[(0, 1, ""), (0, 0, "B")]),
+            ("A\n\n", &[(0, 3, "")]),
+            ("A\nB", &[(1, 2, ""), (1, 1, "x")]),
+        ];
+        for &(src, edits) in cases {
+            let mut e = Editor::new(src);
+            for &(start, end, text) in edits {
+                e.edit(start, end, text);
+                matches_rebuild(&e);
+            }
+        }
+        let mut e = Editor::new("A");
+        e.edit(0, 1, "");
+        matches_rebuild(&e);
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "A");
+        matches_rebuild(&e);
+    }
+
+    #[test]
+    fn 撤销栈有上限() {
+        let mut e = Editor::new("");
+        for i in 0..(UNDO_LIMIT as u32 + 30) {
+            e.edit(i, i, "x");
+        }
+        assert_eq!(e.undo.len(), UNDO_LIMIT);
+        assert!(e.doc.text().ends_with('x'));
+        assert_eq!(e.doc.text().len(), UNDO_LIMIT + 30);
     }
 }

@@ -37,6 +37,91 @@ export type BlockMeta = {
   /** 块起点的**全局** UTF-16 偏移（Rust 侧算好，前端直接加）。 */
   u16_start: number
 }
+
+/**
+ * 窗口之后的块共用一个平移量，不逐个改对象。
+ * 连续在同一处打字时，这一下是 O(1)，不再扫后面几万个块。
+ */
+export type U16Adjust = { from: number; bias: number }
+
+export function clipU16(blocks: BlockMeta[], adj: U16Adjust, tail: number) {
+  if (adj.bias === 0 || adj.from >= tail) return
+  const end = Math.min(tail, blocks.length)
+  for (let i = adj.from; i < end; i++) blocks[i].u16_start += adj.bias
+  adj.from = tail
+}
+
+export function noteU16Splice(adj: U16Adjust, indexShift: number) {
+  if (adj.bias !== 0) adj.from += indexShift
+}
+
+export function foldU16(blocks: BlockMeta[], adj: U16Adjust, from: number, delta: number) {
+  if (delta === 0) return
+  if (adj.bias === 0) {
+    adj.from = from
+    adj.bias = delta
+    return
+  }
+  if (from === adj.from) {
+    adj.bias += delta
+    return
+  }
+  if (from > adj.from) {
+    const end = Math.min(from, blocks.length)
+    for (let i = adj.from; i < end; i++) blocks[i].u16_start += adj.bias
+    adj.from = from
+    adj.bias += delta
+    return
+  }
+  for (let i = adj.from; i < blocks.length; i++) blocks[i].u16_start += adj.bias
+  adj.from = from
+  adj.bias = delta
+}
+
+export function flushU16(blocks: BlockMeta[], adj: U16Adjust) {
+  if (adj.bias === 0) return
+  for (let i = Math.max(0, adj.from); i < blocks.length; i++) blocks[i].u16_start += adj.bias
+  adj.bias = 0
+}
+
+export function readU16(blocks: BlockMeta[], adj: U16Adjust, i: number): BlockMeta | undefined {
+  const m = blocks[i]
+  if (!m) return
+  if (adj.bias !== 0 && i >= adj.from) {
+    return { kind: m.kind, lines: m.lines, chars: m.chars, u16_start: m.u16_start + adj.bias }
+  }
+  return m
+}
+
+/** 和 `foldU16` 同一套下标规则，作用在数字数组上（块的像素偏移表）。 */
+export function foldNum(values: number[], adj: U16Adjust, from: number, delta: number) {
+  if (delta === 0) return
+  if (adj.bias === 0) {
+    adj.from = from
+    adj.bias = delta
+    return
+  }
+  if (from === adj.from) {
+    adj.bias += delta
+    return
+  }
+  if (from > adj.from) {
+    const end = Math.min(from, values.length)
+    for (let i = adj.from; i < end; i++) values[i] += adj.bias
+    adj.from = from
+    adj.bias += delta
+    return
+  }
+  for (let i = adj.from; i < values.length; i++) values[i] += adj.bias
+  adj.from = from
+  adj.bias = delta
+}
+
+export function readNum(values: number[], adj: U16Adjust, i: number): number {
+  const v = values[i] ?? 0
+  return adj.bias !== 0 && i >= adj.from ? v + adj.bias : v
+}
+
 export type FetchBlocks = (from: number, count: number) => Promise<string[]>
 /** 块挂载后的回调（前端渲染的重元素：KaTeX / mermaid）。 */
 export type OnMount = (el: HTMLElement, index: number) => void
@@ -133,6 +218,10 @@ export class Virtualizer {
   private offsets: number[] = [0]
   private nodes = new Map<number, HTMLElement>()
   private inflight = new Set<number>()
+  /** 窗口之后的块还没写进对象的 UTF-16 平移。 */
+  private u16: U16Adjust = { from: 0, bias: 0 }
+  /** 某一块之后的像素偏移还没写进 `offsets` 的平移。 */
+  private off: U16Adjust = { from: 0, bias: 0 }
   private raf = 0
   private waiters: (() => void)[] = []
   private charsPerLine = 48
@@ -183,13 +272,26 @@ export class Virtualizer {
     if (w > 0 && colW > 0) this.charsPerLine = Math.max(8, colW / w)
   }
 
+  private release(el: HTMLElement) {
+    el.querySelectorAll<HTMLImageElement>('img[data-blob]').forEach((img) => {
+      const url = img.dataset.blob
+      if (url) URL.revokeObjectURL(url)
+    })
+  }
+
   setBlocks(meta: BlockMeta[]) {
     // 换文档：已挂载的节点是**上一篇**的内容 → 全部摘掉重来
     // （`update()` 不会重取已挂载的块，不清就会留着旧文档的 HTML）。
-    for (const [, el] of [...this.nodes]) el.remove()
+    for (const [, el] of [...this.nodes]) {
+      this.release(el)
+      el.remove()
+    }
     this.nodes.clear()
     this.gen++ // 在途的取块请求全部作废（否则旧文档的 HTML 会盖到新文档上）
+    this.inflight.clear()
     this.meta = meta
+    this.u16 = { from: 0, bias: 0 }
+    this.off = { from: 0, bias: 0 }
     this.calibrate()
     this.heights = meta.map((b) => estimateHeight(b, this.charsPerLine, this.scale))
     this.measured = meta.map(() => false)
@@ -198,31 +300,63 @@ export class Virtualizer {
     this.update()
   }
 
-  /** 重算偏移表与 spacer 高度。 */
+  /** 块 `i` 的像素起点；`i === 块数` 时是总高。 */
+  private yAt(i: number): number {
+    return readNum(this.offsets, this.off, i)
+  }
+
+  /** 换文档：偏移表整篇重写，清掉挂起的平移。 */
   private recompute() {
     const n = this.meta.length
+    this.off = { from: 0, bias: 0 }
     const off = this.offsets
-    // **原地填，不重新分配**：44k 块的偏移表每次编辑重建一张 = 每键白扔 350 KB 新数组
-    // （GC 压力直接体现在"键入时偶尔卡一下"上）。
     off.length = n + 1
+    off[0] = 0
     let acc = 0
     for (let i = 0; i < n; i++) {
       acc += this.heights[i]
       off[i + 1] = acc
     }
-    off[0] = 0
     this.spacer.style.height = `${acc}px`
+  }
+
+  /** 块 `index` 的高度变了 `dh`。后面所有偏移共用一个平移，不逐个改。 */
+  private addHeightDelta(index: number, dh: number) {
+    if (dh === 0) return
+    foldNum(this.offsets, this.off, index + 1, dh)
+    this.spacer.style.height = `${this.yAt(this.meta.length)}px`
+  }
+
+  /** 把挂起的像素平移写进数组。块数变化时先铺平，再从改动处重算。 */
+  private flushOff() {
+    if (this.off.bias === 0) return
+    for (let i = this.off.from; i < this.offsets.length; i++) this.offsets[i] += this.off.bias
+    this.off.bias = 0
+  }
+
+  /** 从块 `from` 起按当前高度重写偏移。前面的前缀和不动。 */
+  private recomputeFrom(from: number) {
+    this.flushOff()
+    const n = this.meta.length
+    this.offsets.length = n + 1
+    const start = from > 0 && from <= n ? from : 0
+    let acc = start === 0 ? 0 : this.offsets[start]
+    if (start === 0) this.offsets[0] = 0
+    for (let i = start; i < n; i++) {
+      acc += this.heights[i]
+      this.offsets[i + 1] = acc
+    }
+    this.spacer.style.height = `${this.offsets[n] ?? 0}px`
   }
 
   /** 偏移 <= y 的第一个块的索引。 */
   private indexAt(y: number): number {
-    const off = this.offsets
     let lo = 0
     let hi = this.meta.length - 1
     let ans = 0
     while (lo <= hi) {
       const mid = (lo + hi) >> 1
-      if (off[mid] <= y) {
+      if (this.yAt(mid) <= y) {
         ans = mid
         lo = mid + 1
       } else {
@@ -251,12 +385,13 @@ export class Virtualizer {
 
     for (const [i, el] of [...this.nodes]) {
       if (i < from || i > to) {
+        this.release(el)
         el.remove()
         this.nodes.delete(i)
       }
     }
     for (const [i, el] of this.nodes) {
-      el.style.top = `${this.offsets[i]}px`
+      el.style.top = `${this.yAt(i)}px`
     }
 
     // 缺失的块按连续段合并成一次请求
@@ -286,10 +421,13 @@ export class Virtualizer {
     try {
       htmls = await this.fetchBlocks(from, count)
     } finally {
-      this.inflight.delete(from)
+      if (gen === this.gen) this.inflight.delete(from)
     }
-    // 期间换了文档 → 这批结果作废（否则旧文档的 HTML 会挂到新文档上）
-    if (gen !== this.gen) return
+    // 期间换了文档 → 这批结果作废。再排一次，避免旧请求占着块号时把新文档的首屏跳过了。
+    if (gen !== this.gen) {
+      this.update()
+      return
+    }
 
     const added: { i: number; el: HTMLElement }[] = []
     for (let k = 0; k < htmls.length; k++) {
@@ -300,7 +438,7 @@ export class Virtualizer {
       el.dataset.index = String(i)
       // 先按估算高度定位再挂上去：不然新块会全部堆在 top:0，
       // 量"内容跳动"时量到的是"从 0 跳到正确位置"，不是真的跳。
-      el.style.top = `${this.offsets[i]}px`
+      el.style.top = `${this.yAt(i)}px`
       el.innerHTML = htmls[k]
       enableCheckboxes(el)
       this.content.appendChild(el)
@@ -352,11 +490,12 @@ export class Virtualizer {
    * 滚动到一半才标定 = 用户眼前的内容被推走。首屏就标定，
    * 那次挪动发生在**首帧之前**，用户看不见。
    */
-  private recalibrate(measured: { i: number; h: number }[]) {
-    if (this.calibrated) return
+  /** 返回 true 表示没测过的块全部重估了，偏移表得从头重算。 */
+  private recalibrate(measured: { i: number; h: number }[]): boolean {
+    if (this.calibrated) return false
     // 只在**靠近文档开头**时标定：重估所有未测量的块会让整个布局挪动，
     // 文档中间做这件事 = 用户的滚动位置被挪走几千像素。
-    if (this.scroller.scrollTop > this.scroller.clientHeight * 3) return
+    if (this.scroller.scrollTop > this.scroller.clientHeight * 3) return false
     let chars = 0
     let lines = 0
     for (const m of measured) {
@@ -367,15 +506,20 @@ export class Virtualizer {
       chars += meta.chars
       lines += l
     }
-    if (lines < 6) return // 样本太少，别乱改
+    if (lines < 6) return false // 样本太少，别乱改
     const cpl = chars / lines
-    if (cpl <= 0) return
+    if (cpl <= 0) return false
     this.calibrated = true
     this.charsPerLine = cpl
-    // 没测过的块按新系数重估（测过的用真实高度，不动）。
+    // 没测过的块按新系数重估（测过的用真实高度，不动）。从低到高，尾部平移能叠成一次。
     for (let i = 0; i < this.meta.length; i++) {
-      if (!this.measured[i]) this.heights[i] = estimateHeight(this.meta[i], cpl, this.scale)
+      if (this.measured[i]) continue
+      const h = estimateHeight(this.meta[i], cpl, this.scale)
+      const dh = h - this.heights[i]
+      this.heights[i] = h
+      this.addHeightDelta(i, dh)
     }
+    return true
   }
 
   /** 标定出来的"每行多少字符"（诊断用）。 */
@@ -403,7 +547,7 @@ export class Virtualizer {
    * 调估算器时用来逐块对账。
    */
   async debugRowsAt(i: number): Promise<string[]> {
-    await this.scrollTo(this.offsets[i])
+    await this.scrollTo(this.yAt(i))
     const out: string[] = []
     for (const [j, el] of this.nodes) {
       const meta = this.meta[j]
@@ -444,20 +588,22 @@ export class Virtualizer {
     // （偏移变大，视口里的块被推走），向上滚时装载的是视口**上方**的块
     // （偏移变小，视口里的块被拉回）——两个方向要一起对，锚点法才都对。
     const anchor = this.indexAt(this.scroller.scrollTop)
-    const anchorDelta = this.scroller.scrollTop - this.offsets[anchor]
+    const anchorDelta = this.scroller.scrollTop - this.yAt(anchor)
 
-    for (const m of measured) {
-      if (m.h > 0) {
+    const ordered = [...measured].sort((a, b) => a.i - b.i)
+    for (const m of ordered) {
+      if (m.h > 0 && m.i < this.heights.length) {
+        const dh = m.h - this.heights[m.i]
         this.heights[m.i] = m.h
         this.measured[m.i] = true
+        this.addHeightDelta(m.i, dh)
       }
     }
     this.recalibrate(measured)
-    this.recompute()
-    const newScroll = this.offsets[anchor] + anchorDelta
+    const newScroll = this.yAt(anchor) + anchorDelta
     if (newScroll !== this.scroller.scrollTop) this.scroller.scrollTop = newScroll
     for (const [i, el] of this.nodes) {
-      el.style.top = `${this.offsets[i]}px`
+      el.style.top = `${this.yAt(i)}px`
     }
 
     // 跳动 = 视口里的块在屏幕上挪了多少（滚动位置的变化已经算进屏幕坐标了）。
@@ -524,7 +670,7 @@ export class Virtualizer {
    */
   async scrollToBlock(i: number): Promise<void> {
     if (i < 0 || i >= this.meta.length) return
-    await this.scrollTo(this.offsets[i])
+    await this.scrollTo(this.yAt(i))
     const el = this.nodes.get(i)
     if (!el) return
     // 对齐目标是**内容的可见区顶部**，不是滚动容器的顶边：
@@ -540,9 +686,14 @@ export class Virtualizer {
     }
   }
 
-  /** 某个块的元数据。 */
+  /** 某个块的元数据。平移还叠在 adj 上时，返回的是加上平移后的起点。 */
   metaAt(i: number): BlockMeta | undefined {
-    return this.meta[i]
+    return readU16(this.meta, this.u16, i)
+  }
+
+  /** 把挂起的 UTF-16 平移写进块对象。换文档之前调用，数组本身要保持绝对偏移。 */
+  commitU16() {
+    flushU16(this.meta, this.u16)
   }
 
   /** 块总数（导出全量渲染时要知道取多少块）。 */
@@ -571,6 +722,7 @@ export class Virtualizer {
       const i = from + k
       const el = this.nodes.get(i)
       if (!el) continue
+      this.release(el)
       el.innerHTML = htmls[k]
       enableCheckboxes(el)
       measured.push({ i, h: el.offsetHeight })
@@ -590,6 +742,7 @@ export class Virtualizer {
     // 被替换区间的 DOM 节点先摘掉（数量对不上，重建更省事）。
     for (const [i, el] of [...this.nodes]) {
       if (i >= at && i < at + removed) {
+        this.release(el)
         el.remove()
         this.nodes.delete(i)
       }
@@ -605,14 +758,26 @@ export class Virtualizer {
       }
       this.nodes = moved
     }
+    clipU16(this.meta, this.u16, at + removed)
     this.meta.splice(at, removed, ...inserted)
-    this.heights.splice(
-      at,
-      removed,
-      ...inserted.map((b) => estimateHeight(b, this.charsPerLine, this.scale)),
-    )
-    this.measured.splice(at, removed, ...inserted.map(() => false))
-    this.recompute()
+    noteU16Splice(this.u16, inserted.length - removed)
+    if (inserted.length === removed) {
+      for (let i = 0; i < inserted.length; i++) {
+        const h = estimateHeight(inserted[i], this.charsPerLine, this.scale)
+        const dh = h - this.heights[at + i]
+        this.heights[at + i] = h
+        this.measured[at + i] = false
+        this.addHeightDelta(at + i, dh)
+      }
+    } else {
+      this.heights.splice(
+        at,
+        removed,
+        ...inserted.map((b) => estimateHeight(b, this.charsPerLine, this.scale)),
+      )
+      this.measured.splice(at, removed, ...inserted.map(() => false))
+      this.recomputeFrom(at)
+    }
     this.update()
   }
 
@@ -624,10 +789,7 @@ export class Virtualizer {
    * 后续编辑会用过期的全局偏移 → 编辑落到别的块里去（实测踩过）。
    */
   shiftU16(from: number, delta: number) {
-    if (delta === 0) return
-    for (let i = from; i < this.meta.length; i++) {
-      this.meta[i].u16_start += delta
-    }
+    foldU16(this.meta, this.u16, from, delta)
   }
 
   /**
@@ -651,6 +813,7 @@ export class Virtualizer {
         this.content.appendChild(el)
         this.nodes.set(i, el)
       }
+      this.release(el)
       el.innerHTML = htmls[k]
       enableCheckboxes(el)
       patched.push({ i, el })
@@ -659,13 +822,14 @@ export class Virtualizer {
     for (const { i, el } of patched) {
       const h = el.offsetHeight
       if (h > 0 && i < this.heights.length) {
+        const dh = h - this.heights[i]
         this.heights[i] = h
         this.measured[i] = true
+        this.addHeightDelta(i, dh)
       }
     }
-    this.recompute()
     for (const [j, e] of this.nodes) {
-      e.style.top = `${this.offsets[j]}px`
+      e.style.top = `${this.yAt(j)}px`
     }
     // 编辑后块里的图片/公式/图表要重新处理（不然只剩裸标记）
     for (const { i, el } of patched) this.onMount?.(el, i)
@@ -673,7 +837,7 @@ export class Virtualizer {
 
   /** 估算的总高（= 滚动条长度）。 */
   estimatedTotal(): number {
-    return this.offsets[this.meta.length]
+    return this.yAt(this.meta.length)
   }
 
   /** 首屏挂载时的首次布局耗时（ms）。 */

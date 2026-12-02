@@ -7,8 +7,12 @@
 //! M2 起这里多了一件事：文档要能被编辑，所以持有的是 `Editor`
 //! （源码 + 块索引 + 撤销栈），不是只读的 `Document`。
 
+use std::path::Path;
+use std::time::SystemTime;
+
 use serde::Serialize;
 
+use super::atomic::atomic_write;
 use crate::doc::blocks::BlockMeta;
 use crate::doc::edit::Editor;
 
@@ -24,19 +28,31 @@ pub struct DocMeta {
     pub blocks: Vec<BlockMeta>,
 }
 
+/// 上次和磁盘对齐时的版本。保存前用它判断文件有没有被别人改过。
+struct DiskStamp {
+    mtime: Option<SystemTime>,
+    len: u64,
+    fp: u64,
+}
+
 /// 已打开的文档：源码 + 块索引 + 撤销栈。
 pub struct DocSession {
     pub path: String,
     pub editor: Editor,
+    /// `None`：这份文档还没和磁盘上的文件对齐过（新建、还没另存为）。
+    stamp: Option<DiskStamp>,
 }
 
 impl DocSession {
     pub fn open(path: &str) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
-        let text = String::from_utf8(bytes).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
+        let path = canonical_key(path)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
+        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         Ok(Self {
-            path: path.to_string(),
+            path,
             editor: Editor::new(&text),
+            stamp: Some(DiskStamp::from_bytes(&bytes, mtime)),
         })
     }
 
@@ -47,6 +63,7 @@ impl DocSession {
         Self {
             path: String::new(),
             editor: Editor::new(""),
+            stamp: None,
         }
     }
 
@@ -79,18 +96,99 @@ impl DocSession {
     /// **原样写回磁盘**（Model B：磁盘上的字节就是内存里这段文本）。
     ///
     /// 不做任何行尾转换、不重排格式 → 没改过的文件写回去后 `git diff` 为空。
-    pub fn save(&self) -> Result<(), String> {
-        std::fs::write(&self.path, self.editor.doc.text().as_bytes())
-            .map_err(|e| format!("写入 {} 失败：{e}", self.path))
+    /// 磁盘上的版本和打开时（或上次保存时）对不上，就拒绝覆盖。
+    pub fn save(&mut self) -> Result<(), String> {
+        if self.path.is_empty() {
+            return Err("还没有保存路径".to_string());
+        }
+        self.ensure_disk_current()?;
+        let bytes = self.editor.doc.text().as_bytes();
+        atomic_write(Path::new(&self.path), bytes)?;
+        let mtime = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        self.stamp = Some(DiskStamp::from_bytes(bytes, mtime));
+        Ok(())
     }
 
     /// 另存为：写到新路径，并把当前文档的归属路径换过去。
     pub fn save_as(&mut self, path: &str) -> Result<(), String> {
-        std::fs::write(path, self.editor.doc.text().as_bytes())
-            .map_err(|e| format!("写入 {path} 失败：{e}"))?;
-        self.path = path.to_string();
+        let path = canonical_key(path)?;
+        let bytes = self.editor.doc.text().as_bytes();
+        atomic_write(Path::new(&path), bytes)?;
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        self.path = path;
+        self.stamp = Some(DiskStamp::from_bytes(bytes, mtime));
         Ok(())
     }
+
+    /// 文件还在，并且内容和上次对齐时一致（只改了修改时间也算一致）。
+    fn ensure_disk_current(&self) -> Result<(), String> {
+        let path = Path::new(&self.path);
+        let Some(stamp) = &self.stamp else {
+            return Ok(());
+        };
+        if !path.exists() {
+            return Err("磁盘上的文件已经不在了，没有覆盖。请另存为。".to_string());
+        }
+        let meta = std::fs::metadata(path).map_err(|e| format!("读取 {} 失败：{e}", self.path))?;
+        let mtime = meta.modified().ok();
+        if stamp.mtime == mtime && stamp.len == meta.len() {
+            return Ok(());
+        }
+        let disk = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", self.path))?;
+        if disk.len() as u64 == stamp.len && fingerprint(&disk) == stamp.fp {
+            return Ok(());
+        }
+        Err("磁盘上的文件已被其他程序修改，没有覆盖。请另存为。".to_string())
+    }
+}
+
+impl DiskStamp {
+    fn from_bytes(bytes: &[u8], mtime: Option<SystemTime>) -> Self {
+        Self {
+            mtime,
+            len: bytes.len() as u64,
+            fp: fingerprint(bytes),
+        }
+    }
+}
+
+/// 把路径收成稳定的绝对路径，用来判断两个标签是不是同一份文件。
+pub fn canonical_key(path: &str) -> Result<String, String> {
+    let path = Path::new(path);
+    let resolved = if path.exists() {
+        std::fs::canonicalize(path).map_err(|e| format!("路径无效：{e}"))?
+    } else {
+        let name = path
+            .file_name()
+            .ok_or_else(|| format!("路径无效：{}", path.display()))?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let parent = std::fs::canonicalize(parent).map_err(|e| format!("路径无效：{e}"))?;
+        parent.join(name)
+    };
+    Ok(strip_verbatim(&resolved))
+}
+
+fn strip_verbatim(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    s.into_owned()
+}
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash ^ (bytes.len() as u64)
 }
 
 /// 从命令行参数里挑出真实存在的文件路径。
@@ -166,8 +264,14 @@ mod tests {
         // 另存为：内容写到新路径，归属路径换过去
         let p2 = std::env::temp_dir().join("md_editor_save_test2.md");
         s.save_as(p2.to_str().unwrap()).unwrap();
-        assert_eq!(s.path, p2.to_str().unwrap());
+        assert_eq!(s.path, canonical_key(p2.to_str().unwrap()).unwrap());
         assert_eq!(std::fs::read_to_string(&p2).unwrap(), after);
+
+        // 别人改过盘 → 拒绝覆盖，磁盘上仍是那份改动
+        std::fs::write(&p2, "外部修改\n").unwrap();
+        let err = s.save().unwrap_err();
+        assert!(err.contains("其他程序"), "{err}");
+        assert_eq!(std::fs::read_to_string(&p2).unwrap(), "外部修改\n");
 
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&p2);

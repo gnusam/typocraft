@@ -11,7 +11,7 @@
 //!
 //! 性能约定：换算是块内操作（虚拟化后每次只处理一个小块），
 //! 所以用「二分定位行 + 行内扫描」，不做全文扫描。
-//! 编辑时两张行首表按 delta 增量更新，代价 O(行数)。
+//! 编辑时两张行首表按 delta 增量更新，代价 O(受影响点之后的行数)。
 
 use std::ops::Range;
 
@@ -158,15 +158,22 @@ impl Document {
 
         // 受影响的旧行区间（1-based，含）
         let first_line = self.line_of_byte(start);
-        let last_line = if end > start {
+        let mut last_line = if end > start {
             self.line_of_byte(end - 1)
         } else {
             first_line
         };
 
+        let removed_slice = &self.text[start..end];
         let removed_len = end - start;
         let delta_byte = with.len() as isize - removed_len as isize;
-        let delta_u16 = utf16_len(with) as isize - utf16_len(&self.text[start..end]) as isize;
+        let delta_u16 = utf16_len(with) as isize - utf16_len(removed_slice) as isize;
+        // 删掉的换行会把后面的行并进这一行。那些行的起点不能只做平移，
+        // 否则 `A\nB` 删掉换行后会留下一个不属于任何换行的行首。
+        let merged = removed_slice.bytes().filter(|&b| b == b'\n').count();
+        if merged > 0 {
+            last_line = (last_line + merged).min(self.line_starts.len());
+        }
 
         // **原地替换**，不为整篇文档再分配一份字符串。
         // 2.4 MB / 44k 行的文档每键一次全量拷贝 = 每键白扔 2.4 MB 的分配与内存带宽
@@ -183,16 +190,20 @@ impl Document {
 
         let (mut mid_starts, mut mid_u16) =
             split_lines(&self.text[p..q], p, self.line_start_utf16(first_line));
-        // 受影响区间若以换行结尾，split_lines 会多 push 一个"尾部起点"（== q）。
-        // 那是未受影响尾部的边界，不属于受影响行，必须去掉，否则行数会多 1。
-        if mid_starts.last() == Some(&q) {
+        // 受影响区间若以换行结尾，split_lines 会多出一个等于 q 的起点。
+        // 后面还有没改到的尾部时，那个起点和尾部的第一行重复，要去掉。
+        // 没有尾部时它是文末的空行（"\n" 的行首是 [0, 1]），必须留下。
+        // 唯一的首行起点也不能被这次弹出清掉。
+        if tail_len > 0 && mid_starts.last() == Some(&q) && mid_starts.len() > 1 {
             mid_starts.pop();
             mid_u16.pop();
         }
+        if mid_starts.is_empty() {
+            mid_starts.push(p);
+            mid_u16.push(self.line_start_utf16(first_line));
+        }
 
-        // 行首表：**只替换受影响的那一段**，尾部整体平移 delta。
-        // 原地改（splice + 平移），不重新分配整张表
-        // （44k 行的表 = 每键 2×350 KB 的分配）。
+        // 行首表：替换受影响的那一段，尾部整体加上 delta。
         let tail_at = (first_line - 1) + mid_starts.len();
         self.line_starts.splice(first_line - 1..last_line, mid_starts);
         for s in self.line_starts[tail_at..].iter_mut() {
@@ -202,6 +213,49 @@ impl Document {
         self.line_utf16_starts.splice(first_line - 1..last_line, mid_u16);
         for u in self.line_utf16_starts[tail_at..].iter_mut() {
             *u = (*u as isize + delta_u16) as usize;
+        }
+        if !self.line_table_ok() {
+            let (bytes, u16s) = split_lines(&self.text, 0, 0);
+            self.line_starts = bytes;
+            self.line_utf16_starts = u16s;
+        }
+    }
+
+    /// 行首表必须留着首行 0，并且除了首行，每个起点前面都是换行。
+    fn line_table_ok(&self) -> bool {
+        if self.line_starts.is_empty()
+            || self.line_utf16_starts.is_empty()
+            || self.line_starts[0] != 0
+            || self.line_utf16_starts[0] != 0
+            || self.line_starts.len() != self.line_utf16_starts.len()
+        {
+            return false;
+        }
+        let last = *self.line_starts.last().unwrap();
+        let tail_ok = if self.text.is_empty() {
+            self.line_starts.len() == 1
+        } else if self.text.ends_with('\n') {
+            last == self.text.len()
+        } else {
+            last < self.text.len()
+        };
+        if !tail_ok {
+            return false;
+        }
+        // 逐行核对是 O(行数)。发行构建里打字路径不再做；调试构建和测试仍全表核对。
+        #[cfg(debug_assertions)]
+        {
+            let bytes = self.text.as_bytes();
+            return self.line_starts.windows(2).all(|w| w[0] < w[1])
+                && self.line_starts.iter().all(|s| *s <= self.text.len())
+                && self.line_starts
+                    .iter()
+                    .skip(1)
+                    .all(|&s| s > 0 && bytes.get(s - 1) == Some(&b'\n'));
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            true
         }
     }
 
@@ -425,5 +479,43 @@ mod tests {
         assert_eq!(d.line_count(), 1);
         assert_eq!(d.byte_to_utf16(0), 0);
         assert_eq!(d.utf16_to_byte(0), 0);
+    }
+
+    fn same_lines(got: &Document, text: &str) {
+        let fresh = Document::new(text);
+        assert_eq!(got.text(), text);
+        assert_eq!(got.line_starts, fresh.line_starts, "{text:?}");
+        assert_eq!(got.line_utf16_starts, fresh.line_utf16_starts, "{text:?}");
+    }
+
+    #[test]
+    fn 删换行与清空后行首表跟全量重建一致() {
+        let mut d = Document::new("A\nB");
+        d.delete(1..2);
+        same_lines(&d, "AB");
+
+        let mut d = Document::new("A");
+        d.delete(0..1);
+        same_lines(&d, "");
+        assert_eq!(d.line_starts, vec![0]);
+        d.insert(0, "B");
+        same_lines(&d, "B");
+
+        let mut d = Document::new("A");
+        d.delete(0..1);
+        // 撤销在编辑器里是把删掉的字节插回去；这里直接插回，行首表不能是空的。
+        d.insert(0, "A");
+        same_lines(&d, "A");
+
+        // 文末换行要留下下一行的起点。没有尾部时不能把它当成重复边界丢掉。
+        let mut d = Document::new("");
+        d.insert(0, "\n");
+        same_lines(&d, "\n");
+        let mut d = Document::new("ab");
+        d.insert(2, "\n");
+        same_lines(&d, "ab\n");
+        let mut d = Document::new("ab\nc");
+        d.insert(2, "\n");
+        same_lines(&d, "ab\n\nc");
     }
 }

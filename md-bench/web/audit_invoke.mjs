@@ -21,13 +21,13 @@ const NEED_TAB = [
   'open_document', 'new_document', 'close_document', 'get_blocks_html', 'edit',
   'undo', 'redo', 'get_block_source', 'doc_meta', 'get_document_text',
   'footnote_block', 'save_document', 'save_document_as', 'search_document',
-  'outline_document', 'export_html', 'save_image',
+  'outline_document', 'export_html', 'export_html_file', 'read_doc_image', 'save_image',
 ]
 
 /** 不该带 tab 的命令（应用级 / 文件级）。 */
 const NO_TAB = [
-  'take_pending_paths', 'load_settings', 'save_settings', 'write_text_file',
-  'write_binary_file', 'app_platform',
+  'take_pending_paths', 'load_settings', 'save_settings', 'pick_open_path',
+  'claim_recent', 'canonical_path', 'export_png_file', 'app_platform',
 ]
 
 const findCalls = (cmd) => {

@@ -1,10 +1,19 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core'
-import { dirname, join } from '@tauri-apps/api/path'
+import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { open, save } from '@tauri-apps/plugin-dialog'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import './style.css'
-import { Virtualizer, KIND, type BlockMeta } from './virtual'
+import {
+  Virtualizer,
+  KIND,
+  clipU16,
+  foldU16,
+  flushU16,
+  noteU16Splice,
+  readU16,
+  type BlockMeta,
+  type U16Adjust,
+} from './virtual'
 import {
   Proxy,
   diff,
@@ -88,6 +97,14 @@ type Tab = {
   activeNorm: string
   caretRaw: number
   titleBase: string
+  /** 成功落地的编辑次数。查找结果绑在这个版本上。 */
+  rev: number
+  /** 源码模式，或整篇选中时，已确认的全文。 */
+  fullRaw: string
+  /** 代理框里现在是整篇，不是当前块。跟着标签走，不能留在全局上。 */
+  whole: boolean
+  /** 后台标签上还没写进块对象的 UTF-16 平移。当前标签的平移在虚拟滚动器里。 */
+  u16: U16Adjust
 }
 
 const scroller = document.querySelector<HTMLElement>('#scroller')!
@@ -121,14 +138,39 @@ let caretRaw = 0
 let lastKeyDown = 0
 /** 最近一次编辑的 promise（自检要 await 它）。 */
 let lastEdit: Promise<void> | null = null
+/** 每个标签一条队列：下一笔差分用上一笔已经确认的源码。 */
+const editTail = new Map<string, Promise<void>>()
+
+function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<void> {
+  const prev = editTail.get(tab) ?? Promise.resolve()
+  const run = prev.then(job, job)
+  editTail.set(
+    tab,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  )
+  return run
+}
 /** 当前文档的路径（空 = 还没打开）。 */
 let docPath = ''
 /** 有未保存的改动（标题上显示 ●）。 */
 let dirty = false
 /** 标题里的块数等信息（换文档后要重算）。 */
 let titleBase = 'MarkEditor'
-/** 按键 → 上屏 的实测耗时（ms）。 */
+/** 自检要的全量样本。日常按键不往这里堆。 */
 const latencies: number[] = []
+/** 状态栏用的固定窗口。 */
+const LAT_WIN = 128
+const latWindow: number[] = []
+let collectAllLat = false
+
+function noteLatency(ms: number) {
+  if (collectAllLat) latencies.push(ms)
+  latWindow.push(ms)
+  if (latWindow.length > LAT_WIN) latWindow.shift()
+}
 /** 光标定位偏差（px）：代理 textarea 位置 vs 渲染层 caret 矩形。 */
 let caretDev = { dx: 0, dy: 0 }
 /** 整篇选中模式（Ctrl+A）：代理 textarea 持有全文。 */
@@ -158,6 +200,7 @@ function snapshot() {
   t.activeNorm = activeNorm
   t.caretRaw = caretRaw
   t.titleBase = titleBase
+  t.whole = wholeDoc
 }
 
 /** 从标签页对象恢复"当前文档"状态（切进来时调用）。 */
@@ -169,6 +212,7 @@ function restore(t: Tab) {
   activeNorm = t.activeNorm
   caretRaw = t.caretRaw
   titleBase = t.titleBase
+  wholeDoc = t.whole
 }
 
 // --- 应用设置（M6.5）---------------------------------------------------
@@ -182,8 +226,14 @@ let settings: Settings = {
 }
 
 const proxy = new Proxy(overlay, {
-  onInput: (value, sel) => {
-    lastEdit = onInput(value, sel)
+  onInput: (value, _sel) => {
+    const tab = tid()
+    const block = activeBlock
+    const whole = wholeDoc
+    const now = performance.now()
+    const t0 = lastKeyDown > 0 && now - lastKeyDown < 200 ? lastKeyDown : now
+    lastKeyDown = 0
+    lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, whole, value, t0))
   },
   onKey: (e) => onKey(e),
   onSelection: () => {
@@ -230,8 +280,31 @@ async function main() {
   // 调试钩子：自动保存定时器的状态（验收脚本要看它有没有真的挂上）。
   ;(window as unknown as { __mdAutosave: () => { secs: number; armed: boolean } }).__mdAutosave =
     () => ({ secs: autosaveSecs, armed: autosaveTimer !== 0 })
+  ;(window as unknown as { __mdGrant: (path: string) => Promise<void> }).__mdGrant = (path) =>
+    invoke('debug_grant_path', { path })
+  ;(window as unknown as { __mdOpen: (path: string) => Promise<unknown> }).__mdOpen = (path) =>
+    openDoc(path, true)
+  ;(window as unknown as { __mdSource: () => Promise<string> }).__mdSource = () =>
+    invoke('get_document_text', { tab: tid() })
+  ;(window as unknown as { __mdPath: () => string }).__mdPath = () => docPath
+  ;(window as unknown as { __mdFocusEditor: () => Promise<boolean> }).__mdFocusEditor = async () => {
+    if (v.metaCount() === 0) beginEmptyEdit()
+    else {
+      await v.scrollTo(0)
+      const src = await sourceOf(0)
+      if (src !== null) await activateBlock(0, src, src.length)
+    }
+    proxy.ta.focus()
+    return document.activeElement === proxy.ta
+  }
 
-  const meta = path ? await openDoc(path, false) : await newDoc()
+  let meta: DocMeta
+  try {
+    meta = path ? await openDoc(path, false) : await newDoc()
+  } catch (e) {
+    renderStats(`没打开：${String(e)}`)
+    meta = await newDoc()
+  }
   const tMeta = performance.now()
   await v.whenSettled()
   const tFirst = performance.now()
@@ -254,6 +327,7 @@ async function main() {
   )
   // 应用已运行时再双击 .md → 单实例插件 → Rust 发事件 → 这里打开。
   void listenOpenRequests()
+  void listenClose()
   // 拖进来的 .md 文件（FA.6）
   void listenDragDrop()
   renderTabBar()
@@ -326,13 +400,38 @@ async function fetchBlocks(from: number, count: number): Promise<string[]> {
   return htmls
 }
 
-/** 打开一个文件到新标签页（或替换当前标签页）。 */
+/** 打开一个文件到新标签页（或替换当前标签页）。同一规范路径复用已有标签。 */
 async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
+  const key = await invoke<string>('canonical_path', { path })
+  const opened = tabs.find((t) => t.path === key)
+  if (opened) {
+    await gotoTab(opened.id)
+    return {
+      path: key,
+      byte_len: 0,
+      block_count: opened.blocks.length,
+      blocks: opened.blocks,
+    }
+  }
   const id = newTab ? `t${++tabSeq}` : curId || `t${++tabSeq}`
-  const meta = await invoke<DocMeta>('open_document', { tab: id, path })
+  let meta: DocMeta
+  try {
+    meta = await invoke<DocMeta>('open_document', { tab: id, path: key })
+  } catch (e) {
+    const already = /already-open:(\S+)/.exec(String(e))
+    if (!already) throw e
+    await gotoTab(already[1])
+    const t = tabs.find((x) => x.id === already[1])
+    return {
+      path: key,
+      byte_len: 0,
+      block_count: t?.blocks.length ?? 0,
+      blocks: t?.blocks ?? [],
+    }
+  }
   const t: Tab = {
     id,
-    path,
+    path: meta.path || key,
     dirty: false,
     blocks: meta.blocks,
     activeBlock: -1,
@@ -340,12 +439,16 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     activeNorm: '',
     caretRaw: 0,
     titleBase: `MarkEditor ${meta.block_count}块`,
+    rev: 0,
+    fullRaw: '',
+    whole: false,
+    u16: { from: 0, bias: 0 },
   }
   const exist = tabs.findIndex((x) => x.id === id)
   if (exist >= 0) tabs[exist] = t
   else tabs.push(t)
   await gotoTab(id)
-  rememberRecent(path)
+  rememberRecent(t.path)
   return meta
 }
 
@@ -363,9 +466,14 @@ async function newDoc(): Promise<DocMeta> {
     activeNorm: '',
     caretRaw: 0,
     titleBase: 'MarkEditor 空文档',
+    rev: 0,
+    fullRaw: '',
+    whole: false,
+    u16: { from: 0, bias: 0 },
   }
   tabs.push(t)
   await gotoTab(id)
+  beginEmptyEdit()
   return meta
 }
 
@@ -389,24 +497,49 @@ async function gotoTab(id: string): Promise<void> {
     snapshot()
     curId = id
     restore(target)
+    searchHits = []
+    searchBind = null
+    searchCur = -1
   }
+  v.commitU16()
+  flushU16(target.blocks, target.u16)
   v.setBlocks(target.blocks)
   await v.whenSettled()
   updateTitle()
   renderTabBar()
-  if (target.activeBlock >= 0) {
+  if (srcModeOn) {
+    srcRaw = await invoke<string>('get_document_text', { tab: id })
+    srcNorm = normalizeSource(srcRaw)
+    target.fullRaw = srcRaw
+    target.whole = false
+    wholeDoc = false
+    srcMode.value = srcNorm
+  } else if (target.whole) {
+    wholeDoc = true
+    activeBlock = -1
+    activeRaw = target.fullRaw
+    activeNorm = normalizeSource(target.fullRaw)
+    caretRaw = activeRaw.length
+    proxy.setValue(activeNorm, 0)
+    proxy.ta.setSelectionRange(0, activeNorm.length)
+  } else if (target.activeBlock >= 0) {
     const src = await sourceOf(target.activeBlock)
     if (src !== null) await activateBlock(target.activeBlock, src, target.caretRaw)
   }
 }
 
-/** 关掉标签页（脏的先存盘，存不进去就不关）。 */
-async function closeTab(id: string): Promise<void> {
+/** 关掉标签页。脏的先问保存 / 不保存 / 取消。 */
+async function closeTab(id: string): Promise<boolean> {
   const t = tabs.find((x) => x.id === id)
-  if (!t) return
+  if (!t) return true
   if (t.dirty) {
-    const ok = await saveTab(t)
-    if (!ok) return
+    if (t.id !== curId) await gotoTab(t.id)
+    const choice = await askSave(tabTitle(t))
+    if (choice === 'cancel') return false
+    if (choice === 'save') {
+      const ok = await saveTab(t)
+      if (!ok) return false
+    }
   }
   await invoke('close_document', { tab: id })
   const i = tabs.indexOf(t)
@@ -418,23 +551,89 @@ async function closeTab(id: string): Promise<void> {
     else await newDoc()
   }
   renderTabBar()
+  return true
 }
 
-/** 存某个标签页的文档。 */
+/** 存某个标签页的文档。没有路径就走另存为。 */
 async function saveTab(t: Tab): Promise<boolean> {
+  if (!t.path) {
+    if (t.id !== curId) await gotoTab(t.id)
+    return doSaveAs()
+  }
   try {
     await invoke<string>('save_document', { tab: t.id })
+    t.dirty = false
     if (t.id === curId) {
       dirty = false
       updateTitle()
-    } else {
-      t.dirty = false
     }
     renderTabBar()
     return true
   } catch (e) {
     renderStats(`保存失败：${String(e)}`)
     return false
+  }
+}
+
+function tabTitle(t: Tab): string {
+  return t.path ? t.path.split(/[\\/]/).pop()! : '未命名'
+}
+
+type SaveChoice = 'save' | 'discard' | 'cancel'
+
+/** 保存 / 不保存 / 取消。关标签和关窗口共用。 */
+function askSave(name: string): Promise<SaveChoice> {
+  return new Promise((resolve) => {
+    const back = document.createElement('div')
+    back.className = 'modal-back'
+    const box = document.createElement('div')
+    box.className = 'modal-box'
+    const text = document.createElement('p')
+    text.textContent = `「${name}」有未保存的修改。`
+    const actions = document.createElement('div')
+    actions.className = 'modal-actions'
+    const finish = (choice: SaveChoice) => {
+      back.remove()
+      resolve(choice)
+    }
+    for (const [label, choice] of [
+      ['保存', 'save'],
+      ['不保存', 'discard'],
+      ['取消', 'cancel'],
+    ] as const) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.textContent = label
+      btn.onclick = () => finish(choice)
+      actions.appendChild(btn)
+    }
+    box.appendChild(text)
+    box.appendChild(actions)
+    back.appendChild(box)
+    document.body.appendChild(back)
+  })
+}
+
+let closePrompt = false
+
+/** 关窗口：每个脏标签都走同一条三选一。全部处理完才销毁窗口。 */
+async function onCloseRequested() {
+  if (closePrompt) return
+  closePrompt = true
+  try {
+    for (const t of [...tabs]) {
+      if (!tabs.includes(t) || !t.dirty) continue
+      await gotoTab(t.id)
+      const choice = await askSave(tabTitle(t))
+      if (choice === 'cancel') return
+      if (choice === 'save') {
+        const ok = await saveTab(t)
+        if (!ok) return
+      }
+    }
+    await getCurrentWindow().destroy()
+  } finally {
+    closePrompt = false
   }
 }
 
@@ -453,7 +652,14 @@ function renderTabBar() {
     title: t.path ? t.path.split(/[\\/]/).pop()! : '未命名',
     dirty: t.dirty,
   }))
-  renderTabs(host, infos, curId, (id) => void gotoTab(id), (id) => void closeTab(id))
+  renderTabs(
+    host,
+    infos,
+    curId,
+    (id) => void gotoTab(id),
+    (id) => void closeTab(id),
+    () => void newDoc(),
+  )
 }
 
 /** 应用设置到界面（主题、字号、自动保存）。 */
@@ -540,11 +746,16 @@ function wireInput() {
       }
     }
     const blk = t.closest?.('.blk') as HTMLElement | null
-    if (!blk) return
+    if (!blk) {
+      if (v.metaCount() === 0) {
+        e.preventDefault()
+        beginEmptyEdit()
+      }
+      return
+    }
     const index = Number(blk.dataset.index)
     if (!Number.isFinite(index)) return
     e.preventDefault() // 别让浏览器把焦点/原生光标抢走
-    wholeDoc = false
     void activateAt(index, e.clientX, e.clientY)
   })
   // 右键：段落命令菜单。Shift+右键 → 放行**原生**菜单（复制粘贴等还在）。
@@ -573,15 +784,16 @@ function wireInput() {
   // textarea 的 value 会被规范成 LF，所以这里存两份：raw（发给 Rust 的偏移用它）
   // 与 norm（textarea 持有它）。
   srcMode.addEventListener('input', () => {
-    const d = diff(srcNorm, srcMode.value)
-    if (!d) return
-    srcNorm = srcMode.value
-    void invoke('edit', {
-      tab: tid(),
-      start: normToRaw(srcRaw, d.start),
-      end: normToRaw(srcRaw, d.end),
-      text: d.text,
-    })
+    const tab = tid()
+    const value = srcMode.value
+    lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value))
+  })
+  scroller.addEventListener('mousedown', (e) => {
+    if (v.metaCount() !== 0) return
+    const t = e.target as HTMLElement
+    if (t.closest?.('.blk')) return
+    e.preventDefault()
+    beginEmptyEdit()
   })
 
   // 按钮在 index.html 里（静态的，不受 #stats 刷新影响）。
@@ -669,7 +881,8 @@ function await_closeTab(id: string) {
 
 /** 取块源码（当前块直接用缓存）。 */
 async function sourceOf(index: number): Promise<string | null> {
-  if (index === activeBlock) return activeRaw
+  // 整篇选中时 activeRaw 是全文，不能当成这一块的源码。
+  if (!wholeDoc && index === activeBlock) return activeRaw
   return await invoke<string | null>('get_block_source', { tab: tid(), index })
 }
 
@@ -682,6 +895,9 @@ async function activateBlock(index: number, src: string, caret: number, focus = 
   activeRaw = src
   activeNorm = normalizeSource(src)
   caretRaw = Math.max(0, Math.min(caret, activeRaw.length))
+  wholeDoc = false
+  const t = cur()
+  if (t) t.whole = false
   proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
   // `focus=false`：查找面板在用的时候**不能抢焦点** ——
   // 焦点一走，用户接着打的字就打到文档里去了（查找框里打字却改到了正文）。
@@ -705,6 +921,14 @@ async function activateAt(index: number, x: number, y: number) {
  * 定义块可能在文档另一头，所以是**跨块**跳转：
  * 先让 Rust 查标签 → 块索引，再让虚拟滚动器滚过去，最后把光标放进定义块。
  */
+/** 块元数据。当前标签的平移在虚拟滚动器上，后台标签的平移在 `t.u16` 上。 */
+function blockMeta(tab: string, i: number): BlockMeta | undefined {
+  if (tab === curId) return v.metaAt(i)
+  const t = tabs.find((x) => x.id === tab)
+  if (!t) return
+  return readU16(t.blocks, t.u16, i)
+}
+
 async function jumpToFootnote(sup: HTMLElement) {
   const a = sup.querySelector('a[href^="#fn-"]')
   const href = a?.getAttribute('href') ?? ''
@@ -733,22 +957,30 @@ async function toggleTask(input: HTMLInputElement) {
   const blk = li?.closest('.blk') as HTMLElement | null
   if (!li || !blk) return
   const index = Number(blk.dataset.index)
-  const src = await sourceOf(index)
-  if (src === null) return
-  const range = srcRange(li)
-  if (!range) return
-  const m = /\[([ xX])\]/.exec(src.slice(range.s, range.e))
-  if (!m) return
-  const meta = v.metaAt(index)
-  if (!meta) return
-  const local = range.s + m.index
-  const out = await invoke<EditOut>('edit', {
-    tab: tid(),
-    start: meta.u16_start + local,
-    end: meta.u16_start + local + 3,
-    text: input.checked ? '[ ]' : '[x]',
+  const checked = input.checked
+  const tab = tid()
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const src =
+      tab === curId && !wholeDoc && index === activeBlock
+        ? activeRaw
+        : await invoke<string | null>('get_block_source', { tab, index })
+    if (src === null) return
+    const range = srcRange(li)
+    if (!range) return
+    const m = /\[([ xX])\]/.exec(src.slice(range.s, range.e))
+    if (!m) return
+    const meta = blockMeta(tab, index)
+    if (!meta) return
+    const local = range.s + m.index
+    const out = await invoke<EditOut>('edit', {
+      tab,
+      start: meta.u16_start + local,
+      end: meta.u16_start + local + 3,
+      text: checked ? '[ ]' : '[x]',
+    })
+    applyEdit(out, true, tab)
+    await syncSourceView(tab)
   })
-  applyEdit(out, true) // 勾选不该动光标
 }
 
 /** 这个文档的行尾风格（Model B：写回磁盘要保持原样）。 */
@@ -759,48 +991,126 @@ function eolOf(raw: string): string {
 /** 编辑路径的分段耗时（诊断用）：每次编辑记 [invoke 往返, applyEdit] 毫秒。 */
 const editTimings: number[] = []
 
-/** textarea 的值变了 → 算差异 → 发给 Rust → 更新 DOM 与光标。 */
-async function onInput(value: string, sel: number) {
-  if (wholeDoc) return onInputWholeDoc(value)
-  if (activeBlock < 0) return
-  const d = diff(activeNorm, value)
+/** 空文档没有块。点进来或新建之后，从偏移 0 开始打字。 */
+function beginEmptyEdit() {
+  wholeDoc = true
+  activeBlock = -1
+  activeRaw = ''
+  activeNorm = ''
+  caretRaw = 0
+  const t = cur()
+  if (t) {
+    t.activeBlock = -1
+    t.activeRaw = ''
+    t.activeNorm = ''
+    t.caretRaw = 0
+    t.fullRaw = ''
+    t.whole = true
+  }
+  proxy.setValue('', 0)
+  proxy.ta.focus({ preventScroll: true })
+}
+
+/**
+ * 用这一笔执行时已经确认的源码做差分。
+ * 全文模式替换的是差分区间，不能拿插入的那几个字去盖掉整篇。
+ */
+async function commitInput(tab: string, block: number, whole: boolean, value: string, t0: number) {
+  const t = tabs.find((x) => x.id === tab)
+  if (!t) return
+  if (!whole && block < 0) return
+  const onScreen = tab === curId
+  const baseRaw = whole ? t.fullRaw : onScreen ? activeRaw : t.activeRaw
+  const baseNorm = whole ? normalizeSource(baseRaw) : onScreen ? activeNorm : t.activeNorm
+  const d = diff(baseNorm, value)
   if (!d) return
-  const meta = v.metaAt(activeBlock)
-  if (!meta) return
+  const localStart = normToRaw(baseRaw, d.start)
+  const localEnd = normToRaw(baseRaw, d.end)
+  let start = localStart
+  let end = localEnd
+  if (!whole) {
+    const meta = blockMeta(tab, block)
+    if (!meta) return
+    start = meta.u16_start + localStart
+    end = meta.u16_start + localEnd
+  }
+  const inserted = d.text.replace(/\n/g, eolOf(baseRaw))
   const now = performance.now()
-  const t0 = lastKeyDown > 0 && now - lastKeyDown < 200 ? lastKeyDown : now
-  lastKeyDown = 0
   const out = await invoke<EditOut>('edit', {
-    tab: tid(),
-    // textarea 的偏移是规范化空间的，换算回原始字节空间再发给 Rust。
-    start: meta.u16_start + normToRaw(activeRaw, d.start),
-    end: meta.u16_start + normToRaw(activeRaw, d.end),
-    text: d.text.replace(/\n/g, eolOf(activeRaw)),
+    tab,
+    start,
+    end,
+    text: inserted,
   })
+  if (whole) t.fullRaw = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
   const tInvoke = performance.now()
-  applyEdit(out)
+  applyEdit(out, false, tab)
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
-  latencies.push(performance.now() - t0)
-  renderStats(`按键→上屏 ${median(latencies).toFixed(1)} ms (n=${latencies.length})`)
+  noteLatency(performance.now() - t0)
+  if (tab === curId) {
+    renderStats(`按键→上屏 ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
+  }
 }
 
-/** 整篇选中模式下的输入：整篇替换。 */
-async function onInputWholeDoc(value: string) {
-  const d = diff(activeNorm, value)
+/** 源码模式：差分对着上一笔已确认的全文，成功后才改 srcRaw 和待保存。 */
+async function commitSource(tab: string, value: string) {
+  const t = tabs.find((x) => x.id === tab)
+  if (!t) return
+  const baseRaw = t.fullRaw
+  const d = diff(normalizeSource(baseRaw), value)
   if (!d) return
-  activeNorm = value
-  const out = await invoke<EditOut>('edit', {
-    tab: tid(),
-    start: 0,
-    end: activeRaw.length,
-    text: d.text.replace(/\n/g, eolOf(activeRaw)),
-  })
-  applyEdit(out)
-  wholeDoc = true // 替换完还是整篇模式（用户可能继续打字）
+  const text = d.text.replace(/\n/g, eolOf(baseRaw))
+  const start = normToRaw(baseRaw, d.start)
+  const end = normToRaw(baseRaw, d.end)
+  const out = await invoke<EditOut>('edit', { tab, start, end, text })
+  t.fullRaw = baseRaw.slice(0, start) + text + baseRaw.slice(end)
+  applyEdit(out, false, tab)
+  if (tab === curId && srcModeOn) {
+    srcRaw = t.fullRaw
+    srcNorm = normalizeSource(srcRaw)
+  }
 }
 
-/** 把 Rust 的编辑结果落到 DOM、光标与代理 textarea 上。 */
-function applyEdit(out: EditOut, keepCaret = false) {
+/** 源码框不经过代理差分的那些编辑（撤销、替换、插图）落地后，把框和全文对齐到 Rust。 */
+async function syncSourceView(tab: string) {
+  if (!srcModeOn || tab !== curId) return
+  const text = await invoke<string>('get_document_text', { tab })
+  if (!srcModeOn || tab !== curId) return
+  const t = tabs.find((x) => x.id === tab)
+  if (t) t.fullRaw = text
+  srcRaw = text
+  srcNorm = normalizeSource(text)
+  const sel = srcMode.selectionStart ?? srcNorm.length
+  srcMode.value = srcNorm
+  const at = Math.min(sel, srcNorm.length)
+  srcMode.setSelectionRange(at, at)
+}
+
+/** 把 Rust 的编辑结果落到发起编辑的那个标签上。已经切走了就不改当前视图。 */
+function applyEdit(out: EditOut, keepCaret = false, origin = curId) {
+  const t = tabs.find((x) => x.id === origin)
+  if (t) {
+    t.dirty = true
+    t.rev++
+    if (!keepCaret) t.whole = false
+  }
+  if (!keepCaret && origin === curId) wholeDoc = false
+  if (origin !== curId) {
+    if (t) {
+      clipU16(t.blocks, t.u16, out.win_from + out.win_old_len)
+      t.blocks.splice(out.win_from, out.win_old_len, ...out.meta)
+      noteU16Splice(t.u16, out.win_new_len - out.win_old_len)
+      foldU16(t.blocks, t.u16, out.win_from + out.win_new_len, out.u16_delta)
+      if (!keepCaret) {
+        t.activeBlock = out.caret_block
+        t.activeRaw = out.caret_source
+        t.activeNorm = normalizeSource(out.caret_source)
+        t.caretRaw = out.caret_u16
+      }
+    }
+    renderTabBar()
+    return
+  }
   // 块表与索引平移（编辑可能拆块/并块）。
   v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
   // 窗口之外的块：全局 UTF-16 起点平移（内容没变，但位置动了）。
@@ -810,10 +1120,7 @@ function applyEdit(out: EditOut, keepCaret = false) {
   // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
   // 否则链接还指着旧 URL、脚注编号还是旧的。
   if (out.defs_changed) void v.refreshMounted()
-  // 有未保存的改动了（标题上打个 ●）。
   dirty = true
-  const t = cur()
-  if (t) t.dirty = true
   updateTitle()
   renderTabBar()
   if (keepCaret) return
@@ -821,6 +1128,12 @@ function applyEdit(out: EditOut, keepCaret = false) {
   activeRaw = out.caret_source
   activeNorm = normalizeSource(activeRaw)
   caretRaw = out.caret_u16
+  if (t) {
+    t.activeBlock = activeBlock
+    t.activeRaw = activeRaw
+    t.activeNorm = activeNorm
+    t.caretRaw = caretRaw
+  }
   proxy.ime.writeBack(activeNorm)
   proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
   drawCaret()
@@ -844,13 +1157,23 @@ function onKey(e: KeyboardEvent): boolean {
 }
 
 async function doUndo() {
-  const out = await invoke<EditOut | null>('undo', { tab: tid() })
-  if (out) applyEdit(out)
+  const tab = tid()
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const out = await invoke<EditOut | null>('undo', { tab })
+    if (out) applyEdit(out, false, tab)
+    await syncSourceView(tab)
+  })
+  await lastEdit
 }
 
 async function doRedo() {
-  const out = await invoke<EditOut | null>('redo', { tab: tid() })
-  if (out) applyEdit(out)
+  const tab = tid()
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const out = await invoke<EditOut | null>('redo', { tab })
+    if (out) applyEdit(out, false, tab)
+    await syncSourceView(tab)
+  })
+  await lastEdit
 }
 
 /** 画光标，并把代理 textarea 挪到光标处（IME 候选窗的锚点）。 */
@@ -885,8 +1208,16 @@ let srcModeOn = false
 async function toggleSourceMode() {
   srcModeOn = !srcModeOn
   if (srcModeOn) {
-    srcRaw = await invoke<string>('get_document_text', { tab: tid() })
+    const tab = tid()
+    await editTail.get(tab)
+    srcRaw = await invoke<string>('get_document_text', { tab })
     srcNorm = normalizeSource(srcRaw)
+    const t = tabs.find((x) => x.id === tab)
+    if (t) {
+      t.fullRaw = srcRaw
+      t.whole = false
+    }
+    wholeDoc = false
     srcMode.value = srcNorm
     srcMode.style.display = 'block'
     scroller.style.display = 'none'
@@ -900,6 +1231,19 @@ async function toggleSourceMode() {
   const t = cur()
   if (t) t.blocks = meta.blocks
   await v.whenSettled()
+  // 源码模式里块的边界可能已经变了。退出后不沿用旧块源码，下一次按键不会拿旧块去差分。
+  activeBlock = -1
+  activeRaw = ''
+  activeNorm = ''
+  caretRaw = 0
+  wholeDoc = false
+  if (t) {
+    t.activeBlock = -1
+    t.activeRaw = ''
+    t.activeNorm = ''
+    t.caretRaw = 0
+    t.whole = false
+  }
 }
 
 // --- 打开 / 保存（M0.6）-------------------------------------------------
@@ -918,17 +1262,13 @@ async function doSave() {
   await saveTab(t)
 }
 
-/** Ctrl+Shift+S：另存为（换路径后归属路径也跟着换）。 */
-async function doSaveAs() {
+/** Ctrl+Shift+S：另存为。对话框在 Rust 里，未命名文档也走这里。 */
+async function doSaveAs(): Promise<boolean> {
   const t = cur()
-  if (!t) return
-  const path = await save({
-    defaultPath: t.path || '未命名.md',
-    filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
-  })
-  if (!path) return
+  if (!t) return false
   try {
-    const p = await invoke<string>('save_document_as', { tab: t.id, path })
+    const p = await invoke<string | null>('save_document_as', { tab: t.id })
+    if (!p) return false
     t.path = p
     if (t.id === curId) docPath = p
     sessionStorage.setItem('md-path', p)
@@ -938,17 +1278,16 @@ async function doSaveAs() {
     renderTabBar()
     renderStats(`已另存为 · ${p}`)
     rememberRecent(p)
+    return true
   } catch (e) {
     renderStats(`另存为失败：${String(e)}`)
+    return false
   }
 }
 
 /** Ctrl+O：打开另一个文件（**新标签页**）。 */
 async function doOpen() {
-  const path = await open({
-    multiple: false,
-    filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd'] }],
-  })
+  const path = await invoke<string | null>('pick_open_path')
   if (!path) return
   await openDoc(path, true)
 }
@@ -960,13 +1299,11 @@ async function doOpen() {
  * 也不静默丢弃正在写的东西。存盘失败就不打开。
  */
 async function openPath(path: string) {
-  if (dirty) {
-    try {
-      await invoke('save_document', { tab: tid() })
-      dirty = false
-      updateTitle()
-    } catch (e) {
-      renderStats(`保存失败，没打开：${String(e)}`)
+  const t = cur()
+  if (t?.dirty) {
+    const ok = await saveTab(t)
+    if (!ok) {
+      renderStats('保存失败，没打开')
       return
     }
   }
@@ -977,6 +1314,8 @@ async function openPath(path: string) {
 
 /** 当前搜索的命中（全局 UTF-16 区间）。 */
 let searchHits: SearchHit[] = []
+/** 这些命中是哪个标签、哪一版文档搜出来的。对不上就丢掉重搜。 */
+let searchBind: { tab: string; rev: number } | null = null
 /** 当前命中的下标（-1 = 没选中）。 */
 let searchCur = -1
 
@@ -1002,17 +1341,22 @@ async function openSearch() {
 async function runSearch(query: string, keepIndex = 0) {
   if (!query.trim()) {
     searchHits = []
+    searchBind = null
     searchCur = -1
     searchPanel.setResults([], 0)
     return
   }
+  const tab = tid()
+  const rev = cur()?.rev ?? 0
   try {
     const hits = await invoke<SearchHit[]>('search_document', {
-      tab: tid(),
+      tab,
       query,
       limit: 200,
     })
+    if (tab !== curId || (cur()?.rev ?? 0) !== rev) return
     searchHits = hits
+    searchBind = { tab, rev }
     searchCur = hits.length ? Math.min(keepIndex, hits.length - 1) : -1
     searchPanel.setResults(
       hits.map((h, i) => ({
@@ -1047,22 +1391,38 @@ async function selectHit(i: number) {
  * 替换走的是**同一条 edit 路径**（全局 UTF-16 区间）→ 撤销/重做自动生效。
  */
 async function replaceCurrent() {
-  const h = searchHits[searchCur]
-  if (!h) return
-  if (h.u16_end <= h.u16_start) {
-    renderStats('这条命中跨块空白（零宽），不替换')
-    return
-  }
+  const tab = tid()
+  const text = searchPanel.replaceInput.value
+  const query = searchPanel.input.value
   const at = searchCur
-  const out = await invoke<EditOut>('edit', {
-    tab: tid(),
-    start: h.u16_start,
-    end: h.u16_end,
-    text: searchPanel.replaceInput.value,
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const t = tabs.find((x) => x.id === tab)
+    if (!searchBind || searchBind.tab !== tab || searchBind.rev !== t?.rev) {
+      searchHits = []
+      searchBind = null
+      if (tab === curId) {
+        await runSearch(query)
+        renderStats('查找结果已过期，已按当前文档重新搜索')
+      }
+      return
+    }
+    const h = searchHits[at]
+    if (!h) return
+    if (h.u16_end <= h.u16_start) {
+      renderStats('这条命中跨块空白（零宽），不替换')
+      return
+    }
+    const out = await invoke<EditOut>('edit', {
+      tab,
+      start: h.u16_start,
+      end: h.u16_end,
+      text,
+    })
+    applyEdit(out, false, tab)
+    await syncSourceView(tab)
+    if (tab === curId) await runSearch(query, at)
   })
-  applyEdit(out)
-  // 命中位置变了 → 重搜；停在原来那条的位置（那就是"下一条"）
-  await runSearch(searchPanel.input.value, at)
+  await lastEdit
 }
 
 /**
@@ -1075,33 +1435,43 @@ async function replaceAll() {
   const query = searchPanel.input.value
   if (!query.trim()) return
   const text = searchPanel.replaceInput.value
-  // 单独再搜一次、不受面板的 200 条上限影响（面板只显示前 200 条）
-  let hits: SearchHit[]
-  try {
-    hits = await invoke<SearchHit[]>('search_document', { tab: tid(), query, limit: 0 })
-  } catch (e) {
-    renderStats(`替换失败：${String(e)}`)
-    return
-  }
-  // 零宽命中（跨块空白）不替换
-  const targets = hits.filter((h) => h.u16_end > h.u16_start)
-  const capped = targets.slice(0, 5000)
-  let n = 0
-  for (let i = capped.length - 1; i >= 0; i--) {
-    const h = capped[i]
-    const out = await invoke<EditOut>('edit', {
-      tab: tid(),
-      start: h.u16_start,
-      end: h.u16_end,
-      text,
-    })
-    applyEdit(out)
-    n++
-  }
-  await runSearch(query)
-  renderStats(
-    `已替换 ${n} 处${targets.length > capped.length ? `（命中 ${targets.length} 处，只替换了前 ${capped.length} 处）` : ''}`,
-  )
+  const tab = tid()
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const t = tabs.find((x) => x.id === tab)
+    if (searchBind && (searchBind.tab !== tab || searchBind.rev !== t?.rev)) {
+      searchHits = []
+      searchBind = null
+    }
+    let hits: SearchHit[]
+    try {
+      hits = await invoke<SearchHit[]>('search_document', { tab, query, limit: 0 })
+    } catch (e) {
+      renderStats(`替换失败：${String(e)}`)
+      return
+    }
+    if (tab !== curId) return
+    const targets = hits.filter((h) => h.u16_end > h.u16_start)
+    const capped = targets.slice(0, 5000)
+    let n = 0
+    for (let i = capped.length - 1; i >= 0; i--) {
+      if (curId !== tab) return
+      const h = capped[i]
+      const out = await invoke<EditOut>('edit', {
+        tab,
+        start: h.u16_start,
+        end: h.u16_end,
+        text,
+      })
+      applyEdit(out, false, tab)
+      n++
+    }
+    await syncSourceView(tab)
+    if (tab === curId) await runSearch(query)
+    renderStats(
+      `已替换 ${n} 处${targets.length > capped.length ? `（命中 ${targets.length} 处，只替换了前 ${capped.length} 处）` : ''}`,
+    )
+  })
+  await lastEdit
 }
 
 /** 跳到某个块的某个**全局** UTF-16 偏移。 */
@@ -1141,13 +1511,11 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
   const base = (docPath || '未命名').replace(/\.md$/i, '')
   try {
     if (kind === 'html') {
-      const html = await invoke<string>('export_html', { tab: tid() })
-      const p = await save({
-        defaultPath: `${base}.html`,
-        filters: [{ name: 'HTML', extensions: ['html'] }],
+      const p = await invoke<string | null>('export_html_file', {
+        tab: tid(),
+        defaultName: `${base}.html`,
       })
       if (!p) return
-      await invoke('write_text_file', { path: p, content: html })
       renderStats(`已导出 HTML · ${p}`)
       return
     }
@@ -1159,12 +1527,11 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
     }
     // PNG：整篇（临时把全部块摆到一个导出台上）
     const bytes = await exportDocumentPng()
-    const p = await save({
-      defaultPath: `${base}.png`,
-      filters: [{ name: 'PNG', extensions: ['png'] }],
+    const p = await invoke<string | null>('export_png_file', {
+      defaultName: `${base}.png`,
+      bytes,
     })
     if (!p) return
-    await invoke('write_binary_file', { path: p, bytes })
     renderStats(`已导出 PNG · ${p}`)
   } catch (e) {
     renderStats(`导出失败：${String(e)}`)
@@ -1211,8 +1578,14 @@ const uploadPanel = createUploadPanel()
 
 const settingsPanel = createSettingsPanel(
   (s) => void saveSettings(s),
-  (p) => void openDoc(p, true),
+  (index) => void openRecent(index),
 )
+
+async function openRecent(index: number) {
+  const path = await invoke<string | null>('claim_recent', { index })
+  if (!path) return
+  await openDoc(path, true)
+}
 
 async function openSettings() {
   settingsPanel.show(settings)
@@ -1233,9 +1606,19 @@ async function saveSettings(s: Settings) {
 async function selectAll() {
   const text = await invoke<string>('get_document_text', { tab: tid() })
   wholeDoc = true
+  activeBlock = -1
   activeRaw = text
   activeNorm = normalizeSource(text)
   caretRaw = text.length
+  const t = cur()
+  if (t) {
+    t.fullRaw = text
+    t.whole = true
+    t.activeBlock = -1
+    t.activeRaw = text
+    t.activeNorm = activeNorm
+    t.caretRaw = text.length
+  }
   proxy.setValue(activeNorm, activeNorm.length)
   proxy.ta.setSelectionRange(0, activeNorm.length)
   renderStats('已选中全文（直接输入将替换整个文档）')
@@ -1286,24 +1669,31 @@ async function runBlockCommand(cmd: BlockCommand) {
     renderStats('源码模式下不支持段落命令')
     return
   }
+  const tab = tid()
   const index = activeBlock
+  const caret = caretRaw
   if (index < 0) return
-  const src = await sourceOf(index)
+  lastEdit = enqueueTabEdit(tab, async () => {
+  const src =
+    tab === curId && !wholeDoc && index === activeBlock
+      ? activeRaw
+      : await invoke<string | null>('get_block_source', { tab, index })
   if (src === null) return
-  const meta = v.metaAt(index)
+  const meta = blockMeta(tab, index)
   if (!meta) return
   // 列表块只改光标所在的那一项（列表是容器，整块改会连别的项一起改）。
-  const target = findTarget(src, caretRaw, meta.kind === KIND.LIST)
+  const target = findTarget(src, caret, meta.kind === KIND.LIST)
   if (!target) return
   const out = await invoke<EditOut>('edit', {
-    tab: tid(),
+    tab,
     start: meta.u16_start + target.start,
     end: meta.u16_start + target.end,
     text: rewrite(cmd, target.lines),
   })
-  applyEdit(out)
-  // 菜单点击可能把焦点弄丢 → 抢回代理 textarea（否则键盘输入就废了）
-  proxy.ta.focus({ preventScroll: true })
+  applyEdit(out, false, tab)
+  await syncSourceView(tab)
+  if (tab === curId) proxy.ta.focus({ preventScroll: true })
+  })
 }
 
 /** 右键菜单：段落命令 + 常用操作。 */
@@ -1324,29 +1714,43 @@ const ctxMenu = createContextMenu([
 // --- M5 图片：粘贴 / 拖入 -----------------------------------------------
 
 /**
- * 相对路径的图片按**文档所在目录**解析（Typora 的做法）。
- *
- * 文档里写 `![图](images/a.png)` → 实际要读的是「文档旁边的 images/a.png」，
- * 而 webview 的相对路径是相对 `http://tauri.localhost/` 的 → 直接用会 404。
- * 所以要把绝对路径交给 Tauri 的 asset 协议（`convertFileSrc`），
- * 由它去读本地文件。
+ * 相对路径的图片按文档所在目录去读。
+ * 字节由 Rust 返回，并且必须落在这个目录里。不用 asset 协议：它的范围放开后收不回来。
  */
+/** 远程图原样留着。单字母加冒号（`C:`）是盘符，不是 scheme。 */
+function remoteImage(src: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(src) || src.startsWith('//')
+}
+
+function assetImage(src: string): boolean {
+  return /^asset:/i.test(src) || /^https?:\/\/asset\.localhost\b/i.test(src)
+}
+
 async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void> {
   const imgs = el.querySelectorAll<HTMLImageElement>('img[src]')
-  if (imgs.length === 0 || !docPath) return
-  const dir = await dirname(docPath)
+  if (imgs.length === 0) return
+  const tab = tid()
   for (const img of imgs) {
+    img.removeAttribute('srcset')
     const src = img.getAttribute('src') ?? ''
     if (!src) continue
-    // 绝对 URL / data: / blob: / 协议相对 → 原样留着。
-    // 注意单字母 scheme（`C:`）不算 scheme —— 那是 Windows 盘符。
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(src) || src.startsWith('//')) continue
-    const abs =
-      /^[a-zA-Z]:[\\/]/.test(src) || src.startsWith('/') ? src : await join(dir, src)
-    img.setAttribute('src', convertFileSrc(abs))
-    // 图片加载完块会变高 → 重量一次（否则滚动条长度偏）
-    if (index !== undefined) {
-      img.addEventListener('load', () => v.remeasure(index), { once: true })
+    if (assetImage(src)) {
+      img.removeAttribute('src')
+      continue
+    }
+    if (remoteImage(src)) continue
+    img.removeAttribute('src')
+    try {
+      const bytes = await invoke<number[]>('read_doc_image', { tab, src })
+      if (tab !== curId || !img.isConnected) continue
+      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]))
+      img.dataset.blob = url
+      img.src = url
+      if (index !== undefined) {
+        img.addEventListener('load', () => v.remeasure(index), { once: true })
+      }
+    } catch {
+      /* 出了文档目录，或文件不存在：不显示，也不去读 */
     }
   }
 }
@@ -1431,23 +1835,35 @@ function uploadQueue(): UploadQueue {
 
 /** 在光标处插入一段文本（走同一条 edit 路径）。 */
 async function insertAtCaret(text: string) {
-  if (activeBlock < 0 || wholeDoc) {
-    // 没有激活块 → 插到整篇的开头。
-    // **必须把结果交给 applyEdit**：不更新块表的话，下一次编辑用的偏移就是过期的。
-    const out = await invoke<EditOut>('edit', { tab: tid(), start: 0, end: 0, text })
-    applyEdit(out)
-    return
-  }
-  const meta = v.metaAt(activeBlock)
-  if (!meta) return
-  const at = meta.u16_start + caretRaw
-  const out = await invoke<EditOut>('edit', {
-    tab: tid(),
-    start: at,
-    end: at,
-    text: `\n${text}\n`.replace(/\n/g, eolOf(activeRaw)),
+  const tab = tid()
+  const block = activeBlock
+  const whole = wholeDoc
+  const caret = caretRaw
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const t = tabs.find((x) => x.id === tab)
+    if (block < 0 || whole) {
+      const base = t?.fullRaw ?? ''
+      const at = Math.max(0, Math.min(caret, base.length))
+      const out = await invoke<EditOut>('edit', { tab, start: at, end: at, text })
+      if (t) t.fullRaw = base.slice(0, at) + text + base.slice(at)
+      applyEdit(out, false, tab)
+      await syncSourceView(tab)
+      return
+    }
+    const meta = blockMeta(tab, block)
+    const raw = tab === curId && !whole ? activeRaw : t?.activeRaw ?? ''
+    if (!meta) return
+    const at = meta.u16_start + caret
+    const out = await invoke<EditOut>('edit', {
+      tab,
+      start: at,
+      end: at,
+      text: `\n${text}\n`.replace(/\n/g, eolOf(raw)),
+    })
+    applyEdit(out, false, tab)
+    await syncSourceView(tab)
   })
-  applyEdit(out)
+  await lastEdit
 }
 
 // --- FA.6：把 .md 文件拖进窗口 → 打开 -----------------------------------
@@ -1459,7 +1875,14 @@ async function listenDragDrop() {
       const paths = event.payload.paths ?? []
       const md = paths.find((p) => /\.md(own)?$/i.test(p))
       if (md) {
-        void openDoc(md, true)
+        void openDoc(md, true).catch(async () => {
+          await new Promise((r) => setTimeout(r, 50))
+          try {
+            await openDoc(md, true)
+          } catch (e) {
+            renderStats(`没打开：${String(e)}`)
+          }
+        })
         return
       }
       // 非 markdown 文件：明确说一声，别让人以为"没反应"。
@@ -1480,6 +1903,13 @@ async function listenOpenRequests() {
     // 队列也要清：不刷新页面会重开旧文件。
     void invoke<string[]>('take_pending_paths')
     void openPath(event.payload)
+  })
+}
+
+async function listenClose() {
+  const { listen } = await import('@tauri-apps/api/event')
+  await listen('close-requested', () => {
+    void onCloseRequested()
   })
 }
 
@@ -1571,6 +2001,7 @@ async function runModuleSelfTests(): Promise<string> {
 // --- 自检（M2 验收）------------------------------------------------------
 
 async function runSelfTest(): Promise<string> {
+  collectAllLat = true
   const results: { name: string; ok: boolean; detail: string }[] = []
   const assert = (name: string, ok: boolean, detail = '') =>
     results.push({ name, ok, detail })

@@ -1,12 +1,14 @@
 pub mod app;
 pub mod doc;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Mutex;
 
 use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
 
-use app::files::{DocMeta, DocSession};
+use app::files::{canonical_key, DocMeta, DocSession};
 use app::media::SavedImage;
 use app::outline::OutlineItem;
 use app::search::SearchHit;
@@ -21,7 +23,25 @@ use doc::edit::EditOut;
 pub struct AppState {
     pending: Mutex<Vec<String>>,
     docs: Mutex<HashMap<String, DocSession>>,
+    /// 本会话里用户真正选过的路径：对话框、命令行、拖入、最近打开。
+    granted: Mutex<HashSet<String>>,
 }
+
+fn grant(state: &AppState, path: &str) -> Result<String, String> {
+    let key = canonical_key(path)?;
+    state.granted.lock().unwrap().insert(key.clone());
+    Ok(key)
+}
+
+fn require_grant(state: &AppState, path: &str) -> Result<String, String> {
+    let key = canonical_key(path)?;
+    if state.granted.lock().unwrap().contains(&key) {
+        Ok(key)
+    } else {
+        Err("这个路径不是本次对话框、系统打开或拖入的文件".to_string())
+    }
+}
+
 
 /// 取出某个标签页的文档并对它做点什么。
 ///
@@ -51,10 +71,61 @@ fn open_document(
     path: String,
     state: tauri::State<AppState>,
 ) -> Result<DocMeta, String> {
+    let path = require_grant(&state, &path)?;
+    {
+        let docs = state.docs.lock().unwrap();
+        if let Some((id, _)) = docs.iter().find(|(id, s)| s.path == path && *id != &tab) {
+            return Err(format!("already-open:{id}"));
+        }
+    }
     let session = DocSession::open(&path)?;
     let meta = session.meta();
     state.docs.lock().unwrap().insert(tab, session);
     Ok(meta)
+}
+
+/// 规范化路径。不授权，只给前端用来认出已经打开的同一份文件。
+#[tauri::command]
+fn canonical_path(path: String) -> Result<String, String> {
+    canonical_key(&path)
+}
+
+/// 调试探针用来打开指定样本。发行构建里直接拒绝。
+#[tauri::command]
+fn debug_grant_path(path: String, state: tauri::State<AppState>) -> Result<(), String> {
+    if !cfg!(debug_assertions) {
+        return Err("仅调试构建可以按路径授权".to_string());
+    }
+    grant(&state, &path)?;
+    Ok(())
+}
+
+/// 弹出打开对话框，只把用户选中的路径记进本会话。
+#[tauri::command]
+async fn pick_open_path(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown", "mdown", "mkd"])
+        .blocking_pick_file();
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    Ok(Some(grant(&state, &path.to_string_lossy())?))
+}
+
+/// 最近打开列表里的第 `index` 条。路径从磁盘上的设置读，不信前端传来的字符串。
+#[tauri::command]
+fn claim_recent(index: usize, state: tauri::State<AppState>) -> Result<Option<String>, String> {
+    let settings = app::settings::load_settings();
+    let Some(path) = settings.recent.get(index) else {
+        return Ok(None);
+    };
+    Ok(Some(grant(&state, path)?))
 }
 
 /// 新建一个**空文档**到指定标签页（还没存过盘）。
@@ -159,15 +230,102 @@ fn save_document(tab: String, state: tauri::State<AppState>) -> Result<String, S
 
 /// **另存为**：写到新路径，并把当前文档的归属路径换过去。
 #[tauri::command]
-fn save_document_as(
+async fn save_document_as(
+    app: tauri::AppHandle,
     tab: String,
-    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let (default_name, current) = with_doc(&state, &tab, |s| {
+        let name = if s.path.is_empty() {
+            "未命名.md".to_string()
+        } else {
+            Path::new(&s.path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "未命名.md".to_string())
+        };
+        (name, s.path.clone())
+    })?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown"])
+        .set_file_name(default_name);
+    if !current.is_empty() {
+        if let Some(dir) = Path::new(&current).parent() {
+            dialog = dialog.set_directory(dir);
+        }
+    }
+    let Some(file) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let key = grant(&state, &path.to_string_lossy())?;
+    {
+        let docs = state.docs.lock().unwrap();
+        if let Some((id, _)) = docs.iter().find(|(id, s)| s.path == key && *id != &tab) {
+            return Err(format!("这个文件已经在标签 {id} 里打开"));
+        }
+    }
+    let saved = with_doc(&state, &tab, |s| {
+        s.save_as(&key)?;
+        Ok::<String, String>(s.path.clone())
+    })??;
+    Ok(Some(saved))
+}
+
+/// 读当前文档目录里的一张图。路径出了这个目录就拒绝，不经过 asset 协议。
+#[tauri::command]
+fn read_doc_image(
+    tab: String,
+    src: String,
     state: tauri::State<AppState>,
-) -> Result<String, String> {
-    with_doc(&state, &tab, |s| {
-        s.save_as(&path)?;
-        Ok(s.path.clone())
-    })?
+) -> Result<Vec<u8>, String> {
+    with_doc(&state, &tab, |s| app::media::read_image_in_doc(&s.path, &src))?
+}
+
+/// 导出 HTML：对话框由这里弹出，写到用户选中的路径。
+#[tauri::command]
+async fn export_html_file(
+    app: tauri::AppHandle,
+    tab: String,
+    default_name: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let html = with_doc(&state, &tab, |s| app::export::export_html(&s.editor, &s.title()))?;
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter("HTML", &["html"])
+        .set_file_name(default_name)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    app::atomic::atomic_write(&path, html.as_bytes())?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// 导出 PNG：字节由前端画好，路径只来自这里的保存对话框。
+#[tauri::command]
+async fn export_png_file(
+    app: tauri::AppHandle,
+    default_name: String,
+    bytes: Vec<u8>,
+) -> Result<Option<String>, String> {
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter("PNG", &["png"])
+        .set_file_name(default_name)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    app::atomic::atomic_write(&path, &bytes)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 /// 全文搜索（M6.1）：返回命中位置（块索引 + 全局 UTF-16 偏移）。
@@ -226,18 +384,6 @@ fn save_settings(settings: Settings) -> Result<(), String> {
     app::settings::save_settings(&settings)
 }
 
-/// 把一段文本写到文件里（M6.3 导出 HTML 用）。
-#[tauri::command]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, content.as_bytes()).map_err(|e| format!("写入 {path} 失败：{e}"))
-}
-
-/// 把一段二进制写到文件里（M6.3 导出 PNG 用）。
-#[tauri::command]
-fn write_binary_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
-    std::fs::write(&path, &bytes).map_err(|e| format!("写入 {path} 失败：{e}"))
-}
-
 /// 当前平台（`windows` / `macos` / `linux`）。
 ///
 /// "设为默认 Markdown 编辑器"要走各平台不同的入口（计划 17.3 节）。
@@ -248,6 +394,12 @@ fn app_platform() -> String {
 
 pub fn run() {
     let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>());
+    let mut granted = HashSet::new();
+    for path in &pending {
+        if let Ok(key) = canonical_key(path) {
+            granted.insert(key);
+        }
+    }
 
     tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
@@ -256,11 +408,11 @@ pub fn run() {
             if files.is_empty() {
                 return;
             }
-            app.state::<AppState>()
-                .pending
-                .lock()
-                .unwrap()
-                .extend(files.clone());
+            let st = app.state::<AppState>();
+            for path in &files {
+                let _ = grant(&st, path);
+            }
+            st.pending.lock().unwrap().extend(files.clone());
             // 通知前端把文件打开：路径进队列还不够——前端只在启动时取一次，
             // 不发事件的话"应用已运行时再双击 .md"什么都不会发生。
             let _ = app.emit("open-request", files[0].clone());
@@ -276,9 +428,14 @@ pub fn run() {
         .manage(AppState {
             pending: Mutex::new(pending),
             docs: Mutex::new(HashMap::new()),
+            granted: Mutex::new(granted),
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_paths,
+            canonical_path,
+            debug_grant_path,
+            pick_open_path,
+            claim_recent,
             open_document,
             new_document,
             close_document,
@@ -295,13 +452,28 @@ pub fn run() {
             search_document,
             outline_document,
             export_html,
+            read_doc_image,
+            export_html_file,
+            export_png_file,
             save_image,
             load_settings,
             save_settings,
-            write_text_file,
-            write_binary_file,
             app_platform
         ])
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                let st = webview.state::<AppState>();
+                for path in paths {
+                    let _ = grant(&st, &path.to_string_lossy());
+                }
+            }
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit("close-requested", ());
+            }
+        })
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");
 }

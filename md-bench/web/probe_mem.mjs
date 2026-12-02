@@ -10,6 +10,7 @@
 //   3. 每键的**重排次数**（LayoutCount / RecalcStyleCount）——
 //      每次强制重排都是主线程上的同步布局，键入路径上出现多次就是硬伤
 import { execFileSync } from 'node:child_process'
+import { readFileSync, realpathSync } from 'node:fs'
 
 const PORT = process.env.CDP_PORT ?? '9223'
 const DOC = process.env.MD_DOC
@@ -182,8 +183,41 @@ async function snapshot(label) {
   return row
 }
 
+const normPath = (p) =>
+  p.replace(/^\\\\\?\\/, '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+
+function fail(msg) {
+  console.error(msg)
+  process.exit(1)
+}
+
+// ---------- 0. 打开并核对指定样本 ----------
+await sleep(500)
+const samplePath = realpathSync(DOC)
+const sampleText = readFileSync(samplePath, 'utf8').replace(/^\uFEFF/, '')
+await evaluate(`window.__mdGrant(${JSON.stringify(DOC)})`)
+await evaluate(`window.__mdOpen(${JSON.stringify(DOC)})`)
+await sleep(800)
+const opened = JSON.parse(
+  await evaluate(`(async () => JSON.stringify({
+    path: window.__mdPath(),
+    blocks: window.__md.metaCount(),
+    text: await window.__mdSource(),
+  }))()`),
+)
+if (normPath(opened.path) !== normPath(samplePath)) {
+  fail(`打开的不是指定样本：${opened.path} ≠ ${samplePath}`)
+}
+if (opened.text !== sampleText) {
+  fail(`源码和样本不一致：打开 ${opened.text.length} 字符，文件 ${sampleText.length} 字符`)
+}
+if (sampleText.length > 0 && !(opened.blocks >= 1)) {
+  fail(`样本有内容，但块数是 ${opened.blocks}`)
+}
+console.error(`[doc] ${opened.path} · ${opened.blocks} 块 · ${opened.text.length} 字符`)
+
 // ---------- 1. 打开后的基线 ----------
-await sleep(1200)
+await sleep(400)
 const base = await snapshot('打开后（静置 1.2 s）')
 
 // ---------- 2. 滚到文末：看内存会不会被撑大 ----------
@@ -195,7 +229,11 @@ const end = await snapshot('滚到文末后')
 await evaluate(`window.__md.scrollTo(0)`)
 await sleep(800)
 
-// ---------- 4. 键入 N 个字符：看每键的分配与重排 ----------
+// ---------- 4. 键入 N 个字符：先确认写进去，再记重排和内存 ----------
+const focused = await evaluate(`window.__mdFocusEditor()`)
+if (focused !== true) fail('编辑区没有焦点，按键不会进文档')
+const beforeText = await evaluate(`window.__mdSource()`)
+const beforeLen = beforeText.length
 const before = await rendererMetrics()
 const t0 = Date.now()
 for (let i = 0; i < TYPED; i++) {
@@ -217,7 +255,12 @@ for (let i = 0; i < TYPED; i++) {
   await sleep(30) // 30 ms 一键 ≈ 33 键/秒，比人快，留出绘制余量
 }
 const dt = Date.now() - t0
-await sleep(1500)
+await sleep(400)
+const afterText = await evaluate(`window.__mdSource()`)
+if (afterText.length !== beforeLen + TYPED) {
+  fail(`键入没有写进源码：长度 ${beforeLen} → ${afterText.length}，期望增加 ${TYPED}`)
+}
+await sleep(800)
 const after = await rendererMetrics()
 
 console.log(`\n== 键入 ${TYPED} 次（${dt} ms，约 ${(TYPED / (dt / 1000)).toFixed(1)} 键/秒）==`)
