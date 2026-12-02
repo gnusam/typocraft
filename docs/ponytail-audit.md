@@ -246,8 +246,12 @@ Rust 只有在就绪后才 `prevent_close()`，否则放行（前端没起来时
 **为什么缓存字节而不是 blob URL**：块卸载时 `virtual.ts` 的 `release()` 会 revoke 掉
 `img[data-blob]` 上的那个 URL——缓存 URL 的话，重新挂载时拿到的就是已失效的地址（图片变裂图）。
 缓存字节则每次挂载现编一个 Blob，URL 仍旧归 `release()` 管，两边不打架。
-**未修**：单次读取仍走 JSON（要改成 `tauri::ipc::Response` 回原始字节）——
-这需要先确认前端拿到的类型，改动没实测过，暂缓。
+**单次读取也改了**：`read_doc_image` 改成回 `tauri::ipc::Response`（原始字节），
+前端拿到的就是 ArrayBuffer，不再是 7 MB JSON 文本 + 200 万元素的 JS 数组。
+依据是 Tauri 源码，不是猜的：`ipc/mod.rs` 的 `impl From<Vec<u8>> for InvokeResponseBody` → `Raw`；
+`ipc/protocol.rs` 把 `Raw` 响应的 content-type 设成 `application/octet-stream`；
+注入的前端脚本 `ipc-protocol.js` 对非 json/text 的响应走 `response.arrayBuffer()`。
+前端另留了数字数组的兜底分支（万一走的是别的 IPC 通路，图片仍能显示，只是慢）。
 **已知取舍**：图片文件在磁盘上被外部替换后，缓存不会自动刷新（关掉标签再打开即可）；
 「另存为」到别的目录后，相对路径的图片仍显示打开时的那张（原本也指向不了新位置）。
 

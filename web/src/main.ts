@@ -1770,8 +1770,9 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
       const key = `${tab}\u0000${src}`
       let bytes = imgBytes.get(key)
       if (!bytes) {
-        const raw = await invoke<number[]>('read_doc_image', { tab, src })
-        bytes = new Uint8Array(raw)
+        const raw = await invoke<ArrayBuffer | number[]>('read_doc_image', { tab, src })
+        // Rust 回的是原始字节 → ArrayBuffer；数字数组是旧路径的兜底（慢但能用）。
+        bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
         imgBytes.set(key, bytes)
       }
       if (tab !== curId || !img.isConnected) continue

@@ -765,7 +765,7 @@ JS 侧（偏移表重建，等价实现 A/B，Node 实测，44,172 块 / 200 键
 | # | 问题 | 修法 |
 |---|---|---|
 | 高 | 窗口可能关不掉：Rust 无条件 `prevent_close`，前端没起来时点 X 毫无反应 | `AppState.close_ready` 标志——前端注册完监听才置位，没就绪就放行；页面重新加载时复位（前端崩了也不至于关不掉） |
-| 中 | 本地图片改走 IPC JSON，内存 / CPU 回归 | 前端缓存图片字节（标签 + 路径）：块重挂载不再重读 + 重解析 JSON；关标签回收 |
+| 中 | 本地图片改走 IPC JSON，内存 / CPU 回归 | 前端缓存图片字节（标签 + 路径）：块重挂载不再重读 + 重解析 JSON；关标签回收。**单次读取也改回原始字节**（`tauri::ipc::Response` → JS 拿到 ArrayBuffer，不再是 7 MB JSON 文本 + 200 万元素数组） |
 | 中 | 队列回写会抹掉用户已敲下的字符 | `applyEdit` 带 `expectInput`：代理框不是原样就既不回写也不动选区（动选区会把下一个键插到新字前面） |
 | 低 | `recalibrate` 对 4.4 万块逐块写 `style.height` | 批量里偏移照改，样式最后统一写一次 |
 
@@ -776,6 +776,10 @@ JS 侧（偏移表重建，等价实现 A/B，Node 实测，44,172 块 / 200 键
   ——`web/` 下还没有测试框架，一处下标写错就是整篇偏移错位且无告警。
 - 图片单次读取仍走 JSON 数字数组（要改成 `tauri::ipc::Response` 回原始字节）——
   前端拿到的类型没确认，改动没实测过，暂缓。
+  → **本轮已做**：类型不用猜，Tauri 源码里链路是死的——`impl From<Vec<u8>> for InvokeResponseBody`
+  → `Raw`；`ipc/protocol.rs` 给 `Raw` 响应设 `application/octet-stream`；
+  注入的 `ipc-protocol.js` 对非 json/text 的响应走 `response.arrayBuffer()`。
+  前端另留数字数组兜底分支（别的 IPC 通路也不至于图片全裂）。
 - 5 项低优先级行为变更待定：`refresh_defs` 空文档行为、撤销栈 1024 步上限、
   `async fn` 里调阻塞式文件对话框、`atomic.rs` 丢 Unix 权限位、`package.json` / `capabilities` 的无用依赖与权限。
 - 合 `main` 的条件：真窗口验收通过；当前只能靠 CI 的编译 + 静态检查 + 单测。

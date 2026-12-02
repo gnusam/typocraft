@@ -282,13 +282,18 @@ async fn save_document_as(
 }
 
 /// 读当前文档目录里的一张图。路径出了这个目录就拒绝，不经过 asset 协议。
+///
+/// 回**原始字节**（`tauri::ipc::Response`）：`Vec<u8>` 默认会被序列化成 JSON 数字数组，
+/// 一张 2 MB 的图 = 7 MB JSON 文本 + 200 万元素的 JS 数组（内存和 CPU 都差一个量级）；
+/// 原始字节在 JS 那边就是一个 ArrayBuffer。
 #[tauri::command]
 fn read_doc_image(
     tab: String,
     src: String,
     state: tauri::State<AppState>,
-) -> Result<Vec<u8>, String> {
-    with_doc(&state, &tab, |s| app::media::read_image_in_doc(&s.path, &src))?
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = with_doc(&state, &tab, |s| app::media::read_image_in_doc(&s.path, &src))??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// 导出 HTML：对话框由这里弹出，写到用户选中的路径。
