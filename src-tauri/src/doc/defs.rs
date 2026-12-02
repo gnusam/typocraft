@@ -335,7 +335,9 @@ mod tests {
         let mut i = 0usize;
         while text.len() < 2_400_000 {
             text.push_str("段落内容，测试用。\n\n");
-            text.push_str(&format!("[a{i}]: http://example.com/x\n\n[^b{i}]: 脚注\n\n"));
+            text.push_str(&format!(
+                "[a{i}]: http://example.com/x\n\n[^b{i}]: 脚注\n\n"
+            ));
             i += 1;
         }
         let t = std::time::Instant::now();
