@@ -97,9 +97,21 @@ fn looks_like_def_candidate(line: &str) -> bool {
     }
 }
 
+/// 把字节偏移对齐到**字符边界**（向前取整）——切字符串前必须先过这一关。
+///
+/// 偏移可能落在多字节字符中间（编辑范围的最后一个字节），
+/// 直接切会 panic（"not a char boundary"）。
+fn floor_boundary(text: &str, byte: usize) -> usize {
+    let mut b = byte.min(text.len());
+    while b > 0 && !text.is_char_boundary(b) {
+        b -= 1;
+    }
+    b
+}
+
 /// 某个字节所在那一行的行尾（不含换行）。
 fn line_end_of(text: &str, byte: usize) -> usize {
-    let byte = byte.min(text.len());
+    let byte = floor_boundary(text, byte);
     text[byte..]
         .find('\n')
         .map(|i| byte + i)
@@ -108,13 +120,13 @@ fn line_end_of(text: &str, byte: usize) -> usize {
 
 /// 某个字节所在那一行的行首。
 fn line_start_of(text: &str, byte: usize) -> usize {
-    let byte = byte.min(text.len());
+    let byte = floor_boundary(text, byte);
     text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0)
 }
 
 /// 那一行空不空（只含空白）。
 fn line_blank_at(text: &str, byte: usize) -> bool {
-    let byte = byte.min(text.len().saturating_sub(1));
+    let byte = floor_boundary(text, byte.min(text.len().saturating_sub(1)));
     let s = line_start_of(text, byte);
     let e = line_end_of(text, byte);
     text[s..e].trim().is_empty()
