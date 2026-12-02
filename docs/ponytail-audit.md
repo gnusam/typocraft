@@ -281,8 +281,10 @@ Rust 只有在就绪后才 `prevent_close()`，否则放行（前端没起来时
 - `edit.rs:66` 撤销栈上限 1024 步（超限每键一次 `drain(0..1)`，约 57 KB memmove）——审计没要求的行为变更，没有设置项。
 - `lib.rs:105-118`、`:233-268`、`:289-330` 在 `async fn` 里调阻塞式文件对话框 → 占住 tokio worker 直到用户关掉对话框。
 - `atomic.rs:8-33` 原子写丢原文件权限位（Unix 下 `File::create` + 改名不再继承 mode）。
-- `package.json` 仍带 `@tauri-apps/plugin-dialog`、`@tauri-apps/plugin-fs`（前端已不再 import），
-  `capabilities/default.json` 仍留 `dialog:default`。
+- ✅ 已清：`package.json` 去掉前端已不再 import 的 `@tauri-apps/plugin-dialog`、
+  `@tauri-apps/plugin-fs`（Rust 侧的插件还在，对话框走 Rust API，不受影响）；
+  `capabilities/default.json` 去掉 `dialog:default`——前端没有调用对话框插件的 IPC 命令，
+  留着只是白给前端开权限。
 
 ### 连带影响：本机的实测路径变了
 
