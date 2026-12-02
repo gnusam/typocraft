@@ -63,6 +63,15 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
+/// 一行是不是**可能的定义行**（`[label]:` / `[^label]:`，缩进 ≤ 3）。
+///
+/// 宁可多判成"是"（多扫一遍文档，慢一点），也不能漏——
+/// 漏掉的定义永远进不了 `defs`，引用就一直渲染成字面文本。
+fn looks_like_def_line(line: &str) -> bool {
+    let head = line.trim_start();
+    line.len() - head.len() <= 3 && head.starts_with('[')
+}
+
 /// 撤销栈上限。再老的步骤丢掉，内存不跟着会话时长涨。
 const UNDO_LIMIT: usize = 1024;
 
@@ -379,7 +388,10 @@ impl Editor {
         }
         // 改动后那一行成了定义行（`[label]:` / `[^label]:`，缩进 ≤ 3）
         // → 逐字输入定义时，`:` 那一下不会带 `[`/`]`，靠这条兜住。
-        if !dirty && self.is_def_line(start) {
+        // 还要看**这次改动的其他行**：粘贴多行内容时，定义行往往不在编辑起点那一行上
+        // （空文档里粘贴一段带定义的文本就是这个场景）→ 只看那一行会漏，
+        // 这个定义就永远进不了 `defs`。
+        if !dirty && (self.is_def_line(start) || touched.lines().any(looks_like_def_line)) {
             dirty = true;
         }
         if dirty {
@@ -394,9 +406,7 @@ impl Editor {
         let text = self.doc.text();
         let byte = byte.min(text.len());
         let line_start = text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let line = &text[line_start..];
-        let head = line.trim_start();
-        line.len() - head.len() <= 3 && head.starts_with('[')
+        looks_like_def_line(&text[line_start..])
     }
 
     /// 字节偏移所在的块（落在块间空白里时归前一个块）。
@@ -536,6 +546,23 @@ mod tests {
         }
         assert_eq!(e.defs.footnotes.len(), 1, "定义没被认出来");
         assert_eq!(e.defs.footnotes[0].label, "n");
+    }
+
+    /// 空文档里粘贴一段**带定义行**的文本 → 定义必须进 `defs`。
+    ///
+    /// 踩过的坑：重扫条件只看「编辑起点那一行是不是定义行」+「文档里有没有已有定义」
+    /// → 粘贴的定义行不在第一行、文档又是空的 → 不触发整篇重扫
+    /// → 这个定义永远进不了 `defs`，引用它的链接一直渲染成字面文本。
+    #[test]
+    fn 粘贴带定义行的文本后定义要进defs() {
+        let mut e = Editor::new("");
+        let out = e.edit(0, 0, "正文\n\n[a]: http://x");
+        assert!(out.defs_changed, "粘贴的定义行应该触发整篇重扫");
+        assert!(
+            e.defs.refs.iter().any(|d| d.label == "a"),
+            "定义没进 defs：{:?}",
+            e.defs.refs
+        );
     }
 
     /// 编辑引用定义行 → 块结构不能丢块（脚注定义块还在）。

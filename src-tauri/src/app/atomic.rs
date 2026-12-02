@@ -17,6 +17,15 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = parent.join(&tmp_name);
     let write_tmp = (|| {
         let mut file = std::fs::File::create(&tmp)?;
+        // 保留原文件的权限位：临时文件是新建的（默认 0644），rename 之后
+        // 原文件的 mode 就没了——`chmod 600` 的笔记保存一次就变成 644。
+        #[cfg(unix)]
+        {
+            if let Ok(meta) = std::fs::metadata(path) {
+                // 设不上就算了（比如 exFAT 这种没有 mode 的文件系统）：内容已经写对了。
+                let _ = file.set_permissions(meta.permissions());
+            }
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         Ok::<(), std::io::Error>(())
@@ -76,4 +85,34 @@ fn move_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 fn move_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     // 目标已存在时 Unix 的 rename 会直接替换。走到这里说明第一次 rename 失败了。
     std::fs::rename(from, to)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    /// 每个测试一个独立临时目录（进程号 + 测试名），跑完删掉。
+    fn tmp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("md_editor_atomic_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn 原子写保留原文件权限位() {
+        let d = tmp_dir("perm");
+        let path = d.join("a.md");
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        atomic_write(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new", "内容没写对");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "保存一次把权限位改了（600 → {:o}）", mode);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
