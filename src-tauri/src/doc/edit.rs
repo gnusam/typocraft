@@ -81,6 +81,87 @@ fn looks_like_def_line(line: &str) -> bool {
     is_footnote || !after.trim().is_empty()
 }
 
+/// 一行是不是**像定义行**（能解析成 `[label]:` 且标签非空）。
+///
+/// 比 `looks_like_def_line` 松一点：脚注定义的**续行**就是按它找结束点的
+/// （`[^a]: 脚注` 后面接 `[b]:` → 那个 `[b]:` 结束续行，
+/// 虽然它自己未必算定义——`[b]:` 后面没 URL 时只是段落）。
+fn looks_like_def_candidate(line: &str) -> bool {
+    let head = line.trim_start();
+    if line.len() - head.len() > 3 {
+        return false;
+    }
+    match parse_def_line(head) {
+        Some((label, _, _)) => !label.is_empty(),
+        None => false,
+    }
+}
+
+/// 某个字节所在那一行的行尾（不含换行）。
+fn line_end_of(text: &str, byte: usize) -> usize {
+    let byte = byte.min(text.len());
+    text[byte..]
+        .find('\n')
+        .map(|i| byte + i)
+        .unwrap_or(text.len())
+}
+
+/// 某个字节所在那一行的行首。
+fn line_start_of(text: &str, byte: usize) -> usize {
+    let byte = byte.min(text.len());
+    text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0)
+}
+
+/// 那一行空不空（只含空白）。
+fn line_blank_at(text: &str, byte: usize) -> bool {
+    let byte = byte.min(text.len().saturating_sub(1));
+    let s = line_start_of(text, byte);
+    let e = line_end_of(text, byte);
+    text[s..e].trim().is_empty()
+}
+
+/// 编辑区覆盖的行区间（从编辑点所在行到"编辑结束"所在行），字节半开区间。
+fn edited_region(text: &str, start: usize, len: usize) -> (usize, usize) {
+    let s = start.min(text.len());
+    let ls = line_start_of(text, s);
+    let e = (s + len).min(text.len());
+    let le = line_end_of(text, if e > s { e } else { s });
+    (ls, le)
+}
+
+/// 编辑区间 `[from, to)` 有没有碰到脚注引用（`[^…]`）。
+///
+/// 脚注编号是**文档级**的（按引用第一次出现的顺序算），
+/// 动一个脚注引用可能给别的脚注改编号 → 碰到了就得整篇重扫。
+fn touches_footnote_ref(text: &str, region: (usize, usize), from: usize, to: usize) -> bool {
+    let (rs, re) = region;
+    let mut at = 0usize;
+    while let Some(i) = text[rs + at..re].find("[^") {
+        let p = rs + at + i;
+        let Some(j) = text[p + 2..].find(']') else {
+            break;
+        };
+        let q = p + 2 + j;
+        if from < q + 1 && to > p {
+            return true;
+        }
+        at += i + 2;
+    }
+    false
+}
+
+/// 一次编辑"改之前"那一片的事实——改完就找不回来了，重扫判断要跟它对账。
+struct Before {
+    /// 旧文本里编辑区最后一行空不空。
+    tail_blank: bool,
+    /// 旧编辑区里有没有定义行。
+    has_def_line: bool,
+    /// 这次编辑有没有碰到脚注引用。
+    touched_ref: bool,
+    /// 这次编辑有没有动过换行（行数变了 → 行的归属可能换人）。
+    struct_changed: bool,
+}
+
 /// 撤销栈上限。再老的步骤丢掉，内存不跟着会话时长涨。
 const UNDO_LIMIT: usize = 1024;
 
@@ -208,9 +289,11 @@ impl Editor {
         let end = start + removed.len();
         // 受影响的旧块要在改之前算出来（改完偏移就变了）。
         let (bs, bend) = self.blocks_around(start, end);
+        // 改之前那一片的事实——改完就找不回来了。
+        let before = self.before_edit(start, end, removed, inserted);
         self.doc.replace(start..end, inserted);
         let delta = inserted.len() as isize - removed.len() as isize;
-        let defs_changed = self.refresh_defs(start, end, delta, &format!("{removed}{inserted}"));
+        let defs_changed = self.refresh_defs(start, end, delta, inserted.len(), &before);
         let new_end = start + inserted.len();
         let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta, new_end);
         // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
@@ -365,15 +448,25 @@ impl Editor {
 
     /// 编辑后更新文档级定义（脚注 / 引用式链接定义）。
     ///
-    /// - 定义在编辑点**之后**的：字节区间整体平移（内容没变，位置动了）。
-    /// - 编辑**落在定义内部**，或者动到了引用/定义（文本里有 `[` 或 `]`，
-    ///   或者改动后那一行成了定义行）：**整篇重扫**
-    ///   ——定义的内容、标签、脚注编号都可能变了。
-    fn refresh_defs(&mut self, start: usize, end: usize, delta: isize, touched: &str) -> bool {
-        // `[` 或 `]` 出现/消失 → 引用的标签可能变了。
-        // （逐字输入 `[^n]` 时，真正让引用成形的是最后那个 `]`。）
-        // 文档里还没有任何定义、这一行也不是定义行时，括号只是正文，不必整篇重扫。
-        let brackets = touched.contains('[') || touched.contains(']');
+    /// 只有**真相可能变了**才整篇重扫（2.38 MB 上一次重扫 ≈ 百毫秒，不能乱触发）。
+    /// 真相会变的机制只有四种：
+    ///
+    /// 1. 已知定义落在编辑区里 → 它的内容 / 标签 / URL 变了；
+    /// 2. 编辑碰到了脚注引用（`[^…]`）→ 脚注编号是**文档级**的
+    ///    （按引用第一次出现的顺序算），动一个引用可能给别的脚注改编号；
+    /// 3. 编辑区（新旧两版）里有定义行 → 那一行的内容变了（可能新成了定义）；
+    /// 4. 编辑区后面那条行的「块起始」身份翻转了——定义只在**块起始处**成立
+    ///    （上一行空不空一变，它就跟着变）。
+    ///
+    /// 敲普通字符、在段落里打字 → 一律不重扫。
+    fn refresh_defs(
+        &mut self,
+        start: usize,
+        end: usize,
+        delta: isize,
+        ins_len: usize,
+        before: &Before,
+    ) -> bool {
         let mut dirty = false;
         for d in self.defs.footnotes.iter_mut() {
             if d.start >= end {
@@ -391,20 +484,32 @@ impl Editor {
                 dirty = true;
             }
         }
-        // 方括号只有在**脚注编号**可能变时才要整篇重扫：
-        // 编号是文档级的（按引用第一次出现的顺序算），动一个脚注引用可能给别的脚注改编号。
-        // 纯链接引用 `[x]` 不会改编号——引用它的那块在编辑窗口里，自己会重渲染。
-        // （文档里一个脚注定义都没有 → 压根没有编号可改。）
-        if brackets && !self.defs.footnotes.is_empty() {
-            dirty = true;
+        let text = self.doc.text();
+        let region = edited_region(text, start, ins_len);
+        // 1. 已知定义落在编辑区里 → 它的内容 / 标签 / URL 变了
+        if !dirty {
+            dirty = self
+                .defs
+                .footnotes
+                .iter()
+                .chain(self.defs.refs.iter())
+                .any(|d| d.start >= region.0 && d.start < region.1);
         }
-        // 改动后那一行成了定义行（`[label]:` / `[^label]:`，缩进 ≤ 3）
-        // → 逐字输入定义时，`:` 那一下不会带 `[`/`]`，靠这条兜住。
-        // 还要看**这次改动的其他行**：粘贴多行内容时，定义行往往不在编辑起点那一行上
-        // （空文档里粘贴一段带定义的文本就是这个场景）→ 只看那一行会漏，
-        // 这个定义就永远进不了 `defs`。
-        if !dirty && (self.is_def_line(start) || touched.lines().any(looks_like_def_line)) {
-            dirty = true;
+        // 2. 编辑碰到了脚注引用 → 脚注编号可能变
+        if !dirty && !self.defs.footnotes.is_empty() {
+            dirty =
+                before.touched_ref || touches_footnote_ref(text, region, start, start + ins_len);
+        }
+        // 3. 编辑区（新旧两版）里有定义行 → 那一行的内容变了
+        if !dirty {
+            dirty = before.has_def_line
+                || text[region.0..region.1]
+                    .lines()
+                    .any(|l| looks_like_def_line(l) || looks_like_def_candidate(l));
+        }
+        // 4. 编辑区后面那条行的「块起始」身份可能翻转
+        if !dirty {
+            dirty = self.block_start_may_flip(text, start, ins_len, before);
         }
         if dirty {
             self.defs = DocDefs::scan(self.doc.text());
@@ -413,16 +518,79 @@ impl Editor {
         false
     }
 
-    /// 某个字节位置所在行现在是不是**定义行**。
-    fn is_def_line(&self, byte: usize) -> bool {
+    /// 编辑区后面那条行的「块起始」身份可能翻转吗？
+    ///
+    /// 定义只在**块起始处**成立（上一行是空行）。编辑区的最后一行空/非空一变、
+    /// 或者编辑动了换行（把行合并 / 拆开），紧跟其后那条行就可能从
+    /// 「段落续行」变成「定义」——或者反过来。
+    fn block_start_may_flip(
+        &self,
+        text: &str,
+        start: usize,
+        ins_len: usize,
+        before: &Before,
+    ) -> bool {
+        // 尾行：插入内容以换行结尾 → 换行之后那一行；否则 → 插入内容最后一行
+        let tail_start = if ins_len > 0 {
+            let ins_end = start + ins_len;
+            if text.as_bytes()[ins_end - 1] == b'\n' {
+                ins_end
+            } else {
+                line_start_of(text, ins_end - 1)
+            }
+        } else {
+            line_start_of(text, start)
+        };
+        let tail_end = line_end_of(text, tail_start);
+        let tail_blank = text[tail_start..tail_end].trim().is_empty();
+        // 紧跟其后那一行
+        let right_start = if tail_end < text.len() {
+            tail_end + 1
+        } else {
+            text.len()
+        };
+        let right_blank = right_start >= text.len()
+            || text[right_start..line_end_of(text, right_start)]
+                .trim()
+                .is_empty();
+        // 后面第一条非空行 C
+        let mut c_start = right_start;
+        while c_start < text.len() {
+            let ce = line_end_of(text, c_start);
+            if !text[c_start..ce].trim().is_empty() {
+                break;
+            }
+            c_start = ce + 1;
+        }
+        if c_start >= text.len() {
+            return false;
+        }
+        // C 的前驱不在编辑区里 → 它的块起始状态没变
+        if right_blank {
+            return false;
+        }
+        let c_end = line_end_of(text, c_start);
+        if !looks_like_def_line(&text[c_start..c_end]) {
+            return false;
+        }
+        tail_blank != before.tail_blank || before.struct_changed
+    }
+
+    /// 改之前那一片的事实（改完就找不回来了）。
+    fn before_edit(&self, start: usize, end: usize, removed: &str, inserted: &str) -> Before {
         let text = self.doc.text();
-        let byte = byte.min(text.len());
-        let line_start = text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let line_end = text[line_start..]
-            .find('\n')
-            .map(|i| line_start + i)
-            .unwrap_or(text.len());
-        looks_like_def_line(&text[line_start..line_end])
+        let region = edited_region(text, start, removed.len());
+        let has_def_line = text[region.0..region.1]
+            .lines()
+            .any(|l| looks_like_def_line(l) || looks_like_def_candidate(l));
+        Before {
+            tail_blank: line_blank_at(text, start.max(end.saturating_sub(1))),
+            has_def_line,
+            // 文档里一个脚注定义都没有 → 压根没有编号可改 → 不用找引用
+            touched_ref: !self.defs.footnotes.is_empty()
+                && touches_footnote_ref(text, region, start, end),
+            struct_changed: removed.contains('\n') || inserted.contains('\n'),
+        }
     }
 
     /// 字节偏移所在的块（落在块间空白里时归前一个块）。
@@ -606,6 +774,78 @@ mod tests {
         }
         let html = e.blocks_html(0, 1).join("");
         assert!(html.contains("http://x"), "引用没渲染成链接：{}", html);
+    }
+
+    /// 段落里敲普通字符 → 不该整篇重扫。
+    ///
+    /// 整篇重扫在 2.38 MB 上 ≈ 百毫秒，逐键触发就是"打字卡"。
+    #[test]
+    fn 段落里打字不重扫() {
+        let mut e = Editor::new("正文段落\n\n[a]: http://x\n");
+        let out = e.edit(0, 0, "x");
+        assert!(!out.defs_changed, "普通字符不该触发整篇重扫");
+    }
+
+    /// 逐字敲出一个新的链接定义 → 它要进 `defs`。
+    #[test]
+    fn 逐字敲出链接定义要进defs() {
+        let mut e = Editor::new("");
+        for ch in ["[", "a", "]", ":", " ", "h"] {
+            let at = e.doc.byte_to_utf16(e.doc.len()) as u32;
+            e.edit(at, at, ch);
+        }
+        assert_eq!(
+            e.defs.refs.len(),
+            1,
+            "敲出来的定义要进表：{:?}",
+            e.defs.refs
+        );
+    }
+
+    /// 在定义行**上面**插一个空行 → 那行成了块起始 → 它成了定义 → 要重扫。
+    ///
+    /// 踩过的坑：只盯"编辑点所在那一行"，看不到"下一行因为前面多了空行
+    /// 而变成块起始"——定义永远进不了 `defs`，引用就一直渲染成字面文本。
+    #[test]
+    fn 插入空行让下面那行变成定义要重扫() {
+        let mut e = Editor::new("正文\n[a]: http://x\n");
+        assert!(e.defs.refs.is_empty(), "段落中间的定义行不算定义");
+        let at = utf16_len("正文") as u32;
+        let out = e.edit(at, at, "\n");
+        assert!(out.defs_changed, "空行插进去后那行成了块起始 → 要重扫");
+        assert_eq!(e.defs.refs.len(), 1, "定义应该进表：{:?}", e.defs.refs);
+    }
+
+    /// 删掉定义行**上面**的空行 → 那行不再是块起始 → 定义消失 → 要重扫。
+    #[test]
+    fn 删掉空行让定义消失要重扫() {
+        let mut e = Editor::new("正文\n\n[a]: http://x\n");
+        assert_eq!(e.defs.refs.len(), 1);
+        // 删掉 "正文" 后的第一个换行 → "正文\n[a]: http://x\n"
+        let out = e.edit(2, 3, "");
+        assert!(out.defs_changed, "空行没了 → 那行不再是块起始 → 要重扫");
+        assert!(e.defs.refs.is_empty(), "定义应该消失：{:?}", e.defs.refs);
+    }
+
+    /// 在定义行上面插一个非空白字符 → 上面那行不再是空行
+    /// → 定义失去块起始 → 要重扫。
+    #[test]
+    fn 在定义上面插字符要让定义消失() {
+        let mut e = Editor::new("\n[a]: http://x\n");
+        assert_eq!(e.defs.refs.len(), 1);
+        let out = e.edit(0, 0, "]");
+        assert!(out.defs_changed, "上一行不再空 → 定义失去块起始 → 要重扫");
+        assert!(e.defs.refs.is_empty(), "定义应该消失：{:?}", e.defs.refs);
+    }
+
+    /// 改脚注引用里的字符 → 脚注编号是**文档级**的 → 要重扫。
+    #[test]
+    fn 改脚注引用要重扫() {
+        let mut e = Editor::new("[^a]: 脚注\n\n正文[^a]\n");
+        let at = utf16_len("[^a]: 脚注\n\n正文[^") as u32;
+        let out = e.edit(at, at + 1, "");
+        assert!(out.defs_changed, "脚注引用变了 → 编号可能变 → 要重扫");
+        assert_eq!(e.defs.footnotes[0].ix, 0, "引用没了 → 编号应该清掉");
     }
 
     /// 编辑引用定义行 → 块结构不能丢块（脚注定义块还在）。
