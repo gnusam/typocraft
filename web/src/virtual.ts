@@ -321,10 +321,11 @@ export class Virtualizer {
   }
 
   /** 块 `index` 的高度变了 `dh`。后面所有偏移共用一个平移，不逐个改。 */
-  private addHeightDelta(index: number, dh: number) {
+  /** `write=false` 用于批量：偏移照改，样式等批量结束统一写一次。 */
+  private addHeightDelta(index: number, dh: number, write = true) {
     if (dh === 0) return
     foldNum(this.offsets, this.off, index + 1, dh)
-    this.spacer.style.height = `${this.yAt(this.meta.length)}px`
+    if (write) this.spacer.style.height = `${this.yAt(this.meta.length)}px`
   }
 
   /** 把挂起的像素平移写进数组。块数变化时先铺平，再从改动处重算。 */
@@ -517,8 +518,11 @@ export class Virtualizer {
       const h = estimateHeight(this.meta[i], cpl, this.scale)
       const dh = h - this.heights[i]
       this.heights[i] = h
-      this.addHeightDelta(i, dh)
+      // 批量：偏移逐块改，样式最后统一写一次。
+      // （原来每块都写一次 style.height → 4.4 万块的文档 = 4.4 万次样式写。）
+      this.addHeightDelta(i, dh, false)
     }
+    this.spacer.style.height = `${this.yAt(this.meta.length)}px`
     return true
   }
 

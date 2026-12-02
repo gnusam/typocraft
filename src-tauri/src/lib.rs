@@ -3,6 +3,7 @@ pub mod doc;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use tauri::{Emitter, Manager};
@@ -25,6 +26,12 @@ pub struct AppState {
     docs: Mutex<HashMap<String, DocSession>>,
     /// 本会话里用户真正选过的路径：对话框、命令行、拖入、最近打开。
     granted: Mutex<HashSet<String>>,
+    /// 前端是否已经注册好"关闭前确认"监听。
+    ///
+    /// 关窗口要拦下来问"要不要保存"，但这件事只有前端能做。前端还没起来
+    /// （白屏 / JS 报错 / 启动没完成）时如果照样拦，用户点 X 就**毫无反应**，
+    /// 只能去任务管理器杀进程 —— 所以只在前端就绪后才拦。
+    close_ready: AtomicBool,
 }
 
 fn grant(state: &AppState, path: &str) -> Result<String, String> {
@@ -392,6 +399,15 @@ fn app_platform() -> String {
     std::env::consts::OS.to_string()
 }
 
+/// 前端说"关闭前确认的监听已经挂上了"。
+///
+/// 从这一刻起，窗口的关闭请求才交给前端处理（问"要不要保存"）。
+/// 之前一律放行 —— 否则前端没起来时用户点 X 会毫无反应，只能杀进程。
+#[tauri::command]
+fn set_close_ready(state: tauri::State<AppState>) {
+    state.close_ready.store(true, Ordering::Relaxed);
+}
+
 pub fn run() {
     let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>());
     let mut granted = HashSet::new();
@@ -429,6 +445,7 @@ pub fn run() {
             pending: Mutex::new(pending),
             docs: Mutex::new(HashMap::new()),
             granted: Mutex::new(granted),
+            close_ready: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_paths,
@@ -458,7 +475,8 @@ pub fn run() {
             save_image,
             load_settings,
             save_settings,
-            app_platform
+            app_platform,
+            set_close_ready
         ])
         .on_webview_event(|webview, event| {
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
@@ -468,8 +486,19 @@ pub fn run() {
                 }
             }
         })
+        .on_page_load(|webview, payload| {
+            // 页面重新加载（前端崩了、被刷新）→ 先当"没就绪"，
+            // 否则前端没了、标志还在，窗口就再也关不掉。
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<AppState>().close_ready.store(false, Ordering::Relaxed);
+            }
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // 前端没就绪就别拦：拦了也没人处理，用户点 X 会毫无反应。
+                if !window.state::<AppState>().close_ready.load(Ordering::Relaxed) {
+                    return;
+                }
                 api.prevent_close();
                 let _ = window.emit("close-requested", ());
             }

@@ -542,6 +542,7 @@ async function closeTab(id: string): Promise<boolean> {
     }
   }
   await invoke('close_document', { tab: id })
+  dropImgBytes(id)
   const i = tabs.indexOf(t)
   tabs.splice(i, 1)
   if (curId === id) {
@@ -1044,7 +1045,7 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
   })
   if (whole) t.fullRaw = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
   const tInvoke = performance.now()
-  applyEdit(out, false, tab)
+  applyEdit(out, false, tab, value)
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
   if (tab === curId) {
@@ -1087,7 +1088,13 @@ async function syncSourceView(tab: string) {
 }
 
 /** 把 Rust 的编辑结果落到发起编辑的那个标签上。已经切走了就不改当前视图。 */
-function applyEdit(out: EditOut, keepCaret = false, origin = curId) {
+/**
+ * 把一笔编辑的结果落到视图上。
+ *
+ * `expectInput` 是这笔编辑入队时代理框里的内容：用户可能在这笔跑完之前又敲了字，
+ * 那时无条件回写会把新敲的字抹掉（快打时丢字）。传了它就只在代理框还是原样时才回写。
+ */
+function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?: string) {
   const t = tabs.find((x) => x.id === origin)
   if (t) {
     t.dirty = true
@@ -1134,8 +1141,14 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId) {
     t.activeNorm = activeNorm
     t.caretRaw = caretRaw
   }
-  proxy.ime.writeBack(activeNorm)
-  proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
+  // 用户在这笔跑完之前又敲了字 → 代理框里是更新的内容。
+  // 这时既不能拿旧文本盖回去（抹掉新敲的字），也不能动选区
+  // （拨回旧位置 → 下一次按键插到新字前面 → 顺序错乱）。
+  // 下一笔队列里的编辑会自己把这块拉齐。
+  if (expectInput === undefined || proxy.ta.value === expectInput) {
+    proxy.ime.writeBack(activeNorm)
+    proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
+  }
   drawCaret()
 }
 
@@ -1726,6 +1739,18 @@ function assetImage(src: string): boolean {
   return /^asset:/i.test(src) || /^https?:\/\/asset\.localhost\b/i.test(src)
 }
 
+/**
+ * 图片字节缓存（按 标签 + 路径）。
+ *
+ * 块每次重新挂载都会走 `resolveLocalImages`：不缓存的话，同一张图要被 Rust 读一次、
+ * 再序列化成 JSON 数组传过来、再编一次 blob（2 MB 的图 ≈ 7 MB JSON 文本，解析就要几十毫秒）。
+ * 缓存后每张图只付一次，块重挂载直接复用字节。
+ *
+ * 缓存的是**字节**不是 blob URL：块卸载时 `virtual.ts` 会 revoke 掉那个 URL，
+ * 缓存 URL 的话重新挂载就会拿到一个已失效的地址（图片变裂图）。
+ */
+const imgBytes = new Map<string, Uint8Array<ArrayBuffer>>()
+
 async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void> {
   const imgs = el.querySelectorAll<HTMLImageElement>('img[src]')
   if (imgs.length === 0) return
@@ -1740,10 +1765,17 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
     }
     if (remoteImage(src)) continue
     img.removeAttribute('src')
+    if (tab !== curId || !img.isConnected) continue
     try {
-      const bytes = await invoke<number[]>('read_doc_image', { tab, src })
+      const key = `${tab}\u0000${src}`
+      let bytes = imgBytes.get(key)
+      if (!bytes) {
+        const raw = await invoke<number[]>('read_doc_image', { tab, src })
+        bytes = new Uint8Array(raw)
+        imgBytes.set(key, bytes)
+      }
       if (tab !== curId || !img.isConnected) continue
-      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]))
+      const url = URL.createObjectURL(new Blob([bytes]))
       img.dataset.blob = url
       img.src = url
       if (index !== undefined) {
@@ -1752,6 +1784,14 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
     } catch {
       /* 出了文档目录，或文件不存在：不显示，也不去读 */
     }
+  }
+}
+
+/** 关掉标签时回收它读过的图片字节（内存里那份）。 */
+function dropImgBytes(tab: string): void {
+  for (const k of imgBytes.keys()) {
+    if (!k.startsWith(`${tab}\u0000`)) continue
+    imgBytes.delete(k)
   }
 }
 
@@ -1911,6 +1951,9 @@ async function listenClose() {
   await listen('close-requested', () => {
     void onCloseRequested()
   })
+  // 告诉 Rust"关闭前确认"这套已经能接了 —— 在这之前，Rust 直接放行窗口关闭
+  // （前端没起来时拦下来也没人处理，用户点 X 会毫无反应）。
+  await invoke('set_close_ready')
 }
 
 /** 设为默认打开程序（只能引导，不能静默抢——见计划 17.3）。 */

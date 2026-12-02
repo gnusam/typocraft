@@ -219,41 +219,56 @@
 
 ## 复核（2026-12-02）：13 条已全部落地，但引入了 3 个新问题
 
+> **2026-12-02 更新：这 3 个新问题已在 `verify/audit-fixes` 上修掉**（见每条的「已修」标注）。
+
 核查方式：逐条读 `46306bb` 的全部改动；CI 三平台验证（静态检查 + 119 单测全绿 + 三平台打包全绿）；`tsc --noEmit` 0 错。
 
 13 条审计项的「改法」都落到了代码里（必须修 7/7、应修 6/6），但引入了 3 个需要处理的问题：
 
-### 高：窗口可能关不掉
+### 高：窗口可能关不掉 —— ✅ 已修
 
-`lib.rs:471-476` 无条件 `api.prevent_close()`，把关闭权完全交给前端；
-而前端的 `listenClose()`（`main.ts:1909`）是在 `main()` 里注册的（`main.ts:330`）。
+`lib.rs` 无条件 `api.prevent_close()`，把关闭权完全交给前端；
+而前端的 `listenClose()` 是在 `main()` 里注册的（`main.ts:330`）。
 前端白屏 / JS 报错 / 启动没完成时，用户点 X **没有任何反应**，只能杀进程。
 
-改法：Rust 侧加一个「前端已就绪」标志（前端注册监听后置位），只有就绪了才 `prevent_close()`。
+**已修**：`AppState` 加 `close_ready: AtomicBool`，前端注册完监听后调 `set_close_ready` 置位；
+Rust 只有在就绪后才 `prevent_close()`，否则放行（前端没起来时关不掉比丢数据更糟）。
 
-### 中：本地图片改走 IPC JSON，内存 / CPU 明显回归
+### 中：本地图片改走 IPC JSON，内存 / CPU 明显回归 —— 部分修
 
 `read_doc_image`（`lib.rs:278-286`）返回 `Vec<u8>` → Tauri 序列化成 JSON 数字数组 →
 前端 `invoke<number[]>`（`main.ts:1744`）→ `new Uint8Array(bytes)`（`main.ts:1746`）。
 一张 2 MB PNG：约 7 MB JSON 文本 + 200 万元素的 JS 数组 + 再拷一份 `Uint8Array`，
 而且**每次块重挂载都重来一遍**。原来走 asset 协议是按文件流读的。
 
-改法：用 `tauri::ipc::Response` 直接回原始字节（`settings.rs` 已经引了 `tauri::ipc`），
-或保留 asset 协议并把 scope 在运行时收成文档目录。
+**已修（主要部分）**：前端加 `imgBytes` 缓存（按 标签 + 路径），同一张图只读一次、只解析一次，
+块重新挂载直接复用字节；关标签时回收缓存。
+**为什么缓存字节而不是 blob URL**：块卸载时 `virtual.ts` 的 `release()` 会 revoke 掉
+`img[data-blob]` 上的那个 URL——缓存 URL 的话，重新挂载时拿到的就是已失效的地址（图片变裂图）。
+缓存字节则每次挂载现编一个 Blob，URL 仍旧归 `release()` 管，两边不打架。
+**未修**：单次读取仍走 JSON（要改成 `tauri::ipc::Response` 回原始字节）——
+这需要先确认前端拿到的类型，改动没实测过，暂缓。
+**已知取舍**：图片文件在磁盘上被外部替换后，缓存不会自动刷新（关掉标签再打开即可）；
+「另存为」到别的目录后，相对路径的图片仍显示打开时的那张（原本也指向不了新位置）。
 
-### 中：队列回写会抹掉用户已敲下的字符
+### 中：队列回写会抹掉用户已敲下的字符 —— ✅ 已修
 
-`main.ts:1137` 的 `proxy.ime.writeBack(activeNorm)` 无条件把代理框回写成「本笔确认过的文本」。
+`main.ts` 的 `proxy.ime.writeBack(activeNorm)` 无条件把代理框回写成「本笔确认过的文本」。
 第二笔的 `value` 在入队时已捕获（`main.ts:236`），但回写会把 textarea 里更新的内容覆盖 →
 快打时可见字符闪一下；若第三次 input 事件发生在回写之后，捕获到的 `value` 会缺字，那一键被丢掉。
 
-改法：回写前先判断 textarea 当前值是否仍等于本笔 `value`。
+**已修**：`applyEdit` 多带一个 `expectInput`（本笔入队时代理框的内容），
+只在代理框还是原样时才回写；用户在这笔跑完之前敲的字不会被盖掉。
+**连带**：不回写时也**不能动选区**——把选区拨回旧位置，下一次按键就会插到新敲的字前面（顺序错乱）。
+所以回写和 `setSelectionRange` 一起跳过，等下一笔队列里的编辑把这块拉齐。
 
 ### 其余（低优先级，但都是审计范围外的额外行为变更）
 
 - `virtual.ts` 新增约 250 行「延迟平移」（`foldU16/foldNum/clipU16` + `from/bias` 不变量），
   **零测试覆盖**（`web/` 下没有测试框架）——一处下标写错就是整篇偏移错位且无告警。
   第 6 条本来只需清 `inflight` 或补一次 `update()`。
+- ✅ 已修：`virtual.ts` 的 `addHeightDelta` 原来每块都写一次 `spacer.style.height`
+  → `recalibrate` 对 4.4 万个未测量块就是 4.4 万次样式写；现在批量时最后统一写一次。
 - `edit.rs:354-390` `refresh_defs` 改了行为：文档里还没有任何定义 / 引用时就不扫 →
   空文档里粘贴一段定义行在第二行往后的文本，这个定义永远进不了 `defs`。
 - `edit.rs:66` 撤销栈上限 1024 步（超限每键一次 `drain(0..1)`，约 57 KB memmove）——审计没要求的行为变更，没有设置项。
@@ -261,8 +276,6 @@
 - `atomic.rs:8-33` 原子写丢原文件权限位（Unix 下 `File::create` + 改名不再继承 mode）。
 - `package.json` 仍带 `@tauri-apps/plugin-dialog`、`@tauri-apps/plugin-fs`（前端已不再 import），
   `capabilities/default.json` 仍留 `dialog:default`。
-- `virtual.ts:324` `addHeightDelta` 每次都写 `spacer.style.height`，`recalibrate` 对每个未测量块调一次
-  → 4.4 万行文档 = 4.4 万次样式写。
 
 ### 连带影响：本机的实测路径变了
 
