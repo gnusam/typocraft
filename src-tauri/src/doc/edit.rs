@@ -11,7 +11,7 @@
 use serde::Serialize;
 
 use super::blocks::{meta_of, parse_slice, Block, BlockIndex, BlockMeta};
-use super::defs::DocDefs;
+use super::defs::{parse_def_line, DocDefs};
 use super::model::Document;
 use super::render::render_block;
 
@@ -63,13 +63,22 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-/// 一行是不是**可能的定义行**（`[label]:` / `[^label]:`，缩进 ≤ 3）。
+/// 一行是不是**定义行**（`[label]: url` / `[^label]:`，缩进 ≤ 3）。
 ///
-/// 宁可多判成"是"（多扫一遍文档，慢一点），也不能漏——
-/// 漏掉的定义永远进不了 `defs`，引用就一直渲染成字面文本。
+/// 判定用 `parse_def_line`（跟真正扫定义的扫描器同一套规则），只比它松一点：
+/// 真正的扫描器还要求"在块起始处"，这里不管——
+/// 宁可多判成"是"（多扫一遍文档，慢一点），也不能漏
+/// （漏掉的定义永远进不了 `defs`，引用就一直渲染成字面文本）。
 fn looks_like_def_line(line: &str) -> bool {
     let head = line.trim_start();
-    line.len() - head.len() <= 3 && head.starts_with('[')
+    if line.len() - head.len() > 3 {
+        return false;
+    }
+    let Some((_label, is_footnote, after)) = parse_def_line(head) else {
+        return false;
+    };
+    // 引用式链接定义必须有 URL（`[x]:` 后面空着不算定义 → 是段落）。
+    is_footnote || !after.trim().is_empty()
 }
 
 /// 撤销栈上限。再老的步骤丢掉，内存不跟着会话时长涨。
@@ -382,8 +391,11 @@ impl Editor {
                 dirty = true;
             }
         }
-        // 已经有定义时，新的方括号可能改脚注编号或链接标签，仍要整篇重扫。
-        if brackets && (!self.defs.footnotes.is_empty() || !self.defs.refs.is_empty()) {
+        // 方括号只有在**脚注编号**可能变时才要整篇重扫：
+        // 编号是文档级的（按引用第一次出现的顺序算），动一个脚注引用可能给别的脚注改编号。
+        // 纯链接引用 `[x]` 不会改编号——引用它的那块在编辑窗口里，自己会重渲染。
+        // （文档里一个脚注定义都没有 → 压根没有编号可改。）
+        if brackets && !self.defs.footnotes.is_empty() {
             dirty = true;
         }
         // 改动后那一行成了定义行（`[label]:` / `[^label]:`，缩进 ≤ 3）
@@ -406,7 +418,11 @@ impl Editor {
         let text = self.doc.text();
         let byte = byte.min(text.len());
         let line_start = text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        looks_like_def_line(&text[line_start..])
+        let line_end = text[line_start..]
+            .find('\n')
+            .map(|i| line_start + i)
+            .unwrap_or(text.len());
+        looks_like_def_line(&text[line_start..line_end])
     }
 
     /// 字节偏移所在的块（落在块间空白里时归前一个块）。
@@ -563,6 +579,33 @@ mod tests {
             "定义没进 defs：{:?}",
             e.defs.refs
         );
+    }
+
+    /// 文档里只有**链接定义**（没有脚注）→ 敲方括号不该整篇重扫。
+    ///
+    /// 链接定义没有"编号"这回事，动一个方括号改不了任何定义
+    /// （引用它的那块在编辑窗口里，自己会重渲染）。
+    /// 以前这里会整篇重扫 —— 2.38 MB 的文档上 ≈100 ms（每敲一个 `[` 一次）。
+    #[test]
+    fn 只有链接定义时敲方括号不重扫() {
+        let mut e = Editor::new("正文\n\n[a]: http://x\n");
+        let out = e.edit(0, 0, "[");
+        assert!(!out.defs_changed, "没有脚注就不该因为方括号整篇重扫");
+    }
+
+    /// 敲一个指向**已有**链接定义的引用 → 那块要渲染成链接。
+    ///
+    /// 这是上一条的配套：收窄重扫条件之后，引用照样要解析成链接。
+    #[test]
+    fn 引用已有的链接定义能渲染成链接() {
+        let mut e = Editor::new("正文\n\n[a]: http://x\n");
+        let mut pos = utf16_len("正文") as u32;
+        for ch in ["[", "a", "]"] {
+            e.edit(pos, pos, ch);
+            pos += utf16_len(ch) as u32;
+        }
+        let html = e.blocks_html(0, 1).join("");
+        assert!(html.contains("http://x"), "引用没渲染成链接：{}", html);
     }
 
     /// 编辑引用定义行 → 块结构不能丢块（脚注定义块还在）。

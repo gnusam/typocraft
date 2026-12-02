@@ -62,7 +62,7 @@ pub struct UsedDefs {
 /// 解析一行的开头：`[^label]:` 或 `[label]:`。
 ///
 /// 返回 `(标签, 是不是脚注, 冒号后面的内容)`——都借用输入。
-fn parse_def_line(body: &str) -> Option<(&str, bool, &str)> {
+pub(crate) fn parse_def_line(body: &str) -> Option<(&str, bool, &str)> {
     let rest = body.strip_prefix('[')?;
     let is_footnote = rest.starts_with('^');
     let rest = if is_footnote { &rest[1..] } else { rest };
