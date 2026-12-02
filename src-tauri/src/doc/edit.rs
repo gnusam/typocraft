@@ -488,12 +488,9 @@ impl Editor {
         let region = edited_region(text, start, ins_len);
         // 1. 已知定义落在编辑区里 → 它的内容 / 标签 / URL 变了
         if !dirty {
-            dirty = self
-                .defs
-                .footnotes
-                .iter()
-                .chain(self.defs.refs.iter())
-                .any(|d| d.start >= region.0 && d.start < region.1);
+            let in_region = |s: usize| s >= region.0 && s < region.1;
+            dirty = self.defs.footnotes.iter().any(|d| in_region(d.start))
+                || self.defs.refs.iter().any(|d| in_region(d.start));
         }
         // 2. 编辑碰到了脚注引用 → 脚注编号可能变
         if !dirty && !self.defs.footnotes.is_empty() {
