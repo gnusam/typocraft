@@ -1740,11 +1740,14 @@ function assetImage(src: string): boolean {
 }
 
 /**
- * 图片字节缓存（按 标签 + 路径）。
+ * 图片字节缓存（按 标签 + 文档路径 + 图片路径）。
  *
  * 块每次重新挂载都会走 `resolveLocalImages`：不缓存的话，同一张图要被 Rust 读一次、
  * 再序列化成 JSON 数组传过来、再编一次 blob（2 MB 的图 ≈ 7 MB JSON 文本，解析就要几十毫秒）。
  * 缓存后每张图只付一次，块重挂载直接复用字节。
+ *
+ * 键里带**文档路径**：同一个标签可以换文档（`openDoc(path, false)` 复用当前标签），
+ * 只按「标签 + 图片路径」键的话，另一篇文档里同名相对路径的图片会串过来。
  *
  * 缓存的是**字节**不是 blob URL：块卸载时 `virtual.ts` 会 revoke 掉那个 URL，
  * 缓存 URL 的话重新挂载就会拿到一个已失效的地址（图片变裂图）。
@@ -1755,6 +1758,7 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
   const imgs = el.querySelectorAll<HTMLImageElement>('img[src]')
   if (imgs.length === 0) return
   const tab = tid()
+  const docPath = cur()?.path ?? ''
   for (const img of imgs) {
     img.removeAttribute('srcset')
     const src = img.getAttribute('src') ?? ''
@@ -1767,7 +1771,7 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
     img.removeAttribute('src')
     if (tab !== curId || !img.isConnected) continue
     try {
-      const key = `${tab}\u0000${src}`
+      const key = `${tab}\u0000${docPath}\u0000${src}`
       let bytes = imgBytes.get(key)
       if (!bytes) {
         const raw = await invoke<ArrayBuffer | number[]>('read_doc_image', { tab, src })
