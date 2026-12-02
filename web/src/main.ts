@@ -1772,6 +1772,10 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
       if (!bytes) {
         const raw = await invoke<ArrayBuffer | number[]>('read_doc_image', { tab, src })
         // Rust 回的是原始字节 → ArrayBuffer；数字数组是旧路径的兜底（慢但能用）。
+        // 两种都不是 → 直接报错，别悄悄画一张空图。
+        if (!(raw instanceof ArrayBuffer) && !Array.isArray(raw)) {
+          throw new Error(`图片没有拿到字节：${typeof raw}`)
+        }
         bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
         imgBytes.set(key, bytes)
       }
@@ -1782,8 +1786,10 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
       if (index !== undefined) {
         img.addEventListener('load', () => v.remeasure(index), { once: true })
       }
-    } catch {
+    } catch (e) {
       /* 出了文档目录，或文件不存在：不显示，也不去读 */
+      // 但留个日志：图片整体不显示时，这是唯一能查的线索。
+      console.warn('读取本地图片失败', src, e)
     }
   }
 }
