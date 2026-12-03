@@ -86,12 +86,15 @@ pub struct DefLine<'a> {
     pub after: &'a str,
 }
 
-/// 标签合不合法（对齐 comrak 的 `link_label`）。
+/// 标签合不合法（对齐 comrak 的 `link_label` / 脚注标签规则）。
 ///
-/// 非空、不含未转义的方括号、长度不超过 999。
+/// 非空、不含未转义的方括号、不含空白、长度不超过 999。
 fn label_ok(label: &str) -> bool {
     let l = label.trim();
-    !l.is_empty() && !l.contains('[') && l.len() <= 999
+    !l.is_empty()
+        && !l.contains('[')
+        && !l.contains(['\t', '\r', '\n'])
+        && l.len() <= 999
 }
 
 /// 这一行是不是 comrak 意义上的「链接引用定义」？

@@ -132,10 +132,17 @@ pub fn parse_slice(text: &str) -> Vec<Block> {
             let ast = c.data.borrow();
             let sp = ast.sourcepos;
             // 换不出来（理论上不会发生）就退化成"整段都是这一块"。
-            let (s, e) = sp_bytes(&idx, sp.start.line, sp.start.column, sp.end.line, sp.end.column)
+            let (mut s, e) = sp_bytes(&idx, sp.start.line, sp.start.column, sp.end.line, sp.end.column)
                 .unwrap_or((0, text.len()));
+            let kind = kind_of(&ast.value);
+            // 缩进代码块的 sourcepos 起点在**缩进之后** → 块源码丢了那几格缩进 →
+            // 单独解析这一块就不是代码块了（渲染成段落），窗口重解析时也会跟整篇
+            // 对不上（块结构必须是文本的函数）→ 起点拉回行首。
+            if matches!(kind, BlockKind::CodeBlock) {
+                s = idx.line_byte(sp.start.line).unwrap_or(s);
+            }
             Block {
-                kind: kind_of(&ast.value),
+                kind,
                 start_line: sp.start.line,
                 end_line: sp.end.line,
                 start_byte: s,
@@ -379,6 +386,23 @@ fn main() {
                 w[1]
             );
         }
+    }
+
+    /// 缩进代码块的块源码必须**含缩进**。
+    ///
+    /// 少了缩进 → 单独解析这一块就不是代码块了（渲染成段落），
+    /// 窗口重解析时也会跟整篇对不上（块结构必须是文本的函数）。
+    #[test]
+    fn 缩进代码块的源码含缩进() {
+        let src = "    缩进的代码\n\n正文\n";
+        let (doc, idx) = index_of(src);
+        let code = idx
+            .blocks
+            .iter()
+            .find(|b| b.kind == BlockKind::CodeBlock)
+            .expect("没有代码块");
+        assert_eq!(code.start_byte, 0, "起点要拉回行首");
+        assert_eq!(code.source(&doc), "    缩进的代码");
     }
 
     #[test]
