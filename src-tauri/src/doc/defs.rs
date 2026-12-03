@@ -193,10 +193,18 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
                     let mut end = start + content.len();
                     byte += line.len();
                     if is_footnote {
-                        // 脚注定义的内容延续到空行为止，但**下一个定义行会结束它**
+                        // 脚注定义的内容延续到空行为止，但**下一个脚注定义会结束它**
                         // （comrak 的实测行为：相邻两行写两个脚注定义，comrak 认成
                         //  两个独立定义——写成续行的话第二个脚注就没了定义，
                         //  它的引用会退化成字面文本）。
+                        //
+                        // **只有脚注定义能打断段落**（CommonMark：脚注定义可以打断
+                        // 段落，但链接引用定义不行）→ 所以链接定义行是脚注内容的
+                        // **懒续行**，属于脚注，不单独成块。
+                        //
+                        // 判错的后果：脚注块只覆盖首行 → 脚注内容成了「空洞」→
+                        // 窗口左端落进空洞 → 单独解析那段会多出一个段落
+                        // → 块索引跟整篇重建对不上（CI 上真炸过）。
                         let mut stopped_at_def = false;
                         while let Some(next) = lines.peek() {
                             let nb = next.trim_start();
@@ -206,7 +214,7 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
                             let nindent = next.len() - nb.len();
                             if nindent <= 3 {
                                 let line_body = nb.trim_end_matches(['\r', '\n']);
-                                if let Some((label, _, _)) = parse_def_line(line_body) {
+                                if let Some((label, true, _)) = parse_def_line(line_body) {
                                     if !label.is_empty() {
                                         stopped_at_def = true;
                                         break;
@@ -217,7 +225,7 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
                             byte += next.len();
                             lines.next();
                         }
-                        // 续行不是块起始（下一个空行之后才是）；但新定义行**是**块起始。
+                        // 续行不是块起始（下一个空行之后才是）；但新脚注定义**是**块起始。
                         at_block_start = stopped_at_def;
                     } else {
                         // 链接引用定义结束了一个块 → 下一行是新的块。
@@ -508,6 +516,38 @@ mod tests {
         let text = "正文\n\n    [doc]: https://example.com\n";
         let defs = DocDefs::scan(text);
         assert_eq!(defs.refs.len(), 0, "缩进代码块里的行不算定义");
+    }
+
+    /// 脚注定义后面的**链接定义**是脚注内容的懒续行，不单独成定义。
+    ///
+    /// CommonMark：链接引用定义**不能打断段落** → 它是脚注段落的续行；
+    /// 只有脚注定义能打断段落。
+    ///
+    /// 判错的后果：脚注块只覆盖首行 → 脚注内容成了「空洞」→ 窗口左端落进空洞
+    /// → 单独解析那一段会多出一个段落 → 块索引跟整篇重建对不上（CI 上真炸过）。
+    #[test]
+    fn 脚注后面的链接定义是脚注的续行() {
+        let text = "[^f]: 脚注内容\n[a]: http://x\n续行\n\n正文\n";
+        let defs = DocDefs::scan(text);
+        assert_eq!(defs.footnotes.len(), 1, "脚注定义要认");
+        assert_eq!(defs.refs.len(), 0, "链接定义在脚注段落里 → 不是定义");
+        // 脚注定义的范围要盖住它的续行（否则内容成空洞）
+        let f = &defs.footnotes[0];
+        assert_eq!(
+            f.end - f.start,
+            "[^f]: 脚注内容\n[a]: http://x\n续行".len(),
+            "脚注块没盖住续行"
+        );
+    }
+
+    /// **相邻的两个脚注定义**是两个独立定义（脚注定义能打断段落）。
+    #[test]
+    fn 相邻两个脚注定义是两个定义() {
+        let text = "[^a]: 甲\n[^b]: 乙\n";
+        let defs = DocDefs::scan(text);
+        assert_eq!(defs.footnotes.len(), 2);
+        assert_eq!(defs.footnotes[0].label, "a");
+        assert_eq!(defs.footnotes[1].label, "b");
     }
 
     /// **性能关键**：后缀里只拼这块真的用到的定义。

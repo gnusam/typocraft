@@ -1019,6 +1019,19 @@ mod tests {
         matches_rebuild(&e);
     }
 
+    /// 窗口左端不能落在脚注定义的**内容**中间。
+    ///
+    /// 脚注的内容（懒续行）不属于任何块 → 窗口从那里开始单独解析 →
+    /// 会多出一个段落 → 块索引跟整篇重建对不上（CI 上真炸过）。
+    #[test]
+    fn 脚注内容不会被拆成多一块() {
+        let mut e = Editor::new("[^f]: 脚注内容\n[a]: http://x\n续行\n\n甲段\n\n乙段\n\n丙段\n");
+        // 改中间那段 → 窗口左端会落到前面几块上
+        let at = utf16_len("[^f]: 脚注内容\n[a]: http://x\n续行\n\n甲段\n\n") as u32;
+        e.edit(at, at + 1, "X");
+        matches_rebuild(&e);
+    }
+
     #[test]
     fn 连续编辑一百步不崩且可完全撤销() {
         let mut e = Editor::new("起点\n");
