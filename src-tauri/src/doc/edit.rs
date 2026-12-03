@@ -602,10 +602,15 @@ impl Editor {
         let text = self.doc.text();
         let region = edited_region(text, start, ins_len);
         // 1. 已知定义落在编辑区里 → 它的内容 / 标签 / URL 变了
+        //    （脚注定义的**范围**含它的内容行 → 编辑区落在内容里也算）
         if !dirty {
-            let in_region = |s: usize| s >= region.0 && s < region.1;
-            dirty = self.defs.footnotes.iter().any(|d| in_region(d.start))
-                || self.defs.refs.iter().any(|d| in_region(d.start));
+            let overlaps = |s: usize, e: usize| s < region.1 && e > region.0;
+            dirty = self
+                .defs
+                .footnotes
+                .iter()
+                .any(|d| overlaps(d.start, d.end))
+                || self.defs.refs.iter().any(|d| overlaps(d.start, d.end));
         }
         // 2. 编辑碰到了脚注引用 → 脚注编号可能变
         if !dirty && !self.defs.footnotes.is_empty() {
@@ -644,6 +649,13 @@ impl Editor {
         ins_len: usize,
         before: &Before,
     ) -> bool {
+        // 1. **动了换行** → 行的归属可能换人 → 后面所有行的「块起始身份」都可能变。
+        //    最典型的：把一行 ``` 并进上一行 → 围栏失效 → 后面那行脚注定义「复活」。
+        //    这个信号必须**最先**判 —— 下面的提前返回不能把它吃掉
+        //    （CI 上真炸过：差分 fuzz 报「增量定义表少了一个脚注」）。
+        if before.struct_changed {
+            return true;
+        }
         // 尾行：插入内容以换行结尾 → 换行之后那一行；否则 → 插入内容最后一行
         let tail_start = if ins_len > 0 {
             let ins_end = start + ins_len;
@@ -655,8 +667,13 @@ impl Editor {
         } else {
             line_start_of(text, start)
         };
-        let tail_end = line_end_of(text, tail_start);
         let tail_kind = line_kind_at(text, tail_start);
+        // 2. 尾行的性质变了（普通文字 ↔ 标题 ↔ 列表…）→ 下一行的块起始身份可能翻转
+        if tail_kind != before.tail_kind {
+            return true;
+        }
+        // 3. 尾行没变 → 只有「紧跟其后那条非空行像定义行」时，翻转才影响定义表
+        let tail_end = line_end_of(text, tail_start);
         // 紧跟其后那一行
         let right_start = if tail_end < text.len() {
             tail_end + 1
@@ -667,6 +684,10 @@ impl Editor {
             || text[right_start..line_end_of(text, right_start)]
                 .trim()
                 .is_empty();
+        // C 的前驱不在编辑区里 → 它的块起始状态没变
+        if right_blank {
+            return false;
+        }
         // 后面第一条非空行 C
         let mut c_start = right_start;
         while c_start < text.len() {
@@ -679,15 +700,8 @@ impl Editor {
         if c_start >= text.len() {
             return false;
         }
-        // C 的前驱不在编辑区里 → 它的块起始状态没变
-        if right_blank {
-            return false;
-        }
         let c_end = line_end_of(text, c_start);
-        if !looks_like_def_line(&text[c_start..c_end]) {
-            return false;
-        }
-        tail_kind != before.tail_kind || before.struct_changed
+        looks_like_def_line(&text[c_start..c_end])
     }
 
     /// 改之前那一片的事实（改完就找不回来了）。
@@ -765,6 +779,29 @@ mod tests {
             .map(|b| (b.start_byte, b.end_byte))
             .collect();
         assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
+    /// 把一行 ``` 并进上一行 → 围栏失效 → 后面那行脚注定义**复活** → 必须重扫。
+    ///
+    /// 「动了换行」这个信号必须**最先**判：它一旦被后面的提前返回吃掉，
+    /// 增量定义表就会少一个脚注（CI 上差分 fuzz 真炸过：
+    /// seed=2 step=15，增量少一个脚注、真相有）。
+    #[test]
+    fn 围栏并进上一行后脚注定义要复活() {
+        let mut e = Editor::new("段落\n```rust\n代码\n[^f]: 脚注\n\n见[^f]\n");
+        // 删掉 "\n```"（4 个 UTF-16 单位）→ 围栏行并进上一行 → 围栏失效
+        let at = utf16_len("段落") as u32;
+        e.edit(at, at + 4, "");
+        let truth = DocDefs::scan(e.doc.text());
+        assert_eq!(
+            e.defs.footnotes.len(),
+            truth.footnotes.len(),
+            "脚注定义没复活：增量 {:?} / 真相 {:?}\n文档：{:?}",
+            e.defs.footnotes,
+            truth.footnotes,
+            e.doc.text()
+        );
+        assert_eq!(e.defs.footnotes[0].label, "f", "脚注标签不对");
     }
 
     /// 光标落在**块起点之前**时，块内偏移不能算成负数。
