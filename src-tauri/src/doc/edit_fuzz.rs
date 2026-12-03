@@ -32,8 +32,29 @@ use super::edit::Editor;
 use super::model::Document;
 
 /// 种子数 × 每种子步数（CI 三平台各跑一遍）。
+///
+/// 本机想加压就设 `MD_FUZZ_SEEDS` / `MD_FUZZ_STEPS`（release 下才跑得动大数，
+/// 例如 1024 种子 × 200 步 ≈ 20 万次编辑）；CI 不设这两个变量，跑默认值。
 const SEEDS: u64 = 32;
 const STEPS: usize = 80;
+
+/// 实际用的种子数（env 覆盖只在本地加压时用）。
+fn seeds() -> u64 {
+    std::env::var("MD_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(SEEDS)
+}
+
+/// 实际用的每种子步数。
+fn steps() -> usize {
+    std::env::var("MD_FUZZ_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(STEPS)
+}
 
 /// 文档的"行素材"——覆盖定义、引用、空行、代码块、脚注续行。
 const LINES: &[&str] = &[
@@ -318,11 +339,11 @@ fn gen_edit(rng: &mut Rng, len16: usize) -> (u32, u32, &'static str) {
 fn 增量维护与整篇重算始终一致() {
     let mut 变了 = 0usize;
     let mut 重扫了 = 0usize;
-    for seed in 1..=SEEDS {
+    for seed in 1..=seeds() {
         let mut rng = Rng::new(seed);
         let doc = gen_doc(&mut rng);
         let mut e = Editor::new(&doc);
-        for step in 0..STEPS {
+        for step in 0..steps() {
             let old_text = e.doc.text().to_string();
             let old_truth = DocDefs::scan(&old_text);
             let len16 = old_text.chars().map(char::len_utf16).sum::<usize>();
@@ -647,6 +668,15 @@ fn 预言机语料() -> Vec<(&'static str, &'static str)> {
         (
             "缩进续行后面跟脚注定义",
             "正文\n    续行\n[^f]: 脚注\n\n正文二\n",
+        ),
+        // HTML 块里的围栏记号是普通文字，不能把后面的定义吞掉。
+        (
+            "HTML块里的围栏不生效",
+            "<div>\n```\n代码\n`\n\n[a]: http://example.com/a\n\n正文\n",
+        ),
+        (
+            "HTML注释一行闭合",
+            "<!-- x -->\n[a]: http://example.com/a\n\n正文\n",
         ),
     ]
 }

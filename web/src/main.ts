@@ -59,6 +59,8 @@ type EditOut = {
   win_new_len: number
   meta: BlockMeta[]
   html: string[]
+  /** 整篇重建：块表整体替换（此时 html 为空，前端按视口重取）。 */
+  full: boolean
   /** 文档级定义（脚注/引用定义）这次变了 → 要把已挂载的块重渲染。 */
   defs_changed: boolean
 }
@@ -420,14 +422,21 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
   } catch (e) {
     const already = /already-open:(\S+)/.exec(String(e))
     if (!already) throw e
-    await gotoTab(already[1])
-    const t = tabs.find((x) => x.id === already[1])
-    return {
-      path: key,
-      byte_len: 0,
-      block_count: t?.blocks.length ?? 0,
-      blocks: t?.blocks ?? [],
+    const existing = tabs.find((x) => x.id === already[1])
+    if (existing) {
+      await gotoTab(existing.id)
+      return {
+        path: key,
+        byte_len: 0,
+        block_count: existing.blocks.length,
+        blocks: existing.blocks,
+      }
     }
+    // Rust 侧还有一个这个文件的会话，但前端已经没有那个标签了 —— 典型场景：
+    // 页面刷新 / 开发时热重载后 Rust 进程还在。旧会话先关掉，再用新标签重新打开
+    // （不关的话 `open_document` 永远返回 already-open，页面停在一个 0 块的假标签上）。
+    await invoke('close_document', { tab: already[1] })
+    meta = await invoke<DocMeta>('open_document', { tab: id, path: key })
   }
   const t: Tab = {
     id,
@@ -1104,10 +1113,16 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
   if (!keepCaret && origin === curId) wholeDoc = false
   if (origin !== curId) {
     if (t) {
-      clipU16(t.blocks, t.u16, out.win_from + out.win_old_len)
-      t.blocks.splice(out.win_from, out.win_old_len, ...out.meta)
-      noteU16Splice(t.u16, out.win_new_len - out.win_old_len)
-      foldU16(t.blocks, t.u16, out.win_from + out.win_new_len, out.u16_delta)
+      if (out.full) {
+        // 整篇重建：后台标签的块表整体换掉。
+        t.blocks = out.meta
+        t.u16 = { from: 0, bias: 0 }
+      } else {
+        clipU16(t.blocks, t.u16, out.win_from + out.win_old_len)
+        t.blocks.splice(out.win_from, out.win_old_len, ...out.meta)
+        noteU16Splice(t.u16, out.win_new_len - out.win_old_len)
+        foldU16(t.blocks, t.u16, out.win_from + out.win_new_len, out.u16_delta)
+      }
       if (!keepCaret) {
         t.activeBlock = out.caret_block
         t.activeRaw = out.caret_source
@@ -1118,15 +1133,21 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
     renderTabBar()
     return
   }
-  // 块表与索引平移（编辑可能拆块/并块）。
-  v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
-  // 窗口之外的块：全局 UTF-16 起点平移（内容没变，但位置动了）。
-  v.shiftU16(out.win_from + out.win_new_len, out.u16_delta)
-  // 窗口内的块一起重渲染（批量：一次重排、一次重建偏移表）。
-  v.patchBlocks(out.win_from, out.html)
-  // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
-  // 否则链接还指着旧 URL、脚注编号还是旧的。
-  if (out.defs_changed) void v.refreshMounted()
+  if (out.full) {
+    // 整篇重建：块表整体替换，HTML 由虚拟滚动器按视口重新取
+    // （Rust 端不再为 4 万块逐块渲染——那要 5 秒）。
+    v.setBlocks(out.meta)
+  } else {
+    // 块表与索引平移（编辑可能拆块/并块）。
+    v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
+    // 窗口之外的块：全局 UTF-16 起点平移（内容没变，但位置动了）。
+    v.shiftU16(out.win_from + out.win_new_len, out.u16_delta)
+    // 窗口内的块一起重渲染（批量：一次重排、一次重建偏移表）。
+    v.patchBlocks(out.win_from, out.html)
+    // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
+    // 否则链接还指着旧 URL、脚注编号还是旧的。
+    if (out.defs_changed) void v.refreshMounted()
+  }
   dirty = true
   updateTitle()
   renderTabBar()

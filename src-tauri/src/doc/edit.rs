@@ -10,8 +10,10 @@
 
 use serde::Serialize;
 
-use super::blocks::{meta_of, parse_slice_with_state, Block, BlockIndex, BlockKind, BlockMeta};
-use super::defs::{line_kind, parse_def_line, DocDefs, LineKind};
+use super::blocks::{meta_of, parse_slice_with_state, Block, BlockIndex, BlockMeta};
+use super::defs::{
+    is_table_delimiter, line_kind, parse_def_line, verbatim_kind, DocDefs, LineKind, Verbatim,
+};
 use super::model::Document;
 use super::render::render_block;
 
@@ -47,6 +49,13 @@ pub struct EditOut {
     pub win_from: u32,
     pub win_old_len: u32,
     pub win_new_len: u32,
+    /// **整篇重建**：块表被整体替换（`win_from = 0`、`win_old_len = 旧块数`、
+    /// `win_new_len = 新块数`）→ 前端应该整表替换（`setBlocks`）并按视口重取 HTML，
+    /// 不要逐块 patch。
+    ///
+    /// 大文档（4.4 万块）上整篇重建时**不再生成全部块的 HTML**（那要逐块建渲染树，
+    /// 实测 5 秒）——只给 meta，HTML 由前端按视口重新取。
+    pub full: bool,
     /// 窗口内新块的元数据（顺序对应 win_from..）。
     pub meta: Vec<BlockMeta>,
     /// 窗口内新块的 HTML（顺序对应 win_from..）。
@@ -169,6 +178,44 @@ fn line_kind_at(text: &str, byte: usize) -> LineKind {
     line_kind(&text[s..e])
 }
 
+/// 编辑区（含下一行）里有没有**表格分隔行**——表格存不存在，决定它吞不吞后面的定义行。
+///
+/// 表格的分隔行 `| --- | --- |` 一变（或者被编辑成别的），整张表格就从"有"变"没有"
+/// → 它后面直到空行的定义行全部现身 / 消失（fuzz 真炸过：改坏分隔行，
+/// 增量定义表少了三个定义）。
+fn region_near_table(text: &str, region: (usize, usize)) -> bool {
+    let is_delim = |at: usize| {
+        let end = line_end_of(text, at);
+        is_table_delimiter(text[at..end].trim_end_matches(['\r', '\n']))
+    };
+    let mut at = region.0;
+    while at <= region.1 && at < text.len() {
+        if is_delim(at) {
+            return true;
+        }
+        at = line_end_of(text, at) + 1;
+    }
+    // 编辑区之后**再多看一行**：分隔行就是表格的"开关"，它可能正好在下一行。
+    at < text.len() && is_delim(at)
+}
+
+/// 编辑区"尾行"的行首（跟 `block_start_may_flip` 的判定同一行）。
+///
+/// 插入内容以换行结尾 → 换行之后那一行；否则 → 插入内容最后一行。
+/// 纯删除 → 删除区起点所在那一行。
+fn edited_tail_start(text: &str, start: usize, ins_len: usize) -> usize {
+    if ins_len > 0 {
+        let ins_end = start + ins_len;
+        if text.as_bytes()[ins_end - 1] == b'\n' {
+            ins_end
+        } else {
+            line_start_of(text, ins_end - 1)
+        }
+    } else {
+        line_start_of(text, start)
+    }
+}
+
 /// 编辑区覆盖的行区间（从编辑点所在行到"编辑结束"所在行），字节半开区间。
 fn edited_region(text: &str, start: usize, len: usize) -> (usize, usize) {
     let s = start.min(text.len());
@@ -203,6 +250,14 @@ fn touches_footnote_ref(text: &str, region: (usize, usize), from: usize, to: usi
 struct Before {
     /// 旧文本里编辑区最后一行是什么（决定下一行能不能是顶层定义）。
     tail_kind: LineKind,
+    /// 旧文本里编辑区最后一行开的是哪种"原样块"（围栏 / HTML / 缩进代码）。
+    /// 这类块会吃掉后续行 → 起点性质一变，后面的定义行就可能整片失效。
+    tail_verbatim: Option<Verbatim>,
+    /// 旧编辑区（含下一行）里有没有**表格分隔行**——表格存不存在决定它吞不吞后面的定义行。
+    touches_table: bool,
+    /// 旧编辑区（整行）里有没有脚注引用 `[^…]`——同一行里别的字符一变，
+    /// 引用/定义行的身份也可能跟着变（fuzz 抓过：脚注编号 ix 从 0 变 1）。
+    fn_ref_in_line: bool,
     /// 旧编辑区里有没有定义行。
     has_def_line: bool,
     /// 这次编辑有没有碰到脚注引用。
@@ -249,7 +304,9 @@ impl Editor {
         if !self.crlf {
             return text.to_string();
         }
-        text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n")
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\n', "\r\n")
     }
 
     /// 编辑：把全局 UTF-16 区间 `[start, end)` 替换成 `text`。
@@ -344,7 +401,32 @@ impl Editor {
         let delta = inserted.len() as isize - removed.len() as isize;
         let defs_changed = self.refresh_defs(start, end, delta, inserted.len(), &before);
         let new_end = start + inserted.len();
-        let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta, start, new_end);
+        // 结构可能一路蔓延的编辑 → 直接整篇重算（窗口那套"按空白行扩"的启发式
+        // 只能兜住"编辑块自己被切断"，兜不住"编辑把**后面别的块**的范围改了"）：
+        //
+        // 1. 动了换行：行的归属换人 → 后面每一行的块起始身份都可能变，
+        //    列表 / HTML / 围栏都能把范围改到很远（fuzz 抓到的：插两个换行，
+        //    后面 `- 项目` 的列表从 1 行变成吃到第 22 行）。
+        // 2. 编辑区那行的「原样块」性质变了（HTML ↔ 围栏 ↔ 缩进代码）：
+        //    它吃掉的后续行范围整片变（fuzz 抓到的：`</div ` 被改坏 → 列表扩到很远）。
+        //
+        // 两者都是"结构性编辑"（回车 / 改坏围栏），不是逐字打字 →
+        // 整篇重算（2.6 MB 约 25 ms 的块索引 + 一次 meta 同步）可以接受；
+        // 逐字打字仍然走增量窗口（每键 0.04–0.14 ms）。
+        //
+        // 标题 / 列表这类「块起始性质」的变化**不**整篇重算：它只影响编辑块
+        // 自己的范围，窗口扩到块完整就够了（大文档上每敲一个标题标记都整篇重算
+        // 会把"滚动中输入"顶到几百毫秒）。
+        let tail_verbatim_changed =
+            !before.struct_changed && self.tail_verbatim_changed(start, inserted.len(), &before);
+        let rebuild_all = before.struct_changed || tail_verbatim_changed;
+        let (win_from, win_old_len, win_new_len) = if rebuild_all {
+            let old_len = self.index.len();
+            self.index = BlockIndex::build(&self.doc);
+            (0, old_len, self.index.len())
+        } else {
+            self.reindex(bs, bend, delta, start, new_end)
+        };
         // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
         let u16_delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
         self.out(
@@ -410,13 +492,15 @@ impl Editor {
         }
         // 起点一定在编辑之前（`blocks_around` 保证）→ 编辑前面的字节没动 → 旧坐标仍有效。
         //
-        // 窗口左端**多带一块**当上下文：单独解析这一段，结果可能和整篇不一样。
+        // 窗口左端**多带两块**当上下文：单独解析这一段，结果可能和整篇不一样。
         // comrak 有个怪癖：处理完定义行会留一个**空段落** → 下一行的
         // **空列表项**就不能打断段落（CommonMark 规则）→ 同样的 `- ` 行，
         // 窗口里是 List、整篇里是 Paragraph（CI 上真炸过）。
-        // 带上前面一块 → 上下文一致 → 结果必然一致。
-        let ctx_from = win_from.saturating_sub(1);
-        let win_start = self.index.blocks[ctx_from].start_byte;
+        // 只带一块还不够：空段落 + 空列表项的组合要看**两块之前**的状态
+        // （fuzz 真炸过：`" *"` 在窗口里判成 Paragraph、整篇里判成 List）。
+        // 带上前面两块 → 上下文一致 → 结果必然一致；不一致就整篇重算（见下）。
+        let ctx_from = win_from.saturating_sub(2);
+        let win_start = line_start_of(self.doc.text(), self.index.blocks[ctx_from].start_byte);
         let win_end_old = self.index.blocks[win_to].end_byte;
         let doc_len = self.doc.len();
         let mut end = win_end_old as isize + delta;
@@ -435,24 +519,22 @@ impl Editor {
         // 内容可以在空行之后继续（缩进续行）→ 切进去就把块切断了
         // （CI 上真炸过：增量 (List, 11, 11, …) / 重建 (List, 11, 13, …)）。
         let win_start_line = self.doc.line_of_byte(win_start);
-        let mut win_end = end as usize;
         // 窗口右端要落在**行尾**（含换行）—— 见 `end_of_line` 的注释。
         // 判据：右端**前一个字节不是换行** → 它停在行内容末尾（或行中间）
         // → 把这一行剩下的部分（含行尾换行）包进来。
+        let mut win_end = end as usize;
         if win_end > win_start
             && win_end < doc_len
             && self.doc.text().as_bytes()[win_end - 1] != b'\n'
         {
             win_end = end_of_line(self.doc.text(), win_end);
         }
-        let mut rel: Vec<Block> = Vec::new();
         let mut cut = false;
         #[cfg(test)]
         WIN_DBG.with(|d| d.borrow_mut().clear());
-        for round in 0..32 {
+        for _round in 0..32 {
             let text = &self.doc.text()[win_start..win_end];
-            let (blocks, unclosed_fence) = parse_slice_with_state(text);
-            rel = blocks;
+            let (rel, unclosed_fence) = parse_slice_with_state(text);
             // 编辑所在的那块在窗口里**被切断**了吗？被切断就得往后扩。
             //
             // 判据一：**没闭合的围栏代码块**（comrak 自己知道：`closed`）。
@@ -484,7 +566,7 @@ impl Editor {
             #[cfg(test)]
             WIN_DBG.with(|d| {
                 d.borrow_mut().push_str(&format!(
-                    "轮{round} win=[{win_start},{win_end}) 行={win_start_line}..{win_last_line} \
+                    "轮{_round} win=[{win_start},{win_end}) 行={win_start_line}..{win_last_line} \
                      edited_last_line={edited_last_line:?} maybe_cut={maybe_cut} \
                      围栏没闭合={unclosed_fence} rel={:?}\n",
                     rel.iter()
@@ -510,24 +592,95 @@ impl Editor {
             self.index = BlockIndex::build(&self.doc);
             return (0, old_len, self.index.len());
         }
-        let text = &self.doc.text()[win_start..win_end];
+        // ---- 解析上下文（只解析、不进索引）----------------------------------
+        //
+        // comrak 的"块收尾"判定会看**紧跟着的那一块**：段落后面跟表格时，
+        // 表格解析会把段落最后一行拆成表头（`try_inserting_table_header_paragraph`），
+        // 段落开头的定义行因此**不被消费**；窗口里看不到表格 → 同一段被判成
+        // "定义已消费" → 增量多出一个 RefDef、跟整篇重建对不上
+        // （fuzz 真炸过：seed=290 step=4）。
+        //
+        // 修法：窗口末尾**多带一个旧块**一起交给 comrak 解析，但只取窗口内的块——
+        // 上下文块不进索引（它本来就是干净的，由旧索引继续持有）。
+        let base_end = win_end;
+        let mut parse_end = win_end;
+        if win_end < doc_len {
+            let old_base = (win_end as isize - delta).max(0) as usize;
+            let covered = self
+                .index
+                .blocks
+                .partition_point(|b| b.end_byte <= old_base);
+            if covered < n {
+                let ctx_end_old = self.index.blocks[covered].end_byte as isize + delta;
+                if ctx_end_old > win_end as isize && ctx_end_old <= doc_len as isize {
+                    parse_end = ctx_end_old as usize;
+                }
+            }
+        }
+        // 切片右端必须落在**行尾**（含换行）：行尾的定义行问 comrak 时，
+        // 目标后面没有换行会被判成"不是定义"（bug #14：`[p]: <>` 卡在文本末尾）。
+        if parse_end > win_start
+            && parse_end < doc_len
+            && self.doc.text().as_bytes()[parse_end - 1] != b'\n'
+        {
+            parse_end = end_of_line(self.doc.text(), parse_end);
+        }
+        let (parsed, _unclosed) = parse_slice_with_state(&self.doc.text()[win_start..parse_end]);
+        let mut rel: Vec<Block> = Vec::with_capacity(parsed.len());
+        for b in parsed {
+            let abs_start = win_start + b.start_byte;
+            if abs_start >= base_end {
+                break; // 这一块起只当上下文，不替换旧索引
+            }
+            if win_start + b.end_byte > base_end {
+                // 窗口右端不是块边界（新结构比旧索引长）→ 宁可整篇重算
+                let old_len = n;
+                self.index = BlockIndex::build(&self.doc);
+                return (0, old_len, self.index.len());
+            }
+            rel.push(b);
+        }
+        let text = &self.doc.text()[win_start..base_end];
+        let win_end = base_end;
 
-        // 窗口自洽性：第一个块必须从窗口起点开始；最后一个块之后只能剩空白
-        // （窗口末尾那个空行不属于任何块）。
-        let ok = rel.first().is_some_and(|b| b.start_byte == 0)
-            && rel
-                .last()
-                .is_some_and(|b| b.end_byte <= text.len() && text[b.end_byte..].trim().is_empty());
-        // 上下文块（窗口多带的那一块）必须解析成**原来那个块**——
+        // 窗口自洽性：第一个块之前只能剩**空白**（窗口从行首切，可能带着缩进）；
+        // 最后一个块之后也只能剩空白（窗口末尾那个空行不属于任何块）。
+        let leading_ok = rel
+            .first()
+            .is_some_and(|b| text[..b.start_byte].trim().is_empty());
+        let trailing_ok = rel
+            .last()
+            .is_some_and(|b| b.end_byte <= text.len() && text[b.end_byte..].trim().is_empty());
+        let ok = leading_ok && trailing_ok;
+        // 编辑点**之前**的块没被改过 → 窗口里重新解析的结果必须跟旧索引逐块一致。
+        // 不一致说明窗口左端上下文不够（同一个块在窗口里和整篇里判成了不同的东西）
+        // → 整篇重算。fuzz 真炸过：缩进的列表块从"块起点"切会丢掉那几格缩进，
+        // 后面一个空列表项 `"*"` 在窗口里是 List、整篇里是 Paragraph。
+        let pre_ok = rel
+            .iter()
+            .take_while(|b| win_start + b.end_byte <= edit_start)
+            .all(|b| {
+                let abs_start = win_start + b.start_byte;
+                let abs_end = win_start + b.end_byte;
+                self.index
+                    .blocks
+                    .iter()
+                    .find(|o| o.start_byte == abs_start)
+                    .is_some_and(|o| o.kind == b.kind && o.end_byte == abs_end)
+            });
+        // 上下文块（窗口多带的那几块）必须解析成**原来那些块**——
         // 不一样就说明上下文还是不够（这段的解析依赖更前面的内容）
         // → 整篇重算（慢一点，但绝不能算错）。
-        let ctx_same = rel.first().is_some_and(|b| {
-            let old = &self.index.blocks[ctx_from];
-            b.kind == old.kind
-                && win_start + b.start_byte == old.start_byte
-                && win_start + b.end_byte == old.end_byte
-        });
-        if !ok || !ctx_same {
+        let ctx_n = win_from - ctx_from;
+        let ctx_same = ctx_n <= rel.len()
+            && (0..ctx_n).all(|i| {
+                let b = &rel[i];
+                let old = &self.index.blocks[ctx_from + i];
+                b.kind == old.kind
+                    && win_start + b.start_byte == old.start_byte
+                    && win_start + b.end_byte == old.end_byte
+            });
+        if !ok || !ctx_same || !pre_ok {
             // 理论不可达：窗口从块边界起、到块边界止，变更又完全落在窗口内，
             // 所以窗口必然自洽。真触发时宁可整篇重算（慢一点）也不能算错。
             let old_len = n;
@@ -614,9 +767,16 @@ impl Editor {
         let meta: Vec<BlockMeta> = (win_from..win_from + win_new_len)
             .map(|i| meta_of(&self.doc, &self.index.blocks[i]))
             .collect();
-        let html: Vec<String> = (win_from..win_from + win_new_len)
-            .map(|i| render_block(&self.doc, &self.index.blocks[i], &self.defs))
-            .collect();
+        // 整篇重建时**不逐块渲染 HTML**：4.4 万块逐块建渲染树实测要 5 秒。
+        // 前端拿到 full=true 会整表替换并按视口重新取 HTML（`get_blocks_html`）。
+        let full = win_from == 0 && win_old_len == n && win_new_len == n;
+        let html: Vec<String> = if full {
+            Vec::new()
+        } else {
+            (win_from..win_from + win_new_len)
+                .map(|i| render_block(&self.doc, &self.index.blocks[i], &self.defs))
+                .collect()
+        };
         EditOut {
             block_count: n as u32,
             caret_block: caret_block as u32,
@@ -627,6 +787,7 @@ impl Editor {
             win_from: win_from as u32,
             win_old_len: win_old_len as u32,
             win_new_len: win_new_len as u32,
+            full,
             meta,
             html,
             defs_changed,
@@ -636,7 +797,7 @@ impl Editor {
     /// 编辑后更新文档级定义（脚注 / 引用式链接定义）。
     ///
     /// 只有**真相可能变了**才整篇重扫（2.38 MB 上一次重扫 ≈ 百毫秒，不能乱触发）。
-    /// 真相会变的机制只有四种：
+    /// 真相会变的机制只有六种：
     ///
     /// 1. 已知定义落在编辑区里 → 它的内容 / 标签 / URL 变了；
     /// 2. 编辑碰到了脚注引用（`[^…]`）→ 脚注编号是**文档级**的
@@ -644,7 +805,14 @@ impl Editor {
     /// 3. 编辑区（新旧两版）里有定义行 → 那一行的内容变了（可能新成了定义）；
     /// 4. 编辑区后面那条行的「块起始」身份翻转了——定义只在**段落开头**成立
     ///    （上一行是普通文字 → 它只是段落续行；上一行是空行 / 标题 / 围栏
-    ///    / 分隔线 / HTML / 表格 → 它开新块）。
+    ///    / 分隔线 / HTML / 表格 → 它开新块）；
+    /// 5. 编辑区那一行开的「原样块」变了（围栏 ↔ HTML ↔ 缩进代码，或围栏长度 /
+    ///    HTML 标签变了）——这类块会**吃掉后面一段**，终点一变，后面的定义行
+    ///    就可能整片作废（fuzz 抓到：围栏行开头插 `<div>` → 后面的脚注定义全落进
+    ///    HTML 块里，定义表却没重扫）。
+    /// 6. 编辑区挨着**表格分隔行**——GFM 表格会把空行之前的所有行都当成表格行
+    ///    （连定义行一起吞）→ 表格"有没有"一变，后面那一整片定义行就整片失效 /
+    ///    复原（fuzz 抓到：改坏分隔行，定义表少了三个定义）。
     ///
     /// 敲普通字符、在段落里打字 → 一律不重扫。
     fn refresh_defs(
@@ -682,9 +850,13 @@ impl Editor {
                 || self.defs.refs.iter().any(|d| overlaps(d.start, d.end));
         }
         // 2. 编辑碰到了脚注引用 → 脚注编号可能变
+        //    （不止"碰到的那个字符"：同一行里别处也有 `[^…]` 时，行身份一变
+        //     就可能影响编号顺序 → 整行里有引用就保守重扫）
         if !dirty && !self.defs.footnotes.is_empty() {
-            dirty =
-                before.touched_ref || touches_footnote_ref(text, region, start, start + ins_len);
+            dirty = before.touched_ref
+                || before.fn_ref_in_line
+                || text[region.0..region.1].contains("[^")
+                || touches_footnote_ref(text, region, start, start + ins_len);
         }
         // 3. 编辑区（新旧两版）里有定义行 → 那一行的内容变了
         if !dirty {
@@ -697,11 +869,34 @@ impl Editor {
         if !dirty {
             dirty = self.block_start_may_flip(text, start, ins_len, before);
         }
+        // 5. 编辑区那一行开的「原样块」变了（围栏 ↔ HTML ↔ 缩进代码）
+        if !dirty {
+            let tail_start = edited_tail_start(text, start, ins_len);
+            let tail_line = &text[tail_start..line_end_of(text, tail_start)];
+            dirty = verbatim_kind(tail_line) != before.tail_verbatim;
+        }
+        // 6. 编辑区挨着表格分隔行 → 表格存不存在可能变了 → 它后面直到空行的定义
+        //    行会整片现身 / 消失（表格把整片行都当成表格行吞掉）。
+        if !dirty {
+            dirty = before.touches_table || region_near_table(text, region);
+        }
         if dirty {
             self.defs = DocDefs::scan(self.doc.text());
             return true;
         }
         false
+    }
+
+    /// 编辑区那一行的「原样块」性质变了吗（围栏 / HTML / 缩进代码）？
+    ///
+    /// 变了 → 这个块吃掉后续行的范围跟着变（HTML 起点没了、围栏不闭合了…），
+    /// 而它后面的结构可能被**另一个块**接管（列表能把空行后的缩进行继续吃掉），
+    /// 受影响范围没有便宜的边界可算 → 调用方直接整篇重算。
+    fn tail_verbatim_changed(&self, start: usize, ins_len: usize, before: &Before) -> bool {
+        let text = self.doc.text();
+        let tail_start = edited_tail_start(text, start, ins_len);
+        let tail_line = &text[tail_start..line_end_of(text, tail_start)];
+        verbatim_kind(tail_line) != before.tail_verbatim
     }
 
     /// 编辑区后面那条行的「块起始」身份可能翻转吗？
@@ -726,22 +921,19 @@ impl Editor {
             return true;
         }
         // 尾行：插入内容以换行结尾 → 换行之后那一行；否则 → 插入内容最后一行
-        let tail_start = if ins_len > 0 {
-            let ins_end = start + ins_len;
-            if text.as_bytes()[ins_end - 1] == b'\n' {
-                ins_end
-            } else {
-                line_start_of(text, ins_end - 1)
-            }
-        } else {
-            line_start_of(text, start)
-        };
+        let tail_start = edited_tail_start(text, start, ins_len);
         let tail_kind = line_kind_at(text, tail_start);
-        // 2. 尾行的性质变了（普通文字 ↔ 标题 ↔ 列表…）→ 下一行的块起始身份可能翻转
+        let tail_line = &text[tail_start..line_end_of(text, tail_start)];
+        // 2. 尾行开的「原样块」变了（围栏 ↔ HTML ↔ 缩进代码 / 围栏长度 / HTML 标签）
+        //    → 这个块吃到哪会变 → 它后面那些行的定义身份可能整片翻转。
+        if verbatim_kind(tail_line) != before.tail_verbatim {
+            return true;
+        }
+        // 3. 尾行的性质变了（普通文字 ↔ 标题 ↔ 列表…）→ 下一行的块起始身份可能翻转
         if tail_kind != before.tail_kind {
             return true;
         }
-        // 3. 尾行没变 → 只有「紧跟其后那条非空行像定义行」时，翻转才影响定义表
+        // 4. 尾行没变 → 只有「紧跟其后那条非空行像定义行」时，翻转才影响定义表
         let tail_end = line_end_of(text, tail_start);
         // 紧跟其后那一行
         let right_start = if tail_end < text.len() {
@@ -780,8 +972,14 @@ impl Editor {
         let has_def_line = text[region.0..region.1]
             .lines()
             .any(|l| looks_like_def_line(l) || looks_like_def_candidate(l));
+        let tail_pos = start.max(end.saturating_sub(1));
+        let tail_start = line_start_of(text, tail_pos);
+        let tail_line = &text[tail_start..line_end_of(text, tail_start)];
         Before {
-            tail_kind: line_kind_at(text, start.max(end.saturating_sub(1))),
+            tail_kind: line_kind_at(text, tail_pos),
+            tail_verbatim: verbatim_kind(tail_line),
+            touches_table: region_near_table(text, region),
+            fn_ref_in_line: text[region.0..region.1].contains("[^"),
             has_def_line,
             // 文档里一个脚注定义都没有 → 压根没有编号可改 → 不用找引用
             touched_ref: !self.defs.footnotes.is_empty()
@@ -804,6 +1002,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    use super::super::blocks::BlockKind;
     use super::*;
 
     #[test]
@@ -1180,6 +1379,249 @@ mod tests {
         assert!(e.defs.refs.is_empty(), "定义应该消失：{:?}", e.defs.refs);
     }
 
+    /// 围栏行开头插 `<div>` → 这一行从围栏变成 HTML 块（两者 `LineKind` 都是 Block），
+    /// HTML 块一路吃到空行 → 后面的脚注定义行落进 HTML 块 → 不再算定义 → 要重扫。
+    ///
+    /// fuzz 抓到的（seed=15 step=68）：只比「块起始性质」不够——围栏和 HTML 都开新块，
+    /// 但**吃掉的后续行范围**完全不同；终点一变，后面那片定义就整片作废。
+    #[test]
+    fn 围栏行变HTML块后要重扫定义() {
+        let mut e = Editor::new("```\n代码\n```\n[^f]: 脚注\n\n正文[^f]\n");
+        assert_eq!(e.defs.footnotes.len(), 1, "前置：脚注定义应已识别");
+        let out = e.edit(0, 0, "<div>");
+        assert!(out.defs_changed, "围栏行变成 HTML 块 → 要重扫定义");
+        assert!(
+            e.defs.footnotes.is_empty(),
+            "脚注定义落进 HTML 块里，不该还在定义表：{:?}",
+            e.defs.footnotes
+        );
+    }
+
+    /// 围栏改成更长的围栏（``` → ````）→ 闭合位置变了 → 后面的定义行可能整片失效。
+    #[test]
+    fn 围栏长度变化要重扫定义() {
+        let mut e = Editor::new("```\n代码\n```\n[^f]: 脚注\n\n正文[^f]\n");
+        assert_eq!(e.defs.footnotes.len(), 1);
+        // 在开头加一个反引号：``` → ````
+        let out = e.edit(0, 0, "`");
+        assert!(out.defs_changed, "围栏长度变了 → 要重扫定义");
+        assert!(
+            e.defs.footnotes.is_empty(),
+            "闭合围栏不再闭合 → 脚注定义落进代码块，不该还在表里：{:?}",
+            e.defs.footnotes
+        );
+    }
+
+    /// HTML 块里的围栏记号是普通文字 → 改它不该影响 HTML 块**后面**的定义。
+    ///
+    /// 之前扫描器把 HTML 块里的 ``` 当成围栏：围栏一开，后面全被当成代码
+    /// → 重建出来的块索引少一个 RefDef，增量却还留着 → 两边对不上
+    /// （fuzz 真炸过：seed=51 step=12）。
+    #[test]
+    fn HTML块里的围栏变化不影响后面的定义块() {
+        let doc = "<div>\n```\n代码\n```\n\n[a]: http://example.com/a\n\n正文\n";
+        let mut e = Editor::new(doc);
+        assert_eq!(e.defs.refs.len(), 1, "前置：HTML 块后面的定义要认出来");
+        // 删掉 HTML 块里那个"闭合围栏"的两个反引号 → 它只是一段文字
+        let at = utf16_len("<div>\n```\n代码\n") as u32;
+        e.edit(at, at + 2, "");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+        assert_eq!(e.defs.refs.len(), 1, "定义不该被 HTML 块里的围栏记号吞掉");
+    }
+
+    /// 往**闭合围栏**后面插内容 → 它不再闭合 → 代码块吃到文末 → 要重扫定义。
+    ///
+    /// fuzz 抓到的（seed=71 step=26）：围栏长度和字符都没变，只是后面多了个 emoji
+    /// ——闭合围栏后面只允许空白，所以这个块的终点从"这一行"变成"一直到文末"，
+    /// 后面的脚注定义全落进代码块。
+    #[test]
+    fn 闭合围栏后插内容要重扫定义() {
+        let mut e = Editor::new("```\n代码\n```\n[^f]: 脚注\n\n正文[^f]\n");
+        assert_eq!(e.defs.footnotes.len(), 1, "前置：脚注定义应已识别");
+        let at = utf16_len("```\n代码\n```") as u32;
+        let out = e.edit(at, at, "x");
+        assert!(out.defs_changed, "闭合围栏不再闭合 → 要重扫定义");
+        assert!(
+            e.defs.footnotes.is_empty(),
+            "脚注定义落进代码块，不该还在表里：{:?}",
+            e.defs.footnotes
+        );
+    }
+
+    /// HTML 块起点被改坏 → 它不再吞后面的行 → 后面**列表的范围**会变
+    /// （列表能把空行后面的缩进行继续吃掉）→ 窗口扩不到那么远 → 必须整篇重算。
+    ///
+    /// 这是 fuzz 的原始现场（seed=159 step=12，整段照抄）：
+    /// 把 `</div ` 改成 `</d[g]:v ` → 窗口只重解析到第 11 行，
+    /// 可新结构里第 8 行的列表一直吃到第 13 行。
+    #[test]
+    fn HTML块起点被改坏后块索引要整篇重算() {
+        let doc = "> [l]: http://examp😀le.com/l\n列表下面跟\n\n定义。\n[i]: http://example.com/i\n</div \n[p]: 中http://example.com/p>\n- 项目\n\n  [m]: http://example.com/m\n[o]: http://>ample.com/o \"标题\"\n\t[e]: http://example.com/e\n- ]。\n[^f]: 脚注内容\n<div>\n- 项目\n\n  [m]: http://example.com/m\n[^f]: 脚注内容\n| a | b |\n|\n\n >-- | --| |\n\n| a | b |\n| --- | --- |\n[b]:\n1. 有序项\n|  [c]: http://example.com/c\n| a | b<div>\n| --- | --- |\n| a | b |\n| --- | --- |    引用\n";
+        let mut e = Editor::new(doc);
+        e.edit(70, 71, "[g]:");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
+    /// 段落后面跟着**表格**时，comrak 不消费段落开头的定义行（sourcepos 停在段落首行）。
+    /// 窗口只切到段落末尾去解析 → 同一个段落被 comrak 判成"定义已被消费"→
+    /// 增量多出 RefDef、跟整篇重建对不上。窗口末尾必须多带一个块当上下文。
+    ///
+    /// fuzz 原始现场（seed=347 step=2）：往第 4 行的 URL 里插一个制表符，
+    /// 让它从定义行变成段落行 → 后面第 8–11 行那个"定义行打头 + 表格收尾"的段落
+    /// 在窗口里/整篇里被 comrak 判成了两块不同的东西。
+    #[test]
+    fn 段落后面跟表格时窗口要多带上下文() {
+        let doc = "[a]:]ttp://example.com/a\n***\n    [d]: http://example.com/d\n   [c]: http://example.com/c\n</div>\n</div>\n\n  [n]: http://example.com/n\n[p]: <http://[^f]: ple.com/p>\n列表下面跟定义。\n[i]: http://example.com/i\n| a | b |\n| --- | --- |\n";
+        let mut e = Editor::new(doc);
+        e.edit(85, 85, "\t");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
+    /// 段落后面跟表格时，comrak 的"定义消费"判定要看**表格的分隔行** →
+    /// 窗口末尾只带一个块不够，必须带两个（段落 + 表格）才能跟整篇解析一致。
+    ///
+    /// fuzz 原始现场（seed=282 step=3）：第 15 行 [p]: <…> 后面跟着表格，
+    /// 整篇里 comrak 把它留成段落（定义没被消费），窗口里因为看不到表格，
+    /// 在文末把它当成定义消费了 → 增量多出一个 RefDef。
+    #[test]
+    fn 段落后面跟表格时窗口要带两个块上下文() {
+        let doc = "\t[e]: http://example.com/e\n脚注续行。\n  \t[f]: http://example.com/f\n| a | b |\n| --- | --- |\n标题\n===\n> [l]: http://example.com/l\n见[^g]（这个引用没有定义）。\n[^f]: 脚注内容\n段落下面跟脚注。\n[^k]: 脚注\n\n        码\n[p]: <http://example.com/p>\n| [a]:  | b |\n| --- | --- |\n列表下面跟定义。\n[i]: http://example.com/i\n    [d]: http://[g]: http://xple.com/d\n[g]: <>\n脚注续行。\n";
+        let mut e = Editor::new(doc);
+        e.edit(121, 125, "*");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+    /// 改坏**表格分隔行** → 表格没了 → 它后面被当成表格行吞掉的脚注定义要现身 → 要重扫。
+    #[test]
+    fn 改坏表格分隔行要让定义现身() {
+        let mut e = Editor::new("| a | b |\n| --- | --- |\n[^f]: 脚注\n\n正文[^f]\n");
+        assert!(e.defs.footnotes.is_empty(), "前置：表格把脚注定义吞掉了");
+        // 分隔行是第 2 行：`| --- | --- |`，把第一段 `---` 改成 `xxx`
+        let out = e.edit(12, 15, "xxx");
+        assert!(out.defs_changed, "表格没了 → 定义要重扫");
+        assert_eq!(
+            e.defs.footnotes.len(),
+            1,
+            "脚注定义要现身：{:?}",
+            e.defs.footnotes
+        );
+    }
+
+    /// 窗口左端只带一个定义行当上下文时，" *"（空列表项）在窗口里和整篇里
+    /// 会被 comrak 判成不同的块（Paragraph vs List）→ 必须带够上下文，或者整篇重算。
+    ///
+    /// fuzz 原始现场（seed=1652 step=11）：在引用块行尾插 <div>。
+    #[test]
+    fn 空列表项在窗口里判成段落要与整篇一致() {
+        let doc = "见[^g]（这个引用没有定义）。\n- 项目\n\n  [m]:]。tp:/:mple.com/m:表下面跟定义。\n[i]: http::e中xam>.com/i\n *\n> 引用[a]: n]: http://exampl[^g]com- ";
+        let mut e = Editor::new(doc);
+        e.edit(112, 112, "<div>");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+    /// 窗口从**行首**切（不是块起点）——缩进的列表块从"块起点"切会丢掉前面那几格缩进，
+    /// comrak 会把后面缩进 2 格的定义行并进列表，整篇里却不会。
+    ///
+    /// fuzz 原始现场（seed=80 step=8）。
+    #[test]
+    fn 缩进列表块的窗口要从行首切() {
+        let doc = "  - 嵌套项\n\n  [n]: http://example.com/n\n段落下面跟脚注。\n[^k]: 脚注\n段落下面跟脚注。 [^k]: 脚注\n***:\n1. 有序项\n标题下面跟定义。\n[h]: http://example.com/h\n[g]: <>\n[g]: <[a]: >\n   [c]: http://ex*ple.com/c\n<div>\n**[g]: http[^g]xhttp://example.com/a\n段落文本。\n[a]: http://example.c见[^f]/a\n";
+        let mut e = Editor::new(doc);
+        e.edit(40, 42, "]");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+    /// 左上一个定义行 + 空列表项：窗口上下文不够时 "*" 会被判成 List、整篇里是 Paragraph。
+    ///
+    /// fuzz 原始现场（seed=628 step=3）。
+    #[test]
+    fn 空列表项左边还有定义行时窗口要跟整篇一致() {
+        let doc = "[b]:\n[b]:\n*\n\n   [d]: http://example.com/d\n- 项目\n\n  [m[^f]: : http://example.c```\n   [c]: http://example.com/c\n";
+        let mut e = Editor::new(doc);
+        e.edit(78, 78, "<div>");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
     /// 改脚注引用里的字符 → 脚注编号是**文档级**的 → 要重扫。
     #[test]
     fn 改脚注引用要重扫() {

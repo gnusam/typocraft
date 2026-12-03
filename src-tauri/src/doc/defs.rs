@@ -91,10 +91,7 @@ pub struct DefLine<'a> {
 /// 非空、不含未转义的方括号、不含空白、长度不超过 999。
 fn label_ok(label: &str) -> bool {
     let l = label.trim();
-    !l.is_empty()
-        && !l.contains('[')
-        && !l.contains(['\t', '\r', '\n'])
-        && l.len() <= 999
+    !l.is_empty() && !l.contains('[') && !l.contains(['\t', '\r', '\n']) && l.len() <= 999
 }
 
 /// CommonMark 的缩进宽度（**列**，不是字节）。
@@ -134,8 +131,8 @@ fn starts_block(content: &str) -> bool {
             return true;
         }
     }
-    // 围栏代码块
-    if content.starts_with("```") || content.starts_with("~~~") {
+    // 围栏代码块（反引号围栏的 info string 里不能有反引号 → 那种行只是普通文字）
+    if fence_open_of(content).is_some() {
         return true;
     }
     // 分隔线：3 个以上同样的 `*` `-` `_`（中间只允许空白）
@@ -162,6 +159,326 @@ fn starts_block(content: &str) -> bool {
     }
     // 表格行
     content.starts_with('|')
+}
+
+/// 会**吃掉后续行**的"原样块"（代码块 / HTML 块）的起始性质。
+///
+/// 这类块的范围不止它自己那一行（围栏到闭合围栏、HTML 到空行或结束标签、
+/// 缩进代码块到空行）→ **起点性质一变，后面那些行还是不是定义就可能跟着变**。
+/// 只比 `LineKind` 不够：围栏行和 HTML 行都是 `Block`，但一个只吃到闭合围栏、
+/// 另一个能一路吃到文末（fuzz 抓到的 bug：围栏行开头插 `<div>` → 后面脚注定义
+/// 全落进 HTML 块里，定义表却没重扫）。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Verbatim {
+    /// 围栏代码块：围栏字符 + 围栏长度 + 后面有没有非空白内容。
+    ///
+    /// 后面有没有内容很关键：**闭合围栏后面只允许空白** → "```" 是闭合围栏，
+    /// "```😀" 不是 → 同一个块的终点从这一行变成"一直到文末"
+    /// （fuzz 真炸过：往闭合围栏后插一个 emoji → 后面的定义全落进代码块，
+    /// 定义表却没重扫）。
+    Fence(char, usize, bool),
+    /// HTML 块：开标签名（决定终点：`script` 结束标签 / 空行）。
+    Html(String),
+    /// 缩进代码块（缩进 ≥ 4 列）→ 吃到空行为止。
+    IndentedCode,
+}
+
+/// 这一行开的"原样块"是什么（不开则 `None`）。
+///
+/// 只管**可能吞掉后续行**的块；标题 / 分隔线 / 表格这类不吞行的块不在内
+/// （它们的性质由 `LineKind` 管）。
+pub(crate) fn verbatim_kind(line: &str) -> Option<Verbatim> {
+    if indent_cols(line) >= 4 {
+        return Some(Verbatim::IndentedCode);
+    }
+    let content = line.trim_start().trim_end_matches(['\r', '\n']);
+    if let Some((c, n)) = fence_open_of(content) {
+        // 围栏后面还有非空白 → 只能是开围栏（带 info string），不能当闭合围栏。
+        let has_info = !content[n..].trim().is_empty();
+        return Some(Verbatim::Fence(c, n, has_info));
+    }
+    if let Some(rest) = content.strip_prefix('<') {
+        let tag: String = rest
+            .chars()
+            .take_while(|&ch| !matches!(ch, ' ' | '\t' | '>'))
+            .collect();
+        if matches!(
+            tag.chars().next(),
+            Some('a'..='z' | 'A'..='Z' | '!' | '?' | '/')
+        ) {
+            return Some(Verbatim::Html(tag.to_ascii_lowercase()));
+        }
+    }
+    None
+}
+
+/// HTML 块的结束条件（CommonMark 的 7 类 → 归成三种）。
+///
+/// 扫描器**必须**认得 HTML 块：`<div>` 里的 ``` 是普通文字，不是围栏。
+/// 不认 → 围栏状态从 HTML 块里"漏"出去，一直吃到文末 → 后面的定义行全被
+/// 当成代码 → 块索引重建少块 / 增量跟重建对不上（fuzz 真炸过：seed=51）。
+#[derive(Clone, Debug)]
+enum HtmlEnd {
+    /// type 6/7：遇到空行结束。
+    BlankLine,
+    /// type 2/3/4/5：遇到固定标记结束（`-->` / `?>` / `>` / `]]>`）。
+    Marker(&'static str),
+    /// type 1（`script` / `pre` / `style` / `textarea`）：遇到对应闭合标签结束。
+    Tag(&'static str),
+}
+
+/// CommonMark 的 HTML 块 type 6 认的块级标签（spec 里那张表）。
+const HTML_BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+/// 这一行开不开一个 HTML 块（开则返回它的结束条件）。
+///
+/// 判据按 CommonMark 的 7 类尽量对齐；**必须精确**：判宽了（把 `"<dix~~~"`
+/// 这种普通文字当成 HTML）会让后面直到空行的定义行被整片跳过 → 块索引少块。
+/// `can_interrupt` = 上一行不是段落（type 7 不能打断段落，type 1–6 可以）。
+fn html_block_start(content: &str, can_interrupt: bool) -> Option<HtmlEnd> {
+    content.strip_prefix('<')?;
+    let lower = content.to_ascii_lowercase();
+    // type 1：`<script` / `<pre` / `<style` / `<textarea`（后面是空白 / `>` / 行尾）
+    for tag in ["script", "pre", "style", "textarea"] {
+        let head = format!("<{tag}");
+        if lower.starts_with(&head) {
+            let after = &lower[head.len()..];
+            if after.is_empty() || after.starts_with([' ', '\t', '>']) {
+                return Some(HtmlEnd::Tag(tag));
+            }
+        }
+    }
+    // type 2/3/5：注释 / 处理指令 / CDATA
+    if content.starts_with("<!--") {
+        return Some(HtmlEnd::Marker("-->"));
+    }
+    if content.starts_with("<?") {
+        return Some(HtmlEnd::Marker("?>"));
+    }
+    if content.starts_with("<![CDATA[") {
+        return Some(HtmlEnd::Marker("]]>"));
+    }
+    // type 4：`<!` + 字母（DOCTYPE 之类）→ 遇到 `>`
+    if let Some(tail) = content.strip_prefix("<!") {
+        if tail.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+            return Some(HtmlEnd::Marker(">"));
+        }
+    }
+    // type 6：`<tag` / `</tag`，tag 必须是块级标签；后面只能是空白 / `>` / 行尾
+    let after_name = if let Some(r) = lower.strip_prefix("</") {
+        r
+    } else if let Some(r) = lower.strip_prefix('<') {
+        r
+    } else {
+        return None;
+    };
+    for tag in HTML_BLOCK_TAGS {
+        if let Some(after) = after_name.strip_prefix(tag) {
+            if after.is_empty() || after.starts_with([' ', '\t', '>']) {
+                return Some(HtmlEnd::BlankLine);
+            }
+        }
+    }
+    // type 7：完整标签（开或闭）且后面只有空白（不能打断段落）
+    if can_interrupt && complete_tag_only(content) {
+        return Some(HtmlEnd::BlankLine);
+    }
+    None
+}
+
+/// 整行是不是一个**完整的标签**（type 7）：`<name …>` / `</name>`，后面只有空白。
+///
+/// 必须真按 CommonMark 的标签语法校验：`"<di|v>"` 看着像标签，其实 `|v` 不是合法属性
+/// → comrak 当普通段落；我们要是当 HTML 块，它就会一路吞到文末（fuzz 抓过：
+/// 被吞掉的那一段里的定义行全成了空洞）。
+fn complete_tag_only(content: &str) -> bool {
+    let s = content.trim_end();
+    let Some(rest) = s.strip_prefix('<') else {
+        return false;
+    };
+    let (rest, closing) = match rest.strip_prefix('/') {
+        Some(r) => (r, true),
+        None => (rest, false),
+    };
+    // 标签名：[A-Za-z][A-Za-z0-9-]*
+    let name_len = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .count();
+    let name = &rest[..name_len];
+    if name.is_empty() || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let after = &rest[name_len..];
+    if closing {
+        // 闭合标签：`</name>`（中间允许空白）
+        return after.trim_start_matches([' ', '\t']) == ">";
+    }
+    // 开标签：解析属性，必须以 `>` 或 `/>` 结束，且后面只有空白。
+    parse_tag_attributes(after)
+}
+
+/// 解析开标签的属性部分；语法不合法或没到 `>` 就返回 false。
+fn parse_tag_attributes(mut s: &str) -> bool {
+    loop {
+        let trimmed = s.trim_start_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(rest) = trimmed.strip_prefix("/>") {
+            return rest.trim().is_empty();
+        }
+        if let Some(rest) = trimmed.strip_prefix('>') {
+            return rest.trim().is_empty();
+        }
+        // 属性之间必须有空白分隔；没有空白 → 不是合法标签（比如 `"<di|v>"`）
+        if trimmed.len() == s.len() {
+            return false;
+        }
+        // 属性名：[A-Za-z_:][A-Za-z0-9_.:-]*
+        let name_len = trimmed
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+            .count();
+        if name_len == 0 || trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        let rest = &trimmed[name_len..];
+        let rest = rest.trim_start_matches([' ', '\t']);
+        let Some(value) = rest.strip_prefix('=') else {
+            s = rest;
+            continue;
+        };
+        let value = value.trim_start_matches([' ', '\t']);
+        if let Some(quote) = value.chars().next().filter(|c| *c == '"' || *c == '\'') {
+            match value[1..].find(quote) {
+                Some(i) => s = &value[i + 2..],
+                None => return false,
+            }
+        } else {
+            // 裸值：不能含空白 / 引号 / `=` / `<` / `>` / 反引号
+            let n = value
+                .chars()
+                .take_while(|c| !matches!(c, ' ' | '\t' | '"' | '\'' | '=' | '<' | '>' | '`'))
+                .count();
+            if n == 0 {
+                return false;
+            }
+            s = &value[n..];
+        }
+    }
+}
+
+/// 这一行是不是满足 HTML 块的结束条件。
+fn html_ends(content: &str, end: &HtmlEnd) -> bool {
+    match end {
+        HtmlEnd::BlankLine => false, // 非空行不会结束（空行在调用处单独处理）
+        HtmlEnd::Marker(m) => content.contains(m),
+        HtmlEnd::Tag(tag) => content.to_ascii_lowercase().contains(&format!("</{tag}")),
+    }
+}
+
+/// 一行是不是 GFM 表格的**分隔行**（`| --- | :--: |`）。
+pub(crate) fn is_table_delimiter(content: &str) -> bool {
+    let s = content.trim();
+    if !s.contains('|') {
+        return false;
+    }
+    let inner = s.strip_prefix('|').unwrap_or(s);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    if inner.trim().is_empty() {
+        return false;
+    }
+    inner.split('|').all(|cell| {
+        let c = cell.trim();
+        let c = c.strip_prefix(':').unwrap_or(c);
+        let c = c.strip_suffix(':').unwrap_or(c);
+        !c.is_empty() && c.chars().all(|ch| ch == '-')
+    })
+}
+
+/// 这一行会不会**打断表格**（GFM：表格遇到空行或"另一个块级结构的开头"就结束）。
+///
+/// 注意不能用 `starts_block`：那个函数把以 `|` 开头的行也算块起始（为了判断
+/// "下一行能不能是定义"），而表格行本身当然不能打断表格。
+fn table_breaker(line: &str) -> bool {
+    // 缩进 ≥ 4 列 → 缩进代码块，也能把表格打断。
+    if indent_cols(line) >= 4 {
+        return true;
+    }
+    let c = line.trim_start().trim_end_matches(['\r', '\n']);
+    // ATX 标题 / 分隔线 / setext 下划线都走 starts_block；再补容器与围栏、
+    // HTML。`|` 开头的行（表格行）不算。
+    if c.starts_with('|') {
+        return false;
+    }
+    starts_block(c) || starts_container(c) || fence_open_of(c).is_some() || {
+        // HTML 块开头（表格行不可能以 `<` 开头）
+        c.starts_with('<') && html_block_start(c, true).is_some()
+    }
 }
 
 /// 这一行是不是**容器起始**（引用块 / 列表项）。
@@ -202,6 +519,20 @@ fn fence_of(content: &str) -> Option<(char, usize)> {
     }
     let n = content.chars().take_while(|&ch| ch == c).count();
     if n < 3 {
+        return None;
+    }
+    Some((c, n))
+}
+
+/// 这一行能不能**开**一个围栏代码块。
+///
+/// CommonMark：反引号围栏的 info string 里**不能有反引号** →
+/// `"```rust~~~``"` 不是围栏，只是一行普通文字。按 `fence_of` 一律当围栏会漏掉
+/// 它后面的定义行（围栏状态一路吃到文末 → 定义行全被当成代码 → 块索引出现空洞，
+/// fuzz 真炸过：seed=413 step=21）。
+fn fence_open_of(content: &str) -> Option<(char, usize)> {
+    let (c, n) = fence_of(content)?;
+    if c == '`' && content[n..].contains('`') {
         return None;
     }
     Some((c, n))
@@ -324,6 +655,14 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
     // 围栏代码块：里面的行全是代码，不是定义
     // （文档里贴 markdown 源码的代码块里常写着 `[a]: http://…`）。
     let mut fence: Option<(char, usize)> = None;
+    // HTML 块：里面的 ``` / ~~~ 是普通文字，不能开围栏（否则围栏状态漏出去，
+    // 一路吃到文末 → 后面的定义行全被当成代码）。
+    let mut html: Option<HtmlEnd> = None;
+    // 表格：comrak 的表格会把**空行之前的所有行**都当成表格行
+    // （连不含 `|` 的行、连 `[a]: url` 这种定义行都吞）→ 里面的行一律是 Block、
+    // 也不能开围栏 / 认定义。不认表格 → 表格后面的缩进代码块后面的定义行会被漏认
+    // （fuzz 真炸过：seed=478 step=6）。
+    let mut table = false;
     let mut byte = 0usize;
     let mut lines = text.split_inclusive('\n').peekable();
 
@@ -334,9 +673,49 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
         let content = body.trim_end_matches(['\r', '\n']);
 
         if content.trim().is_empty() {
+            // 空行结束 type 6/7 的 HTML 块与表格。
+            if matches!(html, Some(HtmlEnd::BlankLine)) {
+                html = None;
+            }
+            table = false;
             prev = LineKind::Block;
             byte += line.len();
             continue;
+        }
+
+        // HTML 块里面 → 不是定义，也不能开 / 关围栏。
+        if let Some(end) = &html {
+            if html_ends(content, end) {
+                html = None;
+            }
+            prev = LineKind::Block;
+            byte += line.len();
+            continue;
+        }
+
+        // 表格里面 → 表格行（不能是定义、不能开围栏）；
+        // 但遇到"另一个块级结构"（标题 / 分隔线 / 围栏 / 列表 / 引用 / HTML）
+        // 表格就结束 → 那一行要按正常逻辑处理。
+        if table {
+            if table_breaker(line) {
+                table = false;
+            } else {
+                prev = LineKind::Block;
+                byte += line.len();
+                continue;
+            }
+        }
+        // 表格开头：这一行有 `|`，下一行是分隔行。
+        if content.contains('|') && cols <= 3 {
+            let next_is_delim = lines
+                .peek()
+                .is_some_and(|n| is_table_delimiter(n.trim_end_matches(['\r', '\n'])));
+            if next_is_delim {
+                table = true;
+                prev = LineKind::Block;
+                byte += line.len();
+                continue;
+            }
         }
 
         // 围栏代码块里面 → 全是代码，不是定义。
@@ -416,6 +795,8 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
         }
 
         // 不是定义 → 这一行是什么（决定下一行能不能是定义）。
+        // type 7 的 HTML 块不能打断段落 → 先记住上一行是不是段落。
+        let can_interrupt = prev != LineKind::Para;
         prev = if starts_block(content) {
             LineKind::Block
         } else if starts_container(content) {
@@ -436,9 +817,15 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
             LineKind::Para
         };
         // 围栏代码块的开头（缩进 ≤ 3 列才算围栏，再多就是缩进代码块了）。
+        // 不在围栏里时，才轮到 HTML 块：HTML 块里的围栏记号不算围栏。
         if cols <= 3 {
-            if let Some((c, n)) = fence_of(content) {
+            if let Some((c, n)) = fence_open_of(content) {
                 fence = Some((c, n));
+            } else if let Some(end) = html_block_start(content, can_interrupt) {
+                // 起始行自己就可能满足结束条件（`<!-- x -->` / `<!DOCTYPE html>`）。
+                if !html_ends(content, &end) {
+                    html = Some(end);
+                }
             }
         }
         byte += line.len();
@@ -642,6 +1029,70 @@ mod tests {
         }
     }
 
+    /// `"<di|v>"` 不是合法标签（`|` 不能出现在标签里）→ 不能当 HTML 块吞掉后面。
+    ///
+    /// fuzz 真炸过（seed=608 step=52）：扫描器把它当 HTML 块，一路吞到文末，
+    /// 后面那一整段的定义行全成了空洞。
+    #[test]
+    fn 非法标签不算HTML块() {
+        let text = "<di|v>\n[g]: <>\n后续文字\n";
+        let defs = scan_def_lines(text);
+        assert!(
+            defs.iter().any(|d| d.label == "g"),
+            "非法标签后面不该整片被当成 HTML：{:?}",
+            defs
+        );
+    }
+
+    /// 反引号围栏的 info string 里带反引号 → **不是围栏**（CommonMark）→
+    /// 它不会把后面整篇都当成代码（否则后面的定义行全被吞掉、块索引出空洞）。
+    ///
+    /// fuzz 真炸过（seed=413 step=21）：文档里有一行 `"```rust~~~``"`，
+    /// 扫描器当成了围栏开头，一路吃到文末。
+    #[test]
+    fn 反引号围栏的info里有反引号不算围栏() {
+        let text = "```rust~~~``\n代码\n\n[a]: http://example.com/a\n\n正文\n";
+        let defs = scan_def_lines(text);
+        assert!(
+            defs.iter().any(|d| d.label == "a"),
+            "后面的定义行要认出来：{:?}",
+            defs
+        );
+    }
+
+    /// HTML 块里的围栏记号是**普通文字**，不能开围栏。
+    ///
+    /// 不认 HTML 块时，围栏状态会从 HTML 块里漏出去、一路吃到文末
+    /// → 后面的定义行全被当成代码 → 块索引少一块 / 增量跟重建对不上
+    /// （fuzz 真炸过：seed=51 step=12）。
+    #[test]
+    fn HTML块里的围栏不吞后面的定义() {
+        let text = "<div>\n```\n代码\n`\n\n[a]: http://example.com/a\n\n正文\n";
+        let defs = scan_def_lines(text);
+        assert!(
+            defs.iter().any(|d| d.label == "a"),
+            "HTML 块结束后的定义行要认出来：{:?}",
+            defs
+        );
+    }
+
+    /// 注释 / 处理指令在**起始行就闭合**时，不能把后面的行都当成 HTML。
+    #[test]
+    fn 一行就闭合的HTML不吞后面的定义() {
+        for text in [
+            "<!-- x -->\n[a]: http://example.com/a\n",
+            "<?xml version=\"1.0\"?>\n[a]: http://example.com/a\n",
+            "<!DOCTYPE html>\n[a]: http://example.com/a\n",
+        ] {
+            let defs = scan_def_lines(text);
+            assert!(
+                defs.iter().any(|d| d.label == "a"),
+                "起始行就闭合的 HTML 块后面，定义要认出来：{text:?} → {:?}",
+                defs
+            );
+        }
+    }
+
     /// 段落的**缩进续行**后面那一行仍然在段落里 → 不是定义。
     ///
     /// 缩进 ≥ 4 列的行有两种可能：**缩进代码块**（段落断了）或**段落的缩进续行**
@@ -658,7 +1109,8 @@ mod tests {
 
     #[test]
     fn 扫出两种定义() {
-        let text = "正文见 [文档][doc] 与脚注[^n]。\n\n[doc]: https://example.com\n\n[^n]: 脚注内容\n";
+        let text =
+            "正文见 [文档][doc] 与脚注[^n]。\n\n[doc]: https://example.com\n\n[^n]: 脚注内容\n";
         let defs = DocDefs::scan(text);
         assert_eq!(defs.refs.len(), 1, "应扫出一个引用式链接定义");
         assert_eq!(defs.footnotes.len(), 1, "应扫出一个脚注定义");
