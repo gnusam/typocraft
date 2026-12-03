@@ -23,6 +23,9 @@
 use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use comrak::nodes::{AstNode, NodeValue};
+use comrak::{parse_document, Arena};
+
 use super::blocks::{BlockIndex, BlockKind};
 use super::defs::DocDefs;
 use super::edit::Editor;
@@ -40,12 +43,20 @@ const LINES: &[&str] = &[
     "[b]:\n",                          // 没有 URL → 是段落，不是定义
     "   [c]: http://example.com/c\n",  // 缩进 3 空格 → 是定义
     "    [d]: http://example.com/d\n", // 缩进 4 空格 → 代码块，不是定义
+    "\t[e]: http://example.com/e\n",   // 制表符缩进 → 4 列 → 代码块，不是定义
+    "  \t[f]: http://example.com/f\n", // 2 空格 + 制表符 → 4 列 → 代码块
+    "[g]: <>\n",                       // 空目标 → 是定义（尖括号形式允许空）
     "[^f]: 脚注内容\n",
     "脚注续行。\n",
-    "# 标题\n",   // 标题能打断脚注的段落 → 脚注块不能把它吞进去
-    "- 列表项\n", // 同上（列表也是能打断段落的块）
+    "# 标题\n",             // 标题能打断脚注的段落 → 脚注块不能把它吞进去
+    "- 列表项\n",           // 同上（列表也是能打断段落的块）
+    "```rust\n代码\n```\n", // 围栏代码块（里面的行不是定义）
     "见[^f] 与 [a]。\n",
     "见[^g]（这个引用没有定义）。\n",
+    "标题下面跟定义。\n[h]: http://example.com/h\n", // 定义跟在标题后 → 是定义
+    "列表下面跟定义。\n[i]: http://example.com/i\n", // 定义跟在列表项后 → 只是段落续行
+    "段落下面跟定义。\n[j]: http://example.com/j\n", // 定义跟在正文后 → 只是段落续行
+    "段落下面跟脚注。\n[^k]: 脚注\n",                // 脚注定义能打断段落
 ];
 
 /// 插入用的碎片——覆盖能把定义/引用**拆开**的最小改动。
@@ -388,4 +399,169 @@ fn 增量维护与整篇重算始终一致() {
     }
     assert!(变了 > 0, "fuzz 没碰到「定义渲染结果变了」的场景");
     assert!(重扫了 > 0, "fuzz 没碰到「触发整篇重扫」的场景");
+}
+
+/// comrak 当预言机：定义行口径必须跟它**完全一致**。
+///
+/// fuzz 验的是"增量维护 == 整篇重建"，两边用的是**同一套扫描器**
+/// → 扫描器自己认错了定义行，fuzz 验不出来。这一层由本测试兜住：
+///
+/// 1. **漏认**：comrak 吃掉（不产生任何顶层块）的行 = 它认定的顶层定义行
+///    → 我们必须也认成定义（否则这行在视图里既看不见、也改不了）；
+/// 2. **误认**：我们认成定义的行 → 单独把这一行交给 comrak
+///    （"这行 + 一个引用它的段落" → 引用变成链接了吗）→ 它必须真的当定义。
+#[test]
+fn 定义行口径与comrak一致() {
+    for (name, text) in 预言机语料() {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let covered = comrak_盖住的行(text);
+
+        // 我们认成定义的那些行（脚注单列：它能打断段落，规则不同）。
+        let idx = super::TextIndex::new(text);
+        let mut ours: Vec<Option<&str>> = vec![None; lines.len()];
+        let mut ours_fn: Vec<bool> = vec![false; lines.len()];
+        for d in super::defs::scan_def_lines(text) {
+            let l = idx.line_of_byte(d.start);
+            if l == 0 || l > ours.len() {
+                continue;
+            }
+            if d.is_footnote {
+                ours_fn[l - 1] = true;
+            } else {
+                ours[l - 1] = Some(d.label);
+            }
+        }
+
+        let mut bad: Vec<String> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            // 1. 漏认：comrak 吃掉这一行 → 它是顶层定义 → 我们必须认。
+            if !covered[i] && ours[i].is_none() && !ours_fn[i] {
+                bad.push(format!(
+                    "第 {} 行 comrak 当成顶层定义（它被吃掉了），我们没认：{:?}",
+                    i + 1,
+                    line
+                ));
+            }
+            // 2. 误认：我们认成定义 → comrak 也得认。
+            if let Some(label) = ours[i] {
+                if !comrak_认这行是定义(line, label) {
+                    bad.push(format!(
+                        "第 {} 行我们认成定义，comrak 不认：{:?}",
+                        i + 1,
+                        line
+                    ));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "语料「{name}」的定义行口径与 comrak 不一致：\n{}",
+            bad.join("\n")
+        );
+    }
+}
+
+/// comrak 的**顶层块**盖住了哪些行。
+///
+/// 链接引用定义被 comrak **吃掉**（不产生节点）→ 它不属于任何块；
+/// 脚注定义在 `leave_footnote_definitions` 下是块 → 被盖住。
+/// → 没被盖住的非空行 = comrak 认定的**顶层定义行**。
+fn comrak_盖住的行(text: &str) -> Vec<bool> {
+    let arena = Arena::new();
+    let mut opts = super::options();
+    opts.parse.leave_footnote_definitions = true;
+    let root = parse_document(&arena, text, &opts);
+    let mut covered = vec![false; text.split('\n').count()];
+    for c in root.children() {
+        let sp = c.data.borrow().sourcepos;
+        for l in sp.start.line..=sp.end.line {
+            if l >= 1 && l <= covered.len() {
+                covered[l - 1] = true;
+            }
+        }
+    }
+    covered
+}
+
+/// 这一行单独拿去问 comrak："你把它当链接引用定义吗？"
+///
+/// 做法：这一行 + 一个引用它的段落 → 引用变成链接了吗？
+fn comrak_认这行是定义(line: &str, label: &str) -> bool {
+    let probe = format!("{}\n\n[{}]\n", line.trim_end_matches(['\r', '\n']), label);
+    let arena = Arena::new();
+    let root = parse_document(&arena, &probe, &super::options());
+    有链接(root)
+}
+
+/// AST 里有没有链接节点。
+fn 有链接<'a>(node: &'a AstNode<'a>) -> bool {
+    for c in node.children() {
+        let is_link = {
+            let ast = c.data.borrow();
+            matches!(ast.value, NodeValue::Link(_))
+        };
+        if is_link || 有链接(c) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 预言机语料：每一条都是一份**完整文档**（对账要在整篇上做）。
+///
+/// 覆盖我们跟 comrak 最容易分歧的摆法：缩进（空格 / 制表符）、定义跟在
+/// 什么行后面（空行 / 标题 / 围栏 / 列表 / 引用 / 段落）、容器里的定义、
+/// 脚注（能打断段落）、空目标、带标题的目标。
+fn 预言机语料() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("普通定义", "正文\n\n[a]: http://example.com/a\n\n正文二\n"),
+        ("定义带标题", "[a]: http://example.com/a \"标题\"\n\n正文\n"),
+        ("缩进 1 空格", " [a]: http://example.com/a\n\n正文\n"),
+        ("缩进 3 空格", "   [a]: http://example.com/a\n\n正文\n"),
+        (
+            "缩进 4 空格是代码块",
+            "    [a]: http://example.com/a\n\n正文\n",
+        ),
+        (
+            "制表符缩进是代码块",
+            "\t[a]: http://example.com/a\n\n正文\n",
+        ),
+        (
+            "空格加制表符是代码块",
+            "  \t[a]: http://example.com/a\n\n正文\n",
+        ),
+        ("空目标", "[a]: <>\n\n正文\n"),
+        ("目标里有空白", "[a]: http://example.com/ a b\n\n正文\n"),
+        ("标签为空", "[]: http://example.com/a\n\n正文\n"),
+        ("标签里有空格", "[a b]: http://example.com/a\n\n正文\n"),
+        ("目标带括号", "[a]: http://example.com/a(b)c\n\n正文\n"),
+        ("目标带转义空格", "[a]: http://example.com/a\\ b\n\n正文\n"),
+        ("定义不能打断段落", "正文\n[a]: http://example.com/a\n"),
+        ("定义跟在空行后", "正文\n\n[a]: http://example.com/a\n"),
+        ("定义跟在标题后", "# 标题\n\n[a]: http://example.com/a\n"),
+        ("定义紧跟标题", "# 标题\n[a]: http://example.com/a\n"),
+        (
+            "定义紧跟围栏",
+            "```\ncode\n```\n[a]: http://example.com/a\n",
+        ),
+        ("定义紧跟列表项", "- 项目\n[a]: http://example.com/a\n"),
+        ("定义紧跟引用", "> 引用\n[a]: http://example.com/a\n"),
+        ("列表项里的定义", "- 项目\n\n  [a]: http://example.com/a\n"),
+        ("引用块里的定义", "> [a]: http://example.com/a\n"),
+        ("代码块里的定义", "```\n[a]: http://example.com/a\n```\n"),
+        ("脚注定义", "[^f]: 脚注\n\n正文见[^f]\n"),
+        ("脚注能打断段落", "正文段落\n[^f]: 脚注\n\n正文见[^f]\n"),
+        (
+            "脚注后面跟链接定义",
+            "[^f]: 脚注\n[a]: http://example.com/a\n\n正文\n",
+        ),
+        (
+            "两个相邻脚注定义",
+            "[^f]: 脚注一\n[^g]: 脚注二\n\n正文见[^f][^g]\n",
+        ),
+        ("脚注缩进续行", "[^f]: 脚注\n    续行\n\n正文见[^f]\n"),
+    ]
 }

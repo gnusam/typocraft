@@ -11,7 +11,7 @@
 use serde::Serialize;
 
 use super::blocks::{meta_of, parse_slice, Block, BlockIndex, BlockMeta};
-use super::defs::{parse_def_line, DocDefs};
+use super::defs::{line_kind, parse_def_line, DocDefs, LineKind};
 use super::model::Document;
 use super::render::render_block;
 
@@ -136,12 +136,16 @@ fn line_start_of(text: &str, byte: usize) -> usize {
     text[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0)
 }
 
-/// 那一行空不空（只含空白）。
-fn line_blank_at(text: &str, byte: usize) -> bool {
+/// 某个字节所在那一行的"块起始性质"——决定**下一行**能不能是顶层定义。
+///
+/// 跟 `defs::scan_def_lines` 用的是同一套判定（`defs::line_kind`）：
+/// 上一行是普通文字 → 段落开着 → 下一行只是段落续行；
+/// 上一行是空行 / 标题 / 围栏 / 分隔线 / HTML / 表格 → 下一行开新块。
+fn line_kind_at(text: &str, byte: usize) -> LineKind {
     let byte = floor_boundary(text, byte.min(text.len().saturating_sub(1)));
     let s = line_start_of(text, byte);
     let e = line_end_of(text, byte);
-    text[s..e].trim().is_empty()
+    line_kind(&text[s..e])
 }
 
 /// 编辑区覆盖的行区间（从编辑点所在行到"编辑结束"所在行），字节半开区间。
@@ -176,8 +180,8 @@ fn touches_footnote_ref(text: &str, region: (usize, usize), from: usize, to: usi
 
 /// 一次编辑"改之前"那一片的事实——改完就找不回来了，重扫判断要跟它对账。
 struct Before {
-    /// 旧文本里编辑区最后一行空不空。
-    tail_blank: bool,
+    /// 旧文本里编辑区最后一行是什么（决定下一行能不能是顶层定义）。
+    tail_kind: LineKind,
     /// 旧编辑区里有没有定义行。
     has_def_line: bool,
     /// 这次编辑有没有碰到脚注引用。
@@ -565,8 +569,9 @@ impl Editor {
     /// 2. 编辑碰到了脚注引用（`[^…]`）→ 脚注编号是**文档级**的
     ///    （按引用第一次出现的顺序算），动一个引用可能给别的脚注改编号；
     /// 3. 编辑区（新旧两版）里有定义行 → 那一行的内容变了（可能新成了定义）；
-    /// 4. 编辑区后面那条行的「块起始」身份翻转了——定义只在**块起始处**成立
-    ///    （上一行空不空一变，它就跟着变）。
+    /// 4. 编辑区后面那条行的「块起始」身份翻转了——定义只在**段落开头**成立
+    ///    （上一行是普通文字 → 它只是段落续行；上一行是空行 / 标题 / 围栏
+    ///    / 分隔线 / HTML / 表格 → 它开新块）。
     ///
     /// 敲普通字符、在段落里打字 → 一律不重扫。
     fn refresh_defs(
@@ -627,9 +632,11 @@ impl Editor {
 
     /// 编辑区后面那条行的「块起始」身份可能翻转吗？
     ///
-    /// 定义只在**块起始处**成立（上一行是空行）。编辑区的最后一行空/非空一变、
-    /// 或者编辑动了换行（把行合并 / 拆开），紧跟其后那条行就可能从
-    /// 「段落续行」变成「定义」——或者反过来。
+    /// 定义只在**段落开头**成立（CommonMark：定义不能打断段落）：
+    /// 上一行是普通文字 → 下一行只是段落续行；
+    /// 上一行是空行 / 标题 / 围栏 / 分隔线 / HTML / 表格 → 下一行开新块。
+    /// 编辑区最后一行性质一变、或者编辑动了换行（把行合并 / 拆开），
+    /// 紧跟其后那条行就可能从「段落续行」变成「定义」——或者反过来。
     fn block_start_may_flip(
         &self,
         text: &str,
@@ -649,7 +656,7 @@ impl Editor {
             line_start_of(text, start)
         };
         let tail_end = line_end_of(text, tail_start);
-        let tail_blank = text[tail_start..tail_end].trim().is_empty();
+        let tail_kind = line_kind_at(text, tail_start);
         // 紧跟其后那一行
         let right_start = if tail_end < text.len() {
             tail_end + 1
@@ -680,7 +687,7 @@ impl Editor {
         if !looks_like_def_line(&text[c_start..c_end]) {
             return false;
         }
-        tail_blank != before.tail_blank || before.struct_changed
+        tail_kind != before.tail_kind || before.struct_changed
     }
 
     /// 改之前那一片的事实（改完就找不回来了）。
@@ -691,7 +698,7 @@ impl Editor {
             .lines()
             .any(|l| looks_like_def_line(l) || looks_like_def_candidate(l));
         Before {
-            tail_blank: line_blank_at(text, start.max(end.saturating_sub(1))),
+            tail_kind: line_kind_at(text, start.max(end.saturating_sub(1))),
             has_def_line,
             // 文档里一个脚注定义都没有 → 压根没有编号可改 → 不用找引用
             touched_ref: !self.defs.footnotes.is_empty()

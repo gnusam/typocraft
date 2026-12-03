@@ -102,11 +102,13 @@ jobs:
         if: runner.os == 'Linux'
         run: npx tauri build --bundles "deb,appimage"
 
-      # release 实测：整篇重扫定义表要多久（数字打在日志里，架构文档 3.11 引用它）。
+      # release 模式再跑一遍**全部**单测（含差分 fuzz）：
+      # debug 构建里"整表重建"自愈会把行首表的错误盖住 → 只有 release 才暴露。
+      # 整篇重扫耗时也打在这个输出里（release 实测，架构文档 3.11 引用它）。
       # 只在 Linux 跑一次：release 依赖已经被上面的 tauri build 编译过，基本是秒级增量。
-      - name: 整篇重扫耗时（release 实测）
+      - name: Rust 单元测试（release，含差分 fuzz）
         if: runner.os == 'Linux'
-        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib -- --nocapture 整篇重扫耗时
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
 
       - name: 打包（macOS）
         if: runner.os == 'macOS'

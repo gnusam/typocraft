@@ -97,6 +97,140 @@ fn label_ok(label: &str) -> bool {
         && l.len() <= 999
 }
 
+/// CommonMark 的缩进宽度（**列**，不是字节）。
+///
+/// 制表符推进到下一个 4 的倍数（CommonMark 0.30）→ `\t[a]: url` 是**缩进代码块**，
+/// 不是顶层定义；按字节算会把它当成"1 字节缩进"→ 认成定义 → 跟代码块**重叠**。
+fn indent_cols(line: &str) -> usize {
+    let mut cols = 0usize;
+    for ch in line.chars() {
+        match ch {
+            ' ' => cols += 1,
+            '\t' => cols += 4 - (cols % 4),
+            _ => break,
+        }
+    }
+    cols
+}
+
+/// 一行的"块起始性质"——决定**下一行**能不能是顶层定义。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LineKind {
+    /// 空行 / 标题 / 围栏 / 分隔线 / HTML / 表格 / 定义行 → 下一行**开新块**。
+    Block,
+    /// 普通文字 → 段落开着 → 下一行只是**段落续行**。
+    Para,
+    /// 引用块 / 列表项 → 容器里的段落会**懒续行**把下一行吃掉。
+    Container,
+}
+
+/// 这一行是不是**块起始**（标题 / 围栏 / 分隔线 / HTML / 表格 / setext 下划线）。
+///
+/// 这些行会**结束**一个段落 → 下一行重新开块 → 下一行可以是定义。
+fn starts_block(content: &str) -> bool {
+    // ATX 标题：`#`… 后跟空白或行尾
+    if let Some(rest) = content.strip_prefix('#') {
+        if rest.is_empty() || rest.starts_with([' ', '\t']) {
+            return true;
+        }
+    }
+    // 围栏代码块
+    if content.starts_with("```") || content.starts_with("~~~") {
+        return true;
+    }
+    // 分隔线：3 个以上同样的 `*` `-` `_`（中间只允许空白）
+    if let Some(c) = content.chars().next() {
+        if matches!(c, '*' | '-' | '_')
+            && content.chars().filter(|&ch| ch == c).count() >= 3
+            && content.chars().all(|ch| ch == c || ch == ' ' || ch == '\t')
+        {
+            return true;
+        }
+    }
+    // setext 下划线：整行只有 `=`
+    if !content.is_empty() && content.chars().all(|ch| ch == '=') {
+        return true;
+    }
+    // HTML 块
+    if let Some(rest) = content.strip_prefix('<') {
+        if rest.starts_with(['a'..='z', 'A'..='Z', '!', '?', '/']) {
+            return true;
+        }
+    }
+    // 表格行
+    content.starts_with('|')
+}
+
+/// 这一行是不是**容器起始**（引用块 / 列表项）。
+///
+/// 容器里的段落会**懒续行**吃掉下一行（comrak 的 `add_text_to_container`：
+/// 当前节点是段落、而容器没匹配上时，文本仍然加进那个段落）
+/// → 下一行不是顶层定义。
+fn starts_container(content: &str) -> bool {
+    if content.starts_with('>') {
+        return true;
+    }
+    let b = content.as_bytes();
+    if b.is_empty() {
+        return false;
+    }
+    // 无序列表：`-` / `+` / `*` 后跟空白或行尾
+    if matches!(b[0], b'-' | b'+' | b'*') {
+        return b.len() == 1 || b[1] == b' ' || b[1] == b'\t';
+    }
+    // 有序列表：1–9 位数字 + `.` 或 `)` + 空白
+    let mut i = 0usize;
+    while i < b.len() && i < 9 && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i > 0 && i < b.len() && (b[i] == b'.' || b[i] == b')') {
+        return b.len() == i + 1 || b[i + 1] == b' ' || b[i + 1] == b'\t';
+    }
+    false
+}
+
+/// 这一行是不是**围栏代码块**的围栏行（``` / ~~~，3 个以上）。
+///
+/// 返回 `(围栏字符, 围栏长度)`。
+fn fence_of(content: &str) -> Option<(char, usize)> {
+    let c = content.chars().next()?;
+    if c != '`' && c != '~' {
+        return None;
+    }
+    let n = content.chars().take_while(|&ch| ch == c).count();
+    if n < 3 {
+        return None;
+    }
+    Some((c, n))
+}
+
+/// 这一行是什么（**不看前一行**）。
+///
+/// 定义行的判定要看前一行（定义不能打断段落），这里把"像定义的行"一律当成
+/// `Block`——保守：定义行附近的重扫由 `refresh_defs` 的「编辑区里有定义行」
+/// 那条规则兜住（宁可多扫一遍，也不能漏）。
+pub(crate) fn line_kind(line: &str) -> LineKind {
+    let body = line.trim_start();
+    let content = body.trim_end_matches(['\r', '\n']);
+    if content.trim().is_empty() {
+        return LineKind::Block;
+    }
+    if starts_block(content) {
+        return LineKind::Block;
+    }
+    if starts_container(content) {
+        return LineKind::Container;
+    }
+    if parse_def_line(content).is_some() {
+        return LineKind::Block;
+    }
+    if indent_cols(line) >= 4 {
+        // 缩进代码块 → 它是一个块，段落没开着。
+        return LineKind::Block;
+    }
+    LineKind::Para
+}
+
 /// 这一行是不是 comrak 意义上的「链接引用定义」？
 ///
 /// 口径对齐 comrak 1.1.0（CommonMark 0.30）：
@@ -112,9 +246,11 @@ fn is_link_ref_def(label: &str, after: &str) -> bool {
     }
     let rest = after.trim_start_matches([' ', '\t']);
     // 目标：`<…>` 或一串不含空白的字符（括号要配平，反斜杠转义下一个字符）
-    let (dest, tail) = if let Some(r) = rest.strip_prefix('<') {
+    // `<…>` 里的目标**允许为空**（`[a]: <>` 是合法定义，CommonMark 0.30）→
+    // 要记住是不是尖括号形式。
+    let (dest, tail, angled) = if let Some(r) = rest.strip_prefix('<') {
         match r.find('>') {
-            Some(i) if !r[..i].contains('<') => (&r[..i], &r[i + 1..]),
+            Some(i) if !r[..i].contains('<') => (&r[..i], &r[i + 1..], true),
             _ => return false,
         }
     } else {
@@ -136,9 +272,9 @@ fn is_link_ref_def(label: &str, after: &str) -> bool {
             }
             i += 1;
         }
-        (&rest[..i], &rest[i..])
+        (&rest[..i], &rest[i..], false)
     };
-    if dest.is_empty() {
+    if dest.is_empty() && !angled {
         return false;
     }
     // 目标之后：空白 + 可选标题，然后行结束
@@ -164,85 +300,133 @@ fn is_link_ref_def(label: &str, after: &str) -> bool {
 /// （CommonMark：链接引用定义不能打断段落）——认成定义会让它既在段落里、
 /// 又单独成块 → **块区间重叠** → 编辑偏移就废了。
 ///
-/// 脚注定义的内容延续到空行为止 → 那些续行不是块起始，也不算定义。
+/// 跟 comrak 1.1.0 对齐的四条（架构文档 3.11.1）：
+/// 1. 链接引用定义只在**段落开头**成立 → 上一行必须是"块起始"那一类
+///    （空行 / 标题 / 围栏 / 分隔线 / HTML / 表格 / 另一个定义）；
+///    上一行是普通文字（段落续行），或者是引用块 / 列表项
+///    （容器里的段落会**懒续行**吃掉下一行）→ 都不是定义。
+/// 2. 脚注定义**能打断段落**（comrak 的脚注扩展在 `open_new_blocks` 里
+///    先于段落续行判定）→ 不看上一行。
+/// 3. 缩进按**列**算（制表符推进到 4 的倍数）→ `\t[a]: url` 是缩进代码块。
+/// 4. `<…>` 形式的目标允许为空（`[a]: <>` 是合法定义）。
+///
+/// 脚注定义的内容延续到空行 / 下一个脚注定义 / 块起始为止
+/// → 那些续行不是块起始，也不算定义。
 pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
     let mut out = Vec::new();
-    let mut at_block_start = true;
+    // 上一行留下的"块起始性质"——决定这一行能不能是定义。
+    let mut prev = LineKind::Block;
+    // 围栏代码块：里面的行全是代码，不是定义
+    // （文档里贴 markdown 源码的代码块里常写着 `[a]: http://…`）。
+    let mut fence: Option<(char, usize)> = None;
     let mut byte = 0usize;
     let mut lines = text.split_inclusive('\n').peekable();
 
     while let Some(line) = lines.next() {
         let body = line.trim_start();
         let indent = line.len() - body.len();
+        let cols = indent_cols(line);
         let content = body.trim_end_matches(['\r', '\n']);
-        let is_blank = content.trim().is_empty();
 
-        if !is_blank && at_block_start && indent <= 3 {
+        if content.trim().is_empty() {
+            prev = LineKind::Block;
+            byte += line.len();
+            continue;
+        }
+
+        // 围栏代码块里面 → 全是代码，不是定义。
+        if let Some((fc, flen)) = fence {
+            if let Some((c, n)) = fence_of(content) {
+                if c == fc && n >= flen && content[n..].trim().is_empty() {
+                    fence = None;
+                }
+            }
+            prev = LineKind::Block;
+            byte += line.len();
+            continue;
+        }
+
+        // 这一行是不是定义？
+        let mut def: Option<(bool, &str, &str)> = None;
+        if cols <= 3 {
             if let Some((label, is_footnote, after)) = parse_def_line(content) {
-                // 脚注定义：标签合法就行。
-                // 引用式链接定义：**必须和 comrak 口径一致**——
-                // `[x]:` 后面空着、目标里有空白、目标后还有别的东西 → 都不是定义，
-                // 是段落。认错了 → 它既在段落里、又单独成块 → 块区间重叠 → 编辑崩。
                 let ok = if is_footnote {
+                    // 脚注定义能打断段落 → 不看上一行。
                     label_ok(label)
                 } else {
-                    is_link_ref_def(label, after)
+                    // 链接引用定义不能打断段落 → 上一行必须是"块起始"那一类。
+                    prev == LineKind::Block && is_link_ref_def(label, after)
                 };
                 if ok {
-                    let start = byte + indent;
-                    let mut end = start + content.len();
-                    byte += line.len();
-                    if is_footnote {
-                        // 脚注定义的内容延续到空行为止，但**下一个脚注定义会结束它**
-                        // （comrak 的实测行为：相邻两行写两个脚注定义，comrak 认成
-                        //  两个独立定义——写成续行的话第二个脚注就没了定义，
-                        //  它的引用会退化成字面文本）。
-                        //
-                        // **只有脚注定义能打断段落**（CommonMark：脚注定义可以打断
-                        // 段落，但链接引用定义不行）→ 所以链接定义行是脚注内容的
-                        // **懒续行**，属于脚注，不单独成块。
-                        //
-                        // 判错的后果：脚注块只覆盖首行 → 脚注内容成了「空洞」→
-                        // 窗口左端落进空洞 → 单独解析那段会多出一个段落
-                        // → 块索引跟整篇重建对不上（CI 上真炸过）。
-                        let mut stopped_at_def = false;
-                        while let Some(next) = lines.peek() {
-                            let nb = next.trim_start();
-                            if nb.trim().is_empty() {
-                                break;
-                            }
-                            let nindent = next.len() - nb.len();
-                            if nindent <= 3 {
-                                let line_body = nb.trim_end_matches(['\r', '\n']);
-                                if let Some((label, true, _)) = parse_def_line(line_body) {
-                                    if !label.is_empty() {
-                                        stopped_at_def = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            end += next.len();
-                            byte += next.len();
-                            lines.next();
-                        }
-                        // 续行不是块起始（下一个空行之后才是）；但新脚注定义**是**块起始。
-                        at_block_start = stopped_at_def;
-                    } else {
-                        // 链接引用定义结束了一个块 → 下一行是新的块。
-                        at_block_start = true;
-                    }
-                    out.push(DefLine {
-                        label: &label,
-                        is_footnote,
-                        start,
-                        end,
-                        after,
-                    });
-                    continue;
+                    def = Some((is_footnote, label, after));
                 }
             }
         }
-        at_block_start = is_blank;
+
+        if let Some((is_footnote, label, after)) = def {
+            let start = byte + indent;
+            let mut end = start + content.len();
+            byte += line.len();
+            if is_footnote {
+                // 脚注内容：首行 + 懒续行 + 缩进块。
+                // 结束点：空行 / 下一个脚注定义 / 块起始（标题、列表、引用、围栏）。
+                //
+                // **链接定义行不是结束点**：CommonMark 里链接引用定义不能打断段落
+                // → 它是脚注段落的**懒续行**，属于脚注，不单独成块。
+                // （写成续行会让脚注内容变成「空洞」→ 窗口左端落进空洞
+                //   → 单独解析那段会多出一个段落 → 块索引跟整篇重建对不上。）
+                while let Some(next) = lines.peek() {
+                    let nb = next.trim_start();
+                    let ncontent = nb.trim_end_matches(['\r', '\n']);
+                    if ncontent.trim().is_empty() {
+                        break;
+                    }
+                    if indent_cols(next) <= 3 {
+                        // 下一个脚注定义 → 结束当前脚注（它自己成一个定义）
+                        if let Some((label, true, _)) = parse_def_line(ncontent) {
+                            if !label.is_empty() {
+                                break;
+                            }
+                        }
+                        // 块起始（标题 / 列表 / 引用 / 围栏 / 分隔线 / HTML / 表格）
+                        // → 结束当前脚注
+                        if starts_block(ncontent) || starts_container(ncontent) {
+                            break;
+                        }
+                    }
+                    end += next.len();
+                    byte += next.len();
+                    lines.next();
+                }
+            }
+            prev = LineKind::Block;
+            out.push(DefLine {
+                label,
+                is_footnote,
+                start,
+                end,
+                after,
+            });
+            continue;
+        }
+
+        // 不是定义 → 这一行是什么（决定下一行能不能是定义）。
+        prev = if starts_block(content) {
+            LineKind::Block
+        } else if starts_container(content) {
+            LineKind::Container
+        } else if cols >= 4 {
+            // 缩进代码块 → 它是一个块，段落没开着。
+            LineKind::Block
+        } else {
+            LineKind::Para
+        };
+        // 围栏代码块的开头（缩进 ≤ 3 列才算围栏，再多就是缩进代码块了）。
+        if cols <= 3 {
+            if let Some((c, n)) = fence_of(content) {
+                fence = Some((c, n));
+            }
+        }
         byte += line.len();
     }
     out
