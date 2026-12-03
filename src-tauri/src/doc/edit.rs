@@ -605,11 +605,7 @@ impl Editor {
         //    （脚注定义的**范围**含它的内容行 → 编辑区落在内容里也算）
         if !dirty {
             let overlaps = |s: usize, e: usize| s < region.1 && e > region.0;
-            dirty = self
-                .defs
-                .footnotes
-                .iter()
-                .any(|d| overlaps(d.start, d.end))
+            dirty = self.defs.footnotes.iter().any(|d| overlaps(d.start, d.end))
                 || self.defs.refs.iter().any(|d| overlaps(d.start, d.end));
         }
         // 2. 编辑碰到了脚注引用 → 脚注编号可能变
