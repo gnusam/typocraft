@@ -433,7 +433,7 @@ fn 定义行口径与comrak一致() {
         }
 
         let mut bad: Vec<String> = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
+        for (i, &line) in lines.iter().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }

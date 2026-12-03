@@ -153,7 +153,7 @@ fn starts_block(content: &str) -> bool {
     }
     // HTML 块
     if let Some(rest) = content.strip_prefix('<') {
-        if rest.starts_with(['a'..='z', 'A'..='Z', '!', '?', '/']) {
+        if matches!(rest.chars().next(), Some('a'..='z' | 'A'..='Z' | '!' | '?' | '/')) {
             return true;
         }
     }
