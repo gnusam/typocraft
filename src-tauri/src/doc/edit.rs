@@ -556,6 +556,16 @@ impl Editor {
             .partition_point(|b| b.start_byte < old_blank)
             .saturating_sub(1)
             .max(win_to);
+        // 窗口右端可能落在某个旧块的**中间**：窗口是按"下一个空行"扩的，
+        // 空行后面那个旧块可能还在延续（比如一个吃到文末的未闭合围栏）。
+        // 拼接按"起点 < 窗口右端"把那个旧块**整个**换掉 → 它超出窗口的尾巴
+        // 没有对应的新块 → 块凭空消失（CI 上差分 fuzz 真炸过：增量 3 块 / 重建 6 块）。
+        // 要替换的旧块必须整个落在窗口里，否则整篇重算。
+        if self.index.blocks[win_to].end_byte > old_blank {
+            let old_len = n;
+            self.index = BlockIndex::build(&self.doc);
+            return (0, old_len, self.index.len());
+        }
         let old_win_last_line = self.index.blocks[win_to].end_line;
         let new_win_last_line = out.last().map(|b| b.end_line).unwrap_or(win_start_line);
         let delta_lines = new_win_last_line as isize - old_win_last_line as isize;
@@ -889,6 +899,36 @@ mod tests {
             .blocks
             .iter()
             .map(|b| (b.start_line, b.end_line))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
+    /// 窗口右端落在某个**旧块中间** → 那个旧块被整个替换掉，它超出窗口的尾巴
+    /// 没有对应的新块 → 块凭空消失。
+    ///
+    /// 摆法：改坏第一个代码块的闭合围栏 → 它一路吃到后面那个 `~~~`（原来开新块的）
+    /// → 窗口按"下一个空行"扩到那条尾巴中间就停了（围栏在窗口里是闭合的，
+    /// 编辑块末行也不等于窗口末行 → 两条判据都判不出"被切断"）。
+    /// 旧索引里最后一块（未闭合围栏，吃到文末）比窗口长 → 必须整篇重算
+    /// （CI 上差分 fuzz 真炸过：seed=9 step=44，增量 3 块 / 重建 6 块）。
+    #[test]
+    fn 窗口右端落在旧块中间时不能丢块() {
+        let doc = "前言\n~~~\n代码\n~~~\n\n段A\n\n段B\n\n~~~\n尾一\n尾二\n\n尾三\n";
+        let mut e = Editor::new(doc);
+        // 把第 4 行闭合围栏的第三个 `~` 换成 `x` → `~~x` 不再是围栏
+        let at = utf16_len("前言\n~~~\n代码\n~~") as u32;
+        e.edit(at, at + 1, "x");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line))
             .collect();
         assert_eq!(got, want, "块索引跟整篇重建对不上");
     }
