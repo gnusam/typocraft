@@ -420,16 +420,29 @@ impl Editor {
         for _ in 0..32 {
             let text = &self.doc.text()[win_start..win_end];
             rel = parse_slice(text);
-            // 编辑所在的那块（在新的窗口里）完整吗？被切断就得往后扩。
-            let edited_end = rel
+            // 编辑所在的那块在窗口里**被切断**了吗？被切断就得往后扩。
+            //
+            // 判据按**行**比，不能按字节：代码块被切断时，它的 end_byte 是
+            // "最后一行内容的末尾"，比窗口末尾**少一个换行** → 按字节比会把它
+            // 误判成"完整" → 窗口不再扩 → 块索引陈旧
+            // （CI 上真炸过：围栏被改坏 → 代码块变长 → 增量 (CodeBlock,2,15)
+            //  / 重建 (CodeBlock,2,27)）。
+            let win_last_line = self
+                .doc
+                .line_of_byte(win_end.saturating_sub(1).max(win_start));
+            let edited_last_line = rel
                 .iter()
                 .find(|b| {
                     win_start + b.start_byte <= edit_new_end
                         && edit_new_end <= win_start + b.end_byte
                 })
-                .map(|b| win_start + b.end_byte)
-                .unwrap_or(win_end);
-            if edited_end < win_end {
+                .map(|b| win_start_line + b.end_line - 1);
+            // 找不到编辑所在的那块 → 当成被切断（保守：宁可多扩一次）
+            let maybe_cut = match edited_last_line {
+                Some(l) => l == win_last_line,
+                None => true,
+            };
+            if !maybe_cut {
                 cut = false;
                 break;
             }
