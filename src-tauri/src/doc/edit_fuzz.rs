@@ -125,14 +125,16 @@ fn index_sig(idx: &BlockIndex) -> Vec<(BlockKind, usize, usize, usize, usize)> {
         .collect()
 }
 
+/// 上一次 panic 的原始信息（消息 + 位置）。
+/// 全局一份就够：hook 只在闭包跑的那一小会儿里换上，平时不碰它。
+static LAST_PANIC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 /// 跑一个可能 panic 的闭包，把 panic 的**原始信息**（消息 + 位置）留下来。
 ///
 /// 自定义 hook 是全局的 → 只在闭包跑的那一小会儿里换上，其余时间用回默认的。
 fn catch_msg<T, F: FnOnce() -> T>(f: F) -> Result<T, String> {
     let prev = std::panic::take_hook();
-    let slot = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    let sink = slot.clone();
-    std::panic::set_hook(Box::new(move |info| {
+    std::panic::set_hook(Box::new(|info| {
         let payload = info.payload();
         let msg = if let Some(s) = payload.downcast_ref::<&str>() {
             (*s).to_string()
@@ -145,11 +147,11 @@ fn catch_msg<T, F: FnOnce() -> T>(f: F) -> Result<T, String> {
             .location()
             .map(|l| format!(" at {}:{}:{}", l.file(), l.line(), l.column()))
             .unwrap_or_default();
-        *sink.lock().unwrap() = format!("{msg}{loc}");
+        *LAST_PANIC.lock().unwrap() = format!("{msg}{loc}");
     }));
     let r = catch_unwind(AssertUnwindSafe(f));
     std::panic::set_hook(prev);
-    r.map_err(|_| slot.into_inner().unwrap())
+    r.map_err(|_| LAST_PANIC.lock().unwrap().clone())
 }
 
 /// 出问题时把现场拼成一段文本。
