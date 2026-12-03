@@ -343,7 +343,12 @@ fn 增量维护与整篇重算始终一致() {
 
             // 撤销 / 重做走的是同一条刷新路径，也要对得上。
             if step % 5 == 4 {
-                e.undo().expect("应能撤销");
+                if let Err(msg) = catch_msg(|| e.undo().expect("应能撤销")) {
+                    panic!(
+                        "撤销里 panic: {msg}\n{}",
+                        diagnose(&e, &old_text, s, en, tok, seed, step)
+                    );
+                }
                 let truth = DocDefs::scan(e.doc.text());
                 assert_eq!(
                     sig(&e.defs),
@@ -351,13 +356,30 @@ fn 增量维护与整篇重算始终一致() {
                     "seed={seed} step={step} 撤销后对不上\n文档:\n{}",
                     e.doc.text()
                 );
-                e.redo().expect("应能重做");
+                assert_eq!(
+                    index_sig(&e.index),
+                    index_sig(&BlockIndex::build(&e.doc)),
+                    "seed={seed} step={step} 撤销后块索引跟整篇重建对不上\n{}",
+                    diagnose(&e, &old_text, s, en, tok, seed, step)
+                );
+                if let Err(msg) = catch_msg(|| e.redo().expect("应能重做")) {
+                    panic!(
+                        "重做里 panic: {msg}\n{}",
+                        diagnose(&e, &old_text, s, en, tok, seed, step)
+                    );
+                }
                 let truth = DocDefs::scan(e.doc.text());
                 assert_eq!(
                     sig(&e.defs),
                     sig(&truth),
                     "seed={seed} step={step} 重做后对不上\n文档:\n{}",
                     e.doc.text()
+                );
+                assert_eq!(
+                    index_sig(&e.index),
+                    index_sig(&BlockIndex::build(&e.doc)),
+                    "seed={seed} step={step} 重做后块索引跟整篇重建对不上\n{}",
+                    diagnose(&e, &old_text, s, en, tok, seed, step)
                 );
             }
         }

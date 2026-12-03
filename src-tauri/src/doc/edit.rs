@@ -417,11 +417,8 @@ impl Editor {
         let win_new_len = out.len();
         // 被撑长的段落把后面的旧块也吞了 → 窗口盖到的旧块比原来多 →
         // 一并替换掉（否则旧块会留在新块后面 → 重复）。
-        let old_blank = if delta > 0 {
-            win_end_new.saturating_sub(delta as usize)
-        } else {
-            win_end_new
-        };
+        // 空行在**旧**文本里的位置：新位置减去 delta（编辑之后的文本整体平移 delta）。
+        let old_blank = win_end_new.saturating_sub_signed(delta);
         let win_to = self
             .index
             .blocks
