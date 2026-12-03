@@ -403,16 +403,47 @@ impl Editor {
             self.index = BlockIndex::build(&self.doc);
             return (0, old_len, self.index.len());
         }
-        // 窗口的右端要落在**稳定边界**上。
+        // 窗口的右端：编辑所在的那块**可能变长**（编辑可能把段落撑长、
+        // 把列表拉长）→ 它的尾巴必须完整 → 不够就往后扩，扩到它完整为止。
         //
-        // 编辑可能把**段落撑长**：改一行脚注定义（`[^f]: 内容`）→ 那行不再是定义、
-        // 变成普通文本 → 段落并到后面几行 → 新段落比旧的长出一截。窗口只盖到旧块尾，
-        // 重解析出来的块就还是旧的（实测：块索引跟整篇重建对不上）。
-        // 空行是段落唯一的稳定终点 → 窗口一直延伸到下一个空行。
-        let win_end_new = end_of_blank_line(self.doc.text(), end as usize);
+        // 不能一刀切到"下一个空行"：空行只对**段落**是稳定边界，列表 / 脚注的
+        // 内容可以在空行之后继续（缩进续行）→ 切进去就把块切断了
+        // （CI 上真炸过：增量 (List, 11, 11, …) / 重建 (List, 11, 13, …)）。
         let win_start_line = self.doc.line_of_byte(win_start);
-        let text = &self.doc.text()[win_start..win_end_new];
-        let rel = parse_slice(text);
+        let mut win_end = end as usize;
+        let mut rel: Vec<Block> = Vec::new();
+        let mut cut = false;
+        for _ in 0..32 {
+            let text = &self.doc.text()[win_start..win_end];
+            rel = parse_slice(text);
+            // 编辑所在的那块（在新的窗口里）完整吗？被切断就得往后扩。
+            let edited_end = rel
+                .iter()
+                .find(|b| {
+                    win_start + b.start_byte <= edit_new_end
+                        && edit_new_end <= win_start + b.end_byte
+                })
+                .map(|b| win_start + b.end_byte)
+                .unwrap_or(win_end);
+            if edited_end < win_end {
+                cut = false;
+                break;
+            }
+            let next = end_of_blank_line(self.doc.text(), win_end);
+            if next <= win_end {
+                cut = false; // 到文末了 → 这块已经完整
+                break;
+            }
+            cut = true;
+            win_end = next;
+        }
+        // 扩了 32 次还没完整（病态文档）→ 整篇重算（慢一点，但绝不能算错）。
+        if cut {
+            let old_len = n;
+            self.index = BlockIndex::build(&self.doc);
+            return (0, old_len, self.index.len());
+        }
+        let text = &self.doc.text()[win_start..win_end];
 
         // 窗口自洽性：第一个块必须从窗口起点开始；最后一个块之后只能剩空白
         // （窗口末尾那个空行不属于任何块）。
@@ -451,7 +482,7 @@ impl Editor {
         // 被撑长的段落把后面的旧块也吞了 → 窗口盖到的旧块比原来多 →
         // 一并替换掉（否则旧块会留在新块后面 → 重复）。
         // 空行在**旧**文本里的位置：新位置减去 delta（编辑之后的文本整体平移 delta）。
-        let old_blank = win_end_new.saturating_sub_signed(delta);
+        let old_blank = win_end.saturating_sub_signed(delta);
         let win_to = self
             .index
             .blocks
