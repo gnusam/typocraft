@@ -123,64 +123,76 @@ impl BlockIndex {
 /// 坐标口径：字节相对切片起点，行号相对切片第一行（1-based）。
 pub fn parse_slice(text: &str) -> Vec<Block> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &super::options());
+    // 脚注定义：**留在原地**（comrak 默认会把它挪到文末、并丢掉没人引用的）。
+    //
+    // 我们要的是它的 sourcepos —— 脚注块的范围（首行 + 续行 + 缩进块）
+    // **只有 comrak 知道**。自己按"到下一个空行为止"去猜 → 会把后面的
+    // 标题 / 列表也吞进脚注块 → **块区间重叠** → `blocks_around` 挑错块
+    // → 窗口重索引把索引写坏 → 编辑崩（CI 上真炸过）。
+    //
+    // 只影响**块索引**：脚注节点的 sourcepos 跟它在不在文末无关 ✓，
+    // 渲染仍然用 `options()` → 两边的 sourcepos 语义一致 ✓。
+    let mut opts = super::options();
+    opts.parse.leave_footnote_definitions = true;
+    let root = parse_document(&arena, text, &opts);
     let idx = TextIndex::new(text);
-    let mut blocks: Vec<Block> = root
-        .children()
-        .filter(|c| !matches!(c.data.borrow().value, NodeValue::FootnoteDefinition(_)))
-        .map(|c| {
-            let ast = c.data.borrow();
-            let sp = ast.sourcepos;
-            // 换不出来（理论上不会发生）就退化成"整段都是这一块"。
-            let (mut s, e) = sp_bytes(
-                &idx,
-                sp.start.line,
-                sp.start.column,
-                sp.end.line,
-                sp.end.column,
-            )
-            .unwrap_or((0, text.len()));
-            let kind = kind_of(&ast.value);
-            // 缩进代码块的 sourcepos 起点在**缩进之后** → 块源码丢了那几格缩进 →
-            // 单独解析这一块就不是代码块了（渲染成段落），窗口重解析时也会跟整篇
-            // 对不上（块结构必须是文本的函数）→ 起点拉回行首。
-            if matches!(kind, BlockKind::CodeBlock) {
-                s = idx.line_byte(sp.start.line).unwrap_or(s);
-            }
-            Block {
-                kind,
-                start_line: sp.start.line,
-                end_line: sp.end.line,
-                start_byte: s,
-                end_byte: e,
-            }
-        })
-        .collect();
-    // **两种定义行都自己补成块**：
-    //
-    // - 引用式链接定义：comrak 把它**消费掉**（不产生节点）→ 光靠 AST
-    //   它不属于任何块 → 渲染视图里看不见、也改不了。
-    // - 脚注定义：comrak 只在**有人引用**它时才留下节点 → 窗口重索引时
-    //   （引用在窗口外）定义块会凭空消失 → 块结构不再是文本的函数。
-    //
-    // 所以统一用**同一个扫描器**（`doc/defs.rs`）产生 → 块结构只跟文本有关 ✓。
-    for d in super::defs::scan_def_lines(text) {
-        let line = idx.line_of_byte(d.start);
+    let mut blocks: Vec<Block> = Vec::new();
+    // 脚注定义的范围（按起点升序）：脚注**内容**里的定义行不算定义。
+    let mut fn_spans: Vec<(usize, usize)> = Vec::new();
+    for c in root.children() {
+        let ast = c.data.borrow();
+        let sp = ast.sourcepos;
+        // 换不出来（理论上不会发生）就退化成"整段都是这一块"。
+        let (mut s, e) = sp_bytes(
+            &idx,
+            sp.start.line,
+            sp.start.column,
+            sp.end.line,
+            sp.end.column,
+        )
+        .unwrap_or((0, text.len()));
+        let kind = kind_of(&ast.value);
+        // 缩进代码块的 sourcepos 起点在**缩进之后** → 块源码丢了那几格缩进 →
+        // 单独解析这一块就不是代码块了（渲染成段落），窗口重解析时也会跟整篇
+        // 对不上（块结构必须是文本的函数）→ 起点拉回行首。
+        if matches!(kind, BlockKind::CodeBlock) {
+            s = idx.line_byte(sp.start.line).unwrap_or(s);
+        }
+        if matches!(ast.value, NodeValue::FootnoteDefinition(_)) {
+            fn_spans.push((s, e));
+        }
         blocks.push(Block {
-            kind: if d.is_footnote {
-                BlockKind::Other
-            } else {
-                BlockKind::RefDef
-            },
-            start_line: line,
+            kind,
+            start_line: sp.start.line,
+            end_line: sp.end.line,
+            start_byte: s,
+            end_byte: e,
+        });
+    }
+    // **引用式链接定义自己补成块**：comrak 把它**消费掉**（不产生节点）→
+    // 光靠 AST 它不属于任何块 → 渲染视图里看不见、也改不了。
+    //
+    // 脚注定义上面已经有块了（comrak 给的，范围更准）→ 这里不再补；
+    // 脚注**内容**里的定义行也不算定义（链接定义不能打断段落 → 它是懒续行）。
+    for d in super::defs::scan_def_lines(text) {
+        if d.is_footnote {
+            continue;
+        }
+        // 二分找最后一个起点 ≤ d.start 的脚注范围 → 落在里面就跳过。
+        let i = fn_spans.partition_point(|(s, _)| *s <= d.start);
+        if i > 0 && d.start < fn_spans[i - 1].1 {
+            continue;
+        }
+        blocks.push(Block {
+            kind: BlockKind::RefDef,
+            start_line: idx.line_of_byte(d.start),
             end_line: idx.line_of_byte(d.end),
             start_byte: d.start,
             end_byte: d.end,
         });
     }
-    // **按源码位置排序**：comrak 会把脚注定义挪到文档末尾，
-    // 而我们的块序号必须跟源码一致——`u16_start` 单调递增是编辑偏移正确的前提
-    // （M2 实测踩过：偏移过期 → 编辑落到别的块里）。
+    // **按源码位置排序**：块序号必须跟源码一致——`u16_start` 单调递增是
+    // 编辑偏移正确的前提（M2 实测踩过：偏移过期 → 编辑落到别的块里）。
     blocks.sort_by_key(|b| b.start_byte);
     blocks
 }
@@ -392,6 +404,29 @@ fn main() {
                 w[1]
             );
         }
+    }
+
+    /// 脚注定义的范围要**以 comrak 为准**：它后面的标题不能被并进脚注块。
+    ///
+    /// 自己按"到下一个空行为止"猜范围 → 会把标题/列表吞进脚注块
+    /// → 块区间重叠 → `blocks_around` 挑错块 → 窗口重索引把索引写坏 → 编辑崩。
+    #[test]
+    fn 脚注定义后面的标题不并进脚注块() {
+        let src = "[^f]: 脚注内容\n# 标题\n\n正文\n";
+        let (_doc, idx) = index_of(src);
+        for w in idx.blocks.windows(2) {
+            assert!(
+                w[0].end_byte <= w[1].start_byte,
+                "块区间重叠：{:?} 与 {:?}",
+                w[0],
+                w[1]
+            );
+        }
+        assert!(
+            idx.blocks.iter().any(|b| b.kind == BlockKind::Heading(1)),
+            "标题没单独成块：{:?}",
+            idx.blocks
+        );
     }
 
     /// 缩进代码块的块源码必须**含缩进**。
