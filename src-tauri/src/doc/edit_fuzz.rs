@@ -290,6 +290,19 @@ fn 增量维护与整篇重算始终一致() {
                 ),
             };
 
+            // 0. 块索引必须是一个**划分**：按 start_byte 升序、互不重叠。
+            //    `blocks_around` 靠这个前提挑块；一旦重叠 → 挑错块 →
+            //    窗口重索引把索引写坏 → `caret_u16` 减法下溢 → 编辑崩。
+            for w in e.index.blocks.windows(2) {
+                assert!(
+                    w[0].end_byte <= w[1].start_byte,
+                    "seed={seed} step={step} 块区间重叠: {:?} 与 {:?}\n{}",
+                    w[0],
+                    w[1],
+                    diagnose(&e, &old_text, s, en, tok, seed, step)
+                );
+            }
+
             // 1. 块索引 = 整篇重建
             let fresh = BlockIndex::build(&e.doc);
             assert_eq!(

@@ -86,6 +86,75 @@ pub struct DefLine<'a> {
     pub after: &'a str,
 }
 
+/// 标签合不合法（对齐 comrak 的 `link_label`）。
+///
+/// 非空、不含未转义的方括号、长度不超过 999。
+fn label_ok(label: &str) -> bool {
+    let l = label.trim();
+    !l.is_empty() && !l.contains('[') && l.len() <= 999
+}
+
+/// 这一行是不是 comrak 意义上的「链接引用定义」？
+///
+/// 口径对齐 comrak 1.1.0（CommonMark 0.30）：
+/// `[标签]: 目标` —— 目标是一串**不含空白**的字符（或 `<…>`），
+/// 目标之后只能跟空白 + 可选的标题（`"…"` / `'…'` / `(…)`），然后行结束。
+///
+/// **判错的后果很重**：认成定义 → 它既在段落里、又单独成块 → **块区间重叠**
+/// → `blocks_around` 挑错块 → 窗口重索引把索引写坏 → 编辑直接崩
+/// （CI 上真炸过：`attempt to subtract with overflow`）。
+fn is_link_ref_def(label: &str, after: &str) -> bool {
+    if !label_ok(label) {
+        return false;
+    }
+    let rest = after.trim_start_matches([' ', '\t']);
+    // 目标：`<…>` 或一串不含空白的字符（括号要配平，反斜杠转义下一个字符）
+    let (dest, tail) = if let Some(r) = rest.strip_prefix('<') {
+        match r.find('>') {
+            Some(i) if !r[..i].contains('<') => (&r[..i], &r[i + 1..]),
+            _ => return false,
+        }
+    } else {
+        let b = rest.as_bytes();
+        let mut i = 0usize;
+        let mut depth = 0i32;
+        while i < b.len() {
+            match b[i] {
+                b' ' | b'\t' => break,
+                b'\\' if i + 1 < b.len() => i += 1,
+                b'(' => depth += 1,
+                b')' => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        (&rest[..i], &rest[i..])
+    };
+    if dest.is_empty() {
+        return false;
+    }
+    // 目标之后：空白 + 可选标题，然后行结束
+    let tail = tail.trim_start_matches([' ', '\t']);
+    if tail.is_empty() {
+        return true;
+    }
+    let close = match tail.as_bytes()[0] {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        b'(' => b')',
+        _ => return false,
+    };
+    match tail[1..].find(close as char) {
+        Some(i) => tail[i + 2..].trim().is_empty(),
+        None => false,
+    }
+}
+
 /// 扫出文档里所有**定义行**。
 ///
 /// **只认块起始处的定义行**：段落中间的 `[x]: url` 是段落的**续行**
@@ -107,8 +176,15 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
 
         if !is_blank && at_block_start && indent <= 3 {
             if let Some((label, is_footnote, after)) = parse_def_line(content) {
-                // 引用式链接定义必须**有 URL**（`[x]:` 后面空着不算定义 → 是段落）。
-                let ok = is_footnote || !after.trim().is_empty();
+                // 脚注定义：标签合法就行。
+                // 引用式链接定义：**必须和 comrak 口径一致**——
+                // `[x]:` 后面空着、目标里有空白、目标后还有别的东西 → 都不是定义，
+                // 是段落。认错了 → 它既在段落里、又单独成块 → 块区间重叠 → 编辑崩。
+                let ok = if is_footnote {
+                    label_ok(label)
+                } else {
+                    is_link_ref_def(label, after)
+                };
                 if ok {
                     let start = byte + indent;
                     let mut end = start + content.len();
@@ -396,6 +472,32 @@ mod tests {
         let text = "正文 [文档][doc]\n\n[doc]:\n  https://example.com\n";
         let defs = DocDefs::scan(text);
         assert_eq!(defs.refs.len(), 0, "URL 换行的定义不该收");
+    }
+
+    /// comrak 不认的定义行，我们也不能认。
+    ///
+    /// 认成定义 → 它既在段落里、又单独成块 → **块区间重叠**
+    /// → `blocks_around` 挑错块 → 窗口重索引把索引写坏 → 编辑崩。
+    #[test]
+    fn 目标里有空白的行不是定义() {
+        // comrak：链接目标不能含空白 → 这一行是段落，不是定义。
+        let text = "   [c]: http://example.[g]: http://xom/c\n";
+        let defs = DocDefs::scan(text);
+        assert_eq!(defs.refs.len(), 0, "目标里有空白 → 不是定义");
+    }
+
+    #[test]
+    fn 目标后有别的东西不是定义() {
+        let text = "[a]: http://example.com junk\n";
+        let defs = DocDefs::scan(text);
+        assert_eq!(defs.refs.len(), 0, "目标后有杂物 → 不是定义");
+    }
+
+    #[test]
+    fn 带标题的定义仍然算定义() {
+        let text = "[a]: http://example.com \"标题\"\n";
+        let defs = DocDefs::scan(text);
+        assert_eq!(defs.refs.len(), 1, "带标题的定义要认");
     }
 
     #[test]

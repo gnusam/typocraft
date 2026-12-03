@@ -364,6 +364,23 @@ fn main() {
         }
     }
 
+    /// 块区间必须**不重叠**——`blocks_around` 靠这个前提挑块，
+    /// 一旦重叠就挑错 → 窗口重索引把索引写坏 → 编辑崩（CI 上真炸过）。
+    #[test]
+    fn 畸形定义行不会跟段落重叠() {
+        // 目标里有空白 → comrak 不认它是定义（是段落）→ 我们也不能认。
+        let src = "   [c]: http://example.[g]: http://xom/c\n\n正文\n";
+        let (_doc, idx) = index_of(src);
+        for w in idx.blocks.windows(2) {
+            assert!(
+                w[0].end_byte <= w[1].start_byte,
+                "块区间重叠：{:?} 与 {:?}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+
     #[test]
     fn 块类型识别正确() {
         let (_doc, idx) = index_of(SAMPLE);
