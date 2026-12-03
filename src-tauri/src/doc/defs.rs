@@ -153,7 +153,10 @@ fn starts_block(content: &str) -> bool {
     }
     // HTML 块
     if let Some(rest) = content.strip_prefix('<') {
-        if matches!(rest.chars().next(), Some('a'..='z' | 'A'..='Z' | '!' | '?' | '/')) {
+        if matches!(
+            rest.chars().next(),
+            Some('a'..='z' | 'A'..='Z' | '!' | '?' | '/')
+        ) {
             return true;
         }
     }
@@ -260,7 +263,9 @@ fn is_link_ref_def(label: &str, after: &str) -> bool {
         while i < b.len() {
             match b[i] {
                 b' ' | b'\t' => break,
-                b'\\' if i + 1 < b.len() => i += 1,
+                // 反斜杠只能转义**标点**（CommonMark）→ 转义空格不合法
+                // （comrak 的 `manual_scan_link_url_2` 只认 `ispunct`）。
+                b'\\' if i + 1 < b.len() && b[i + 1].is_ascii_punctuation() => i += 1,
                 b'(' => depth += 1,
                 b')' => {
                     if depth == 0 {

@@ -330,9 +330,10 @@ fn 增量维护与整篇重算始终一致() {
             let got = sig(&e.defs);
             let want = sig(&new_truth);
             assert_eq!(
-                got, want,
-                "seed={seed} step={step}\n编辑: {s}..{en} 插入 {tok:?}\n文档:\n{}\n增量: {got:?}\n真相: {want:?}",
-                e.doc.text()
+                got,
+                want,
+                "seed={seed} step={step}\n编辑: {s}..{en} 插入 {tok:?}\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
             );
             if render_sig(&old_truth, &old_text) != render_sig(&new_truth, e.doc.text()) {
                 变了 += 1;
@@ -489,10 +490,16 @@ fn comrak_盖住的行(text: &str) -> Vec<bool> {
 /// 这一行单独拿去问 comrak："你把它当链接引用定义吗？"
 ///
 /// 做法：这一行 + 一个引用它的段落 → 引用变成链接了吗？
+///
+/// **必须关掉 autolink**：开着它，探针里的裸 URL 自己就会变成链接
+/// （`[a]: http://x` 没被认成定义时，"http://x" 仍会被自动链接）
+/// → 探针会把"没认成定义"误报成"认成了"。
 fn comrak_认这行是定义(line: &str, label: &str) -> bool {
     let probe = format!("{}\n\n[{}]\n", line.trim_end_matches(['\r', '\n']), label);
     let arena = Arena::new();
-    let root = parse_document(&arena, &probe, &super::options());
+    let mut opts = super::options();
+    opts.extension.autolink = false;
+    let root = parse_document(&arena, &probe, &opts);
     有链接(root)
 }
 
