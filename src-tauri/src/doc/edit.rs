@@ -10,7 +10,7 @@
 
 use serde::Serialize;
 
-use super::blocks::{meta_of, parse_slice, Block, BlockIndex, BlockMeta};
+use super::blocks::{meta_of, parse_slice_with_state, Block, BlockIndex, BlockMeta};
 use super::defs::{line_kind, parse_def_line, DocDefs, LineKind};
 use super::model::Document;
 use super::render::render_block;
@@ -427,14 +427,20 @@ impl Editor {
         WIN_DBG.with(|d| d.borrow_mut().clear());
         for round in 0..32 {
             let text = &self.doc.text()[win_start..win_end];
-            rel = parse_slice(text);
+            let (blocks, unclosed_fence) = parse_slice_with_state(text);
+            rel = blocks;
             // 编辑所在的那块在窗口里**被切断**了吗？被切断就得往后扩。
             //
-            // 判据按**行**比，不能按字节：代码块被切断时，它的 end_byte 是
-            // "最后一行内容的末尾"，比窗口末尾**少一个换行** → 按字节比会把它
-            // 误判成"完整" → 窗口不再扩 → 块索引陈旧
-            // （CI 上真炸过：围栏被改坏 → 代码块变长 → 增量 (CodeBlock,2,15)
-            //  / 重建 (CodeBlock,2,27)）。
+            // 判据一：**没闭合的围栏代码块**（comrak 自己知道：`closed`）。
+            // 它一定延伸到窗口末尾之外 → 窗口把它切断了 → 继续扩。
+            //
+            // 判据二：被编辑块的**末行** == 窗口**末行** → 它跑到了窗口尽头
+            // → 可能被切断（段落、列表这类"到空行为止"的块）。
+            //
+            // 判据一为什么不能靠行号代替：comrak 给**没闭合**的围栏代码块的
+            // sourcepos 终点停在**最后一个非空内容行**上 —— 跟"围栏正好闭合在
+            // 那一行"在行号上完全一样（CI 上真炸过：增量 (CodeBlock,2,15)
+            // / 重建 (CodeBlock,2,27)，扩了一行空行它的末行还是 15）。
             let win_last_line = self
                 .doc
                 .line_of_byte(win_end.saturating_sub(1).max(win_start));
@@ -446,16 +452,17 @@ impl Editor {
                 })
                 .map(|b| win_start_line + b.end_line - 1);
             // 找不到编辑所在的那块 → 当成被切断（保守：宁可多扩一次）
-            let maybe_cut = match edited_last_line {
-                Some(l) => l == win_last_line,
-                None => true,
-            };
+            let maybe_cut = unclosed_fence
+                || match edited_last_line {
+                    Some(l) => l == win_last_line,
+                    None => true,
+                };
             #[cfg(test)]
             WIN_DBG.with(|d| {
                 d.borrow_mut().push_str(&format!(
                     "轮{round} win=[{win_start},{win_end}) 行={win_start_line}..{win_last_line} \
                      edited_last_line={edited_last_line:?} maybe_cut={maybe_cut} \
-                     rel={:?}\n",
+                     围栏没闭合={unclosed_fence} rel={:?}\n",
                     rel.iter()
                         .map(|b| (b.start_line, b.end_line, b.start_byte, b.end_byte))
                         .collect::<Vec<_>>()
@@ -805,6 +812,33 @@ mod tests {
             .blocks
             .iter()
             .map(|b| (b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
+    /// 围栏被改坏 → 代码块一路吃到文末 → 窗口右端必须跟着扩过去。
+    ///
+    /// 光看行号判不出来：comrak 给**没闭合**的围栏代码块，sourcepos 终点停在
+    /// **最后一个非空内容行**上 —— 窗口右端落在后面的空行上时，它看起来
+    /// "已经完整"了 → 窗口不再扩 → 块索引里的代码块是**截短**的
+    /// （CI 上差分 fuzz 真炸过：增量 (CodeBlock,2,15) / 重建 (CodeBlock,2,27)）。
+    #[test]
+    fn 围栏被改坏后代码块要扩到文末() {
+        let mut e = Editor::new("```rust\n代码\n```\n\nA段落\n\nB段落\n\nC段落\n");
+        // 删掉闭合围栏的第三个反引号 → 围栏没闭合 → 代码块吃到文末
+        let at = utf16_len("```rust\n代码\n``") as u32;
+        e.edit(at, at + 1, "");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.start_line, b.end_line))
+            .collect();
+        let want: Vec<(usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.start_line, b.end_line))
             .collect();
         assert_eq!(got, want, "块索引跟整篇重建对不上");
     }

@@ -122,6 +122,16 @@ impl BlockIndex {
 ///
 /// 坐标口径：字节相对切片起点，行号相对切片第一行（1-based）。
 pub fn parse_slice(text: &str) -> Vec<Block> {
+    parse_slice_with_state(text).0
+}
+
+/// 同 `parse_slice`，但多给一个信息：**切片里有没有没闭合的围栏代码块**。
+///
+/// 为什么非要问 comrak：围栏**没闭合**的代码块会一直吃到切片末尾，而 comrak
+/// 给它的 sourcepos 终点停在**最后一个非空内容行**上 —— 跟"围栏正好闭合在
+/// 那一行"在行号上完全一样 → 光看行号分不出"这个块是不是被切片切断了"。
+/// comrak 自己知道（`NodeCodeBlock.closed`），别猜。
+pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
     let arena = Arena::new();
     // 脚注定义：**留在原地**（comrak 默认会把它挪到文末、并丢掉没人引用的）。
     //
@@ -137,8 +147,15 @@ pub fn parse_slice(text: &str) -> Vec<Block> {
     let root = parse_document(&arena, text, &opts);
     let idx = TextIndex::new(text);
     let mut blocks: Vec<Block> = Vec::new();
+    // 有没有**没闭合的围栏**代码块（它一定延伸到切片末尾之外）。
+    let mut unclosed_fence = false;
     for c in root.children() {
         let ast = c.data.borrow();
+        if let NodeValue::CodeBlock(ncb) = &ast.value {
+            if ncb.fenced && !ncb.closed {
+                unclosed_fence = true;
+            }
+        }
         let sp = ast.sourcepos;
         // 换不出来（理论上不会发生）就退化成"整段都是这一块"。
         let (mut s, e) = sp_bytes(
@@ -193,7 +210,7 @@ pub fn parse_slice(text: &str) -> Vec<Block> {
     // **按源码位置排序**：块序号必须跟源码一致——`u16_start` 单调递增是
     // 编辑偏移正确的前提（M2 实测踩过：偏移过期 → 编辑落到别的块里）。
     blocks.sort_by_key(|b| b.start_byte);
-    blocks
+    (blocks, unclosed_fence)
 }
 
 /// comrak 的 sourcepos → 切片内的字节区间（start 含，end 不含）。
