@@ -63,6 +63,12 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
+/// 调试用：最近一次窗口重索引每一轮的现场（只在测试里编译）。
+#[cfg(test)]
+thread_local! {
+    pub(crate) static WIN_DBG: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+}
+
 /// 从 `from` 起找下一个空行（`"\n\n"`），返回它**之后**的位置；没有就返回文本长度。
 ///
 /// 空行是段落唯一的稳定终点：段落不会跨过空行 → 窗口盖到空行，
@@ -417,7 +423,9 @@ impl Editor {
         let mut win_end = end as usize;
         let mut rel: Vec<Block> = Vec::new();
         let mut cut = false;
-        for _ in 0..32 {
+        #[cfg(test)]
+        WIN_DBG.with(|d| d.borrow_mut().clear());
+        for round in 0..32 {
             let text = &self.doc.text()[win_start..win_end];
             rel = parse_slice(text);
             // 编辑所在的那块在窗口里**被切断**了吗？被切断就得往后扩。
@@ -442,6 +450,17 @@ impl Editor {
                 Some(l) => l == win_last_line,
                 None => true,
             };
+            #[cfg(test)]
+            WIN_DBG.with(|d| {
+                d.borrow_mut().push_str(&format!(
+                    "轮{round} win=[{win_start},{win_end}) 行={win_start_line}..{win_last_line} \
+                     edited_last_line={edited_last_line:?} maybe_cut={maybe_cut} \
+                     rel={:?}\n",
+                    rel.iter()
+                        .map(|b| (b.start_line, b.end_line, b.start_byte, b.end_byte))
+                        .collect::<Vec<_>>()
+                ));
+            });
             if !maybe_cut {
                 cut = false;
                 break;

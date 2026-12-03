@@ -188,6 +188,11 @@ fn diagnose(
     );
     let _ = writeln!(o, "编辑前文档: {before:?}");
     let _ = writeln!(o, "编辑后文档: {text:?}");
+    let _ = writeln!(
+        o,
+        "窗口现场: {}",
+        super::edit::WIN_DBG.with(|d| d.borrow().clone())
+    );
 
     // ---- caret 那个减法的两个操作数 ----
     let old = Document::new(before);
