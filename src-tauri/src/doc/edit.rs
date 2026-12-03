@@ -384,7 +384,14 @@ impl Editor {
             return (0, old_len, self.index.len());
         }
         // 起点一定在编辑之前（`blocks_around` 保证）→ 编辑前面的字节没动 → 旧坐标仍有效。
-        let win_start = self.index.blocks[win_from].start_byte;
+        //
+        // 窗口左端**多带一块**当上下文：单独解析这一段，结果可能和整篇不一样。
+        // comrak 有个怪癖：处理完定义行会留一个**空段落** → 下一行的
+        // **空列表项**就不能打断段落（CommonMark 规则）→ 同样的 `- ` 行，
+        // 窗口里是 List、整篇里是 Paragraph（CI 上真炸过）。
+        // 带上前面一块 → 上下文一致 → 结果必然一致。
+        let ctx_from = win_from.saturating_sub(1);
+        let win_start = self.index.blocks[ctx_from].start_byte;
         let win_end_old = self.index.blocks[win_to].end_byte;
         let doc_len = self.doc.len();
         let mut end = win_end_old as isize + delta;
@@ -413,7 +420,16 @@ impl Editor {
             && rel
                 .last()
                 .is_some_and(|b| b.end_byte <= text.len() && text[b.end_byte..].trim().is_empty());
-        if !ok {
+        // 上下文块（窗口多带的那一块）必须解析成**原来那个块**——
+        // 不一样就说明上下文还是不够（这段的解析依赖更前面的内容）
+        // → 整篇重算（慢一点，但绝不能算错）。
+        let ctx_same = rel.first().is_some_and(|b| {
+            let old = &self.index.blocks[ctx_from];
+            b.kind == old.kind
+                && win_start + b.start_byte == old.start_byte
+                && win_start + b.end_byte == old.end_byte
+        });
+        if !ok || !ctx_same {
             // 理论不可达：窗口从块边界起、到块边界止，变更又完全落在窗口内，
             // 所以窗口必然自洽。真触发时宁可整篇重算（慢一点）也不能算错。
             let old_len = n;
@@ -453,8 +469,8 @@ impl Editor {
             b.start_line = (b.start_line as isize + delta_lines) as usize;
             b.end_line = (b.end_line as isize + delta_lines) as usize;
         }
-        self.index.blocks.splice(win_from..=win_to, out);
-        (win_from, win_to - win_from + 1, win_new_len)
+        self.index.blocks.splice(ctx_from..=win_to, out);
+        (ctx_from, win_to - ctx_from + 1, win_new_len)
     }
 
     /// 组装给前端的编辑结果。
@@ -1028,6 +1044,20 @@ mod tests {
         let mut e = Editor::new("[^f]: 脚注内容\n[a]: http://x\n续行\n\n甲段\n\n乙段\n\n丙段\n");
         // 改中间那段 → 窗口左端会落到前面几块上
         let at = utf16_len("[^f]: 脚注内容\n[a]: http://x\n续行\n\n甲段\n\n") as u32;
+        e.edit(at, at + 1, "X");
+        matches_rebuild(&e);
+    }
+
+    /// 窗口左端那一行的解析**依赖前面的上下文** → 窗口要多带一块。
+    ///
+    /// comrak 处理完定义行会留一个**空段落** → 下一行的**空列表项**就不能打断
+    /// 段落（CommonMark 规则）→ 同样的 `- ` 行，单独解析是 List、整篇里是
+    /// Paragraph（CI 上真炸过：增量 (List, 2, 2, 20, 22) / 重建 (Paragraph, …)）。
+    #[test]
+    fn 定义行后面的空列表项在窗口里也一致() {
+        let mut e = Editor::new("[a]: http://x\n- \n\n正文\n\n第二段\n\n第三段\n");
+        // 改第二段 → 窗口左端正好落在那个 `- ` 行上
+        let at = utf16_len("[a]: http://x\n- \n\n正文\n\n") as u32;
         e.edit(at, at + 1, "X");
         matches_rebuild(&e);
     }
