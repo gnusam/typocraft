@@ -63,6 +63,18 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
+/// 从 `from` 起找下一个空行（`"\n\n"`），返回它**之后**的位置；没有就返回文本长度。
+///
+/// 空行是段落唯一的稳定终点：段落不会跨过空行 → 窗口盖到空行，
+/// 重解析出来的块就一定跟整篇解析一致（否则编辑把段落撑长时，窗口右端
+/// 落在旧块尾上 → 重解析出来的还是旧块）。
+fn end_of_blank_line(text: &str, from: usize) -> usize {
+    match text[from..].find("\n\n") {
+        Some(i) => from + i + 2,
+        None => text.len(),
+    }
+}
+
 /// 一行是不是**定义行**（`[label]: url` / `[^label]:`，缩进 ≤ 3）。
 ///
 /// 判定用 `parse_def_line`（跟真正扫定义的扫描器同一套规则），只比它松一点：
@@ -367,14 +379,23 @@ impl Editor {
             self.index = BlockIndex::build(&self.doc);
             return (0, old_len, self.index.len());
         }
-        let win_end_new = end as usize;
+        // 窗口的右端要落在**稳定边界**上。
+        //
+        // 编辑可能把**段落撑长**：改一行脚注定义（`[^f]: 内容`）→ 那行不再是定义、
+        // 变成普通文本 → 段落并到后面几行 → 新段落比旧的长出一截。窗口只盖到旧块尾，
+        // 重解析出来的块就还是旧的（实测：块索引跟整篇重建对不上）。
+        // 空行是段落唯一的稳定终点 → 窗口一直延伸到下一个空行。
+        let win_end_new = end_of_blank_line(self.doc.text(), end as usize);
         let win_start_line = self.doc.line_of_byte(win_start);
         let text = &self.doc.text()[win_start..win_end_new];
         let rel = parse_slice(text);
 
-        // 窗口自洽性：第一个块必须从窗口起点开始，最后一个块必须到窗口终点结束。
+        // 窗口自洽性：第一个块必须从窗口起点开始；最后一个块之后只能剩空白
+        // （窗口末尾那个空行不属于任何块）。
         let ok = rel.first().is_some_and(|b| b.start_byte == 0)
-            && rel.last().is_some_and(|b| b.end_byte == text.len());
+            && rel
+                .last()
+                .is_some_and(|b| b.end_byte <= text.len() && text[b.end_byte..].trim().is_empty());
         if !ok {
             // 理论不可达：窗口从块边界起、到块边界止，变更又完全落在窗口内，
             // 所以窗口必然自洽。真触发时宁可整篇重算（慢一点）也不能算错。
@@ -394,6 +415,19 @@ impl Editor {
             });
         }
         let win_new_len = out.len();
+        // 被撑长的段落把后面的旧块也吞了 → 窗口盖到的旧块比原来多 →
+        // 一并替换掉（否则旧块会留在新块后面 → 重复）。
+        let old_blank = if delta > 0 {
+            win_end_new.saturating_sub(delta as usize)
+        } else {
+            win_end_new
+        };
+        let win_to = self
+            .index
+            .blocks
+            .partition_point(|b| b.start_byte < old_blank)
+            .saturating_sub(1)
+            .max(win_to);
         let old_win_last_line = self.index.blocks[win_to].end_line;
         let new_win_last_line = out.last().map(|b| b.end_line).unwrap_or(win_start_line);
         let delta_lines = new_win_last_line as isize - old_win_last_line as isize;
@@ -637,6 +671,32 @@ mod tests {
         // UTF-16 偏移 2 = 第三个字"测"（字节 6）
         e.edit(2, 2, "X");
         assert_eq!(e.doc.text(), "中文X测试abc\n");
+    }
+
+    /// 编辑把段落**撑长**时，窗口重索引必须盖到新段落的末尾。
+    ///
+    /// 改坏一行脚注定义（`[^f]: …` → `[^]]: …`）→ 那一行不再是定义、变成普通文本
+    /// → 并进上面的段落 → 段落比旧的长出一截。窗口右端若还落在旧块尾上，
+    /// 重解析出来的块就是旧的（跟整篇重建对不上）。
+    #[test]
+    fn 段落被撑长后块索引跟整篇一致() {
+        let mut e = Editor::new("正文段落\n[^f]: 脚注\n[^g]: 另一个\n");
+        // 把 "[^f]" 里的 f 换成 ] → 那一行不再是脚注定义
+        let at = utf16_len("正文段落\n[^") as u32;
+        e.edit(at, at + 1, "]");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
     }
 
     /// 光标落在**块起点之前**时，块内偏移不能算成负数。
