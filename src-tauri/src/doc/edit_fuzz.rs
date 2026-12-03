@@ -421,6 +421,7 @@ fn 定义行口径与comrak一致() {
     for (name, text) in 预言机语料() {
         let lines: Vec<&str> = text.split('\n').collect();
         let covered = comrak_盖住的行(text);
+        let para_tail = comrak_段落后半截(text);
 
         // 我们认成定义的那些行（脚注单列：它能打断段落，规则不同）。
         let idx = super::TextIndex::new(text);
@@ -453,6 +454,16 @@ fn 定义行口径与comrak一致() {
             }
             // 2. 误认：我们认成定义 → comrak 也得认。
             if let Some(label) = ours[i] {
+                // 2a. **上下文**里这一行是段落的后半截 → 链接定义不能打断段落
+                //     → 它不是定义 → 我们认错了（单看这一行看不出来）。
+                if let Some(para_start) = para_tail[i] {
+                    bad.push(format!(
+                        "第 {} 行我们认成定义，但它是段落的后半截（段落从第 {} 行开始）：{:?}",
+                        i + 1,
+                        para_start,
+                        line
+                    ));
+                }
                 if !comrak_认这行是定义(line, label) {
                     bad.push(format!(
                         "第 {} 行我们认成定义，comrak 不认：{:?}",
@@ -490,6 +501,32 @@ fn comrak_盖住的行(text: &str) -> Vec<bool> {
         }
     }
     covered
+}
+
+/// 每一行是不是某个 comrak **段落的后半截**（段落的起始行在它前面）。
+///
+/// 链接引用定义只能在**段落开头**成立 → 它落在段落中间就不是定义。
+/// 单看这一行看不出来（`[a]: http://x` 单独问 comrak 当然是定义）
+/// → 必须看**上下文**（CI 上真炸过：我们把段落里的定义行认成了定义）。
+fn comrak_段落后半截(text: &str) -> Vec<Option<usize>> {
+    let arena = Arena::new();
+    let mut opts = super::options();
+    opts.parse.leave_footnote_definitions = true;
+    let root = parse_document(&arena, text, &opts);
+    let mut out: Vec<Option<usize>> = vec![None; text.split('\n').count()];
+    for c in root.children() {
+        let ast = c.data.borrow();
+        if !matches!(ast.value, NodeValue::Paragraph) {
+            continue;
+        }
+        let sp = ast.sourcepos;
+        for l in (sp.start.line + 1)..=sp.end.line {
+            if l >= 1 && l <= out.len() {
+                out[l - 1] = Some(sp.start.line);
+            }
+        }
+    }
+    out
 }
 
 /// 这一行单独拿去问 comrak："你把它当链接引用定义吗？"
@@ -575,5 +612,13 @@ fn 预言机语料() -> Vec<(&'static str, &'static str)> {
             "[^f]: 脚注一\n[^g]: 脚注二\n\n正文见[^f][^g]\n",
         ),
         ("脚注缩进续行", "[^f]: 脚注\n    续行\n\n正文见[^f]\n"),
+        (
+            "段落的缩进续行后面跟定义",
+            "正文\n    续行\n[a]: http://example.com/a\n\n正文二\n",
+        ),
+        (
+            "缩进续行后面跟脚注定义",
+            "正文\n    续行\n[^f]: 脚注\n\n正文二\n",
+        ),
     ]
 }

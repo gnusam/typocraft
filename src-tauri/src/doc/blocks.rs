@@ -190,6 +190,12 @@ pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
     // → `blocks_around` 挑错块 → 窗口重索引把索引写坏（CI 上真炸过）。
     //
     // 脚注定义上面已经有块了（comrak 给的，范围更准）→ 这里不再补。
+    //
+    // ⚠️ 二分只能在**有序**的数组上做 → 只能拿 comrak 的块来查：
+    // RefDef 追加在同一个 vec 尾部 → vec 立刻不再有序 → `partition_point`
+    // 给出错的下标 → 落在段落里的定义行也会被收进来 → **块区间重叠**
+    // （CI 上真炸过：重建里多出一个 (RefDef,44,44)，压在段落 (39,45) 上面）。
+    let mut defs: Vec<Block> = Vec::new();
     for d in super::defs::scan_def_lines(text) {
         if d.is_footnote {
             continue;
@@ -199,7 +205,7 @@ pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
         if i > 0 && d.start < blocks[i - 1].end_byte {
             continue;
         }
-        blocks.push(Block {
+        defs.push(Block {
             kind: BlockKind::RefDef,
             start_line: idx.line_of_byte(d.start),
             end_line: idx.line_of_byte(d.end),
@@ -207,6 +213,7 @@ pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
             end_byte: d.end,
         });
     }
+    blocks.extend(defs);
     // **按源码位置排序**：块序号必须跟源码一致——`u16_start` 单调递增是
     // 编辑偏移正确的前提（M2 实测踩过：偏移过期 → 编辑落到别的块里）。
     blocks.sort_by_key(|b| b.start_byte);
