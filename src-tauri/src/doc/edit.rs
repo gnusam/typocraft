@@ -370,10 +370,21 @@ impl Editor {
         }
         let win_from = bs.saturating_sub(2);
         let win_to = (bend + 2).min(n - 1);
-        // 窗口起点**不能落在编辑之后**：编辑可能就在第一个块之前（开头那段文字
-        // 不属于任何块）→ `blocks_around` 返回的第 0 块起点反而在编辑后面 →
-        // 用旧坐标去切新文本就切到了多字节字符中间 → panic。
-        let win_start = self.index.blocks[win_from].start_byte.min(edit_start);
+        // 编辑落在**第一个块之前**（文档开头那段文字不属于任何块：
+        // 链接定义会被 comrak 吃掉）→ 那一段怎么解析取决于它前面的内容
+        // （编辑可能把定义改成普通段落）→ 窗口起点没法用一个旧块起点代表
+        // → 整篇重算（这种编辑罕见）。
+        //
+        // 以前是直接拿旧块起点去切新文本：那个起点在编辑**之后** → 坐标已经
+        // 跟着编辑平移了 → 切到了多字节字符中间 → panic（CI 上真炸过：
+        // start byte index 60 is not a char boundary）。
+        if edit_start < self.index.blocks[0].start_byte {
+            let old_len = n;
+            self.index = BlockIndex::build(&self.doc);
+            return (0, old_len, self.index.len());
+        }
+        // 起点一定在编辑之前（`blocks_around` 保证）→ 编辑前面的字节没动 → 旧坐标仍有效。
+        let win_start = self.index.blocks[win_from].start_byte;
         let win_end_old = self.index.blocks[win_to].end_byte;
         let doc_len = self.doc.len();
         let mut end = win_end_old as isize + delta;
@@ -988,14 +999,19 @@ mod tests {
 
     /// 编辑落在**第一个块之前**的空隙里 → 窗口起点不能直接用旧坐标的块起点。
     ///
-    /// 踩过的坑：文档以空行开头时第一个块从后面才开始；编辑在它前面 →
-    /// `blocks_around` 返回的第 0 块起点反而在编辑**之后** → 拿旧坐标去切新文本
-    /// 就切到了多字节字符中间 → panic（CI 上真炸过：start byte index 60 is not
-    /// a char boundary）。
+    /// 文档开头那段文字不属于任何块（链接定义会被 comrak 吃掉）→ 第一个块从
+    /// 它**之后**才开始 → 编辑在它前面 → 那个块起点在编辑**之后** → 拿旧坐标
+    /// 去切新文本就切错位置（切到多字节字符中间还会 panic）。
+    ///
+    /// CI 上真炸过两次：`start byte index 60 is not a char boundary`（panic）
+    /// 和「块索引跟整篇重建对不上」（起点落在编辑位置上）。
     #[test]
     fn 编辑落在第一个块之前不崩() {
-        let mut e = Editor::new("\n\n# 标题\n\n正文\n");
-        e.edit(0, 0, "😀");
+        // "[见:]:\ng]tp://x" 是一整条链接定义 → 第一个块是后面的「正文」
+        let mut e = Editor::new("[见:]:\ng]tp://x\n\n正文\n");
+        e.edit(11, 13, "["); // 改定义里的两个斜杠
+        matches_rebuild(&e);
+        e.edit(12, 13, "😀"); // 改定义里的多字节字符
         matches_rebuild(&e);
         e.undo().unwrap();
         matches_rebuild(&e);
