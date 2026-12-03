@@ -137,8 +137,6 @@ pub fn parse_slice(text: &str) -> Vec<Block> {
     let root = parse_document(&arena, text, &opts);
     let idx = TextIndex::new(text);
     let mut blocks: Vec<Block> = Vec::new();
-    // 脚注定义的范围（按起点升序）：脚注**内容**里的定义行不算定义。
-    let mut fn_spans: Vec<(usize, usize)> = Vec::new();
     for c in root.children() {
         let ast = c.data.borrow();
         let sp = ast.sourcepos;
@@ -158,9 +156,6 @@ pub fn parse_slice(text: &str) -> Vec<Block> {
         if matches!(kind, BlockKind::CodeBlock) {
             s = idx.line_byte(sp.start.line).unwrap_or(s);
         }
-        if matches!(ast.value, NodeValue::FootnoteDefinition(_)) {
-            fn_spans.push((s, e));
-        }
         blocks.push(Block {
             kind,
             start_line: sp.start.line,
@@ -169,18 +164,22 @@ pub fn parse_slice(text: &str) -> Vec<Block> {
             end_byte: e,
         });
     }
+    blocks.sort_by_key(|b| b.start_byte);
     // **引用式链接定义自己补成块**：comrak 把它**消费掉**（不产生节点）→
     // 光靠 AST 它不属于任何块 → 渲染视图里看不见、也改不了。
     //
-    // 脚注定义上面已经有块了（comrak 给的，范围更准）→ 这里不再补；
-    // 脚注**内容**里的定义行也不算定义（链接定义不能打断段落 → 它是懒续行）。
+    // 但**只认顶层块之外**的定义行：缩进在列表项里的定义行是**列表内容**，
+    // 不是块起始（CommonMark）→ 单独成块会跟列表块**重叠**
+    // → `blocks_around` 挑错块 → 窗口重索引把索引写坏（CI 上真炸过）。
+    //
+    // 脚注定义上面已经有块了（comrak 给的，范围更准）→ 这里不再补。
     for d in super::defs::scan_def_lines(text) {
         if d.is_footnote {
             continue;
         }
-        // 二分找最后一个起点 ≤ d.start 的脚注范围 → 落在里面就跳过。
-        let i = fn_spans.partition_point(|(s, _)| *s <= d.start);
-        if i > 0 && d.start < fn_spans[i - 1].1 {
+        // 二分找最后一个起点 ≤ d.start 的顶层块 → 落在它里面就跳过。
+        let i = blocks.partition_point(|b| b.start_byte <= d.start);
+        if i > 0 && d.start < blocks[i - 1].end_byte {
             continue;
         }
         blocks.push(Block {
