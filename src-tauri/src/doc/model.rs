@@ -40,6 +40,10 @@ pub struct Document {
     line_starts: Vec<usize>,
     /// 第 i 行（1-based）的起始 UTF-16 偏移。
     line_utf16_starts: Vec<usize>,
+    /// 测试用：上一次 `replace` 有没有触发"整表重建"自愈。
+    /// 触发 = 增量维护算错了（release 里没有兜底，会带着错的表继续跑）。
+    #[cfg(test)]
+    pub(crate) table_rebuilt: bool,
 }
 
 impl Document {
@@ -49,6 +53,8 @@ impl Document {
             text: text.to_string(),
             line_starts,
             line_utf16_starts,
+            #[cfg(test)]
+            table_rebuilt: false,
         }
     }
 
@@ -152,6 +158,10 @@ impl Document {
 
     /// 替换 `range`（字节区间）的内容为 `with`，并增量更新两张行首表。
     pub fn replace(&mut self, range: Range<usize>, with: &str) {
+        #[cfg(test)]
+        {
+            self.table_rebuilt = false;
+        }
         let len = self.text.len();
         let start = range.start.min(len);
         let end = range.end.min(len).max(start);
@@ -194,7 +204,14 @@ impl Document {
         // 后面还有没改到的尾部时，那个起点和尾部的第一行重复，要去掉。
         // 没有尾部时它是文末的空行（"\n" 的行首是 [0, 1]），必须留下。
         // 唯一的首行起点也不能被这次弹出清掉。
-        if tail_len > 0 && mid_starts.last() == Some(&q) && mid_starts.len() > 1 {
+        //
+        // 「还有没有尾部」看的是**行**，不是字节：尾部可能只剩一行空行
+        // （字节数为 0，但行首表里实实在在有一项）→ 用 `tail_len > 0` 判会漏掉，
+        // 结果多出一项重复的行首（release 里没人兜底）。
+        if last_line < self.line_starts.len()
+            && mid_starts.last() == Some(&q)
+            && mid_starts.len() > 1
+        {
             mid_starts.pop();
             mid_u16.pop();
         }
@@ -218,6 +235,10 @@ impl Document {
             let (bytes, u16s) = split_lines(&self.text, 0, 0);
             self.line_starts = bytes;
             self.line_utf16_starts = u16s;
+            #[cfg(test)]
+            {
+                self.table_rebuilt = true;
+            }
         }
     }
 

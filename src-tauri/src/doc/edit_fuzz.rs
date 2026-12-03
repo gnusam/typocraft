@@ -1,23 +1,32 @@
-//! 增量定义表 vs 整篇重扫：**Rust 侧**差分 fuzz。
+//! 增量维护 vs 整篇重算：**Rust 侧**差分 fuzz。
 //!
 //! 架构文档 3.11 记的那轮差分 fuzz 跑在 **JS 模型**上——模型是照 Rust 规则重写的，
 //! 它验证"规则本身对不对"，验证不了"Rust 实现有没有照规则写"。这一层缺口由本文件补上：
-//! 直接拿 Rust 实现跟**真相**（`DocDefs::scan` 整篇重扫）对账。
+//! 直接拿 Rust 实现跟**真相**对账。
 //!
-//! 不变量：每次编辑之后，`Editor.defs`（增量维护的表）必须与
-//! `DocDefs::scan(全文)`（真相）**逐字段相同**。
-//! 不相同 = 某次编辑后该重扫却没重扫 → 定义表过期 → 引用渲染成字面文本。
+//! 对账三样，真相都是"整篇重算"：
+//! 1. `Editor.defs`（增量维护的定义表） vs `DocDefs::scan(全文)`；
+//! 2. `Editor.index`（增量维护的块索引） vs `BlockIndex::build(全文)`；
+//! 3. 行首表（增量维护） vs 整篇重扫——但增量维护出错时会被"整表重建"自愈兜底，
+//!    对账看不出来 → 额外盯 `table_rebuilt` 标志：**自愈一旦触发就是增量维护出错**。
 //!
 //! 只比**渲染真正用到的字段**：
 //! - 脚注：`label` / `ix`（编号）/ `start`（脚注块自引用、跳转锚点靠它）；
 //!   `end`（含续行）只参与 `refresh_defs` 的内部判重，不进渲染 → 不比。
 //! - 链接定义：`label` / `start` / `end`（`suffix` 逐字取 `text[start..end]` 拼给 comrak）。
 //!
+//! 出错时把**现场**打进 panic 消息：种子 / 步号 / 编辑参数 / 文档全文 /
+//! 三张表与真相的逐条差异 / `caret_u16` 那个减法的两个操作数 → 一次 CI 往返就能定位。
+//!
 //! 规模：CI 三个平台各跑一遍（`cargo test --lib`），别调太大。
-//! 失败时打印种子 + 步号 + 文档全文 → 可原样复现。
 
+use std::fmt::Write as _;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use super::blocks::{BlockIndex, BlockKind};
 use super::defs::DocDefs;
 use super::edit::Editor;
+use super::model::Document;
 
 /// 种子数 × 每种子步数（CI 三平台各跑一遍）。
 const SEEDS: u64 = 32;
@@ -108,6 +117,137 @@ fn render_sig(defs: &DocDefs, text: &str) -> Vec<String> {
     v
 }
 
+/// 块索引的可比签名（`Block` 没实现 `PartialEq`，自己拼一个）。
+fn index_sig(idx: &BlockIndex) -> Vec<(BlockKind, usize, usize, usize, usize)> {
+    idx.blocks
+        .iter()
+        .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+        .collect()
+}
+
+/// 跑一个可能 panic 的闭包，把 panic 的**原始信息**（消息 + 位置）留下来。
+///
+/// 自定义 hook 是全局的 → 只在闭包跑的那一小会儿里换上，其余时间用回默认的。
+fn catch_msg<T, F: FnOnce() -> T>(f: F) -> Result<T, String> {
+    let prev = std::panic::take_hook();
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = slot.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = payload.downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "（非字符串 panic）".to_string()
+        };
+        let loc = info
+            .location()
+            .map(|l| format!(" at {}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_default();
+        *sink.lock().unwrap() = format!("{msg}{loc}");
+    }));
+    let r = catch_unwind(AssertUnwindSafe(f));
+    std::panic::set_hook(prev);
+    r.map_err(|_| slot.into_inner().unwrap())
+}
+
+/// 出问题时把现场拼成一段文本。
+///
+/// 重点是 `caret_u16` 那个减法：`byte_to_utf16(caret_byte) - byte_to_utf16(块起点)`。
+/// 下溢 = 前者 < 后者 = 光标落在了**块起点之前** = 块索引跟文档对不上。
+fn diagnose(
+    e: &Editor,
+    before: &str,
+    s: u32,
+    en: u32,
+    tok: &str,
+    seed: u64,
+    step: usize,
+) -> String {
+    let mut o = String::new();
+    let text = e.doc.text();
+    let _ = writeln!(
+        o,
+        "seed={seed} step={step} 编辑: utf16[{s}..{en}) 插入 {tok:?}"
+    );
+    let _ = writeln!(o, "编辑前文档: {before:?}");
+    let _ = writeln!(o, "编辑后文档: {text:?}");
+
+    // ---- caret 那个减法的两个操作数 ----
+    let old = Document::new(before);
+    let caret_byte = old.utf16_to_byte(s as usize) + tok.len();
+    let caret_u16 = e.doc.byte_to_utf16(caret_byte);
+    let bi = e
+        .index
+        .blocks
+        .partition_point(|b| b.start_byte <= caret_byte)
+        .saturating_sub(1);
+    let blk = e.index.blocks.get(bi);
+    let _ = writeln!(o, "caret_byte={caret_byte} 落在块 #{bi}: {blk:?}");
+    if let Some(b) = blk {
+        let bu = e.doc.byte_to_utf16(b.start_byte);
+        let _ = writeln!(
+            o,
+            "caret_u16 减法: byte_to_utf16({caret_byte})={caret_u16} - byte_to_utf16({})={bu} → {}",
+            b.start_byte,
+            if caret_u16 < bu { "下溢！" } else { "ok" }
+        );
+    }
+
+    // ---- 块索引 vs 整篇重建 ----
+    let fresh = BlockIndex::build(&e.doc);
+    let _ = writeln!(
+        o,
+        "块数: 增量 {} / 重建 {}",
+        e.index.blocks.len(),
+        fresh.blocks.len()
+    );
+    for (i, (a, b)) in index_sig(&e.index)
+        .iter()
+        .zip(index_sig(&fresh).iter())
+        .enumerate()
+    {
+        if a != b {
+            let _ = writeln!(o, "块 #{i} 不一致: 增量 {a:?} / 重建 {b:?}");
+        }
+    }
+
+    // ---- 行首表 vs 整篇重建 ----
+    let d = Document::new(text);
+    let _ = writeln!(
+        o,
+        "行数: 增量 {} / 重建 {}（自愈触发: {}）",
+        e.doc.line_count(),
+        d.line_count(),
+        e.doc.table_rebuilt
+    );
+    for i in 1..=e.doc.line_count().max(d.line_count()) {
+        let a = if i <= e.doc.line_count() {
+            Some((e.doc.line_start_byte(i), e.doc.line_start_utf16(i)))
+        } else {
+            None
+        };
+        let b = if i <= d.line_count() {
+            Some((d.line_start_byte(i), d.line_start_utf16(i)))
+        } else {
+            None
+        };
+        if a != b {
+            let _ = writeln!(o, "行 {i} 不一致: 增量 {a:?} / 重建 {b:?}");
+        }
+    }
+
+    // ---- 定义表 vs 整篇重扫 ----
+    let _ = writeln!(
+        o,
+        "定义: 增量 {:?} / 重建 {:?}",
+        sig(&e.defs),
+        sig(&DocDefs::scan(text))
+    );
+    o
+}
+
 fn gen_doc(rng: &mut Rng) -> String {
     let n = 4 + rng.below(24);
     let mut s = String::new();
@@ -125,9 +265,9 @@ fn gen_edit(rng: &mut Rng, len16: usize) -> (u32, u32, &'static str) {
     (s, e, tok)
 }
 
-/// 增量维护的定义表必须始终等于整篇重扫的结果。
+/// 增量维护的三张表必须始终等于整篇重算的结果。
 #[test]
-fn 增量定义表与整篇重扫始终一致() {
+fn 增量维护与整篇重算始终一致() {
     let mut 变了 = 0usize;
     let mut 重扫了 = 0usize;
     for seed in 1..=SEEDS {
@@ -139,8 +279,25 @@ fn 增量定义表与整篇重扫始终一致() {
             let old_truth = DocDefs::scan(&old_text);
             let len16 = old_text.chars().map(char::len_utf16).sum::<usize>();
             let (s, en, tok) = gen_edit(&mut rng, len16);
-            let out = e.edit(s, en, tok);
 
+            let out = match catch_msg(|| e.edit(s, en, tok)) {
+                Ok(o) => o,
+                Err(msg) => panic!(
+                    "编辑里 panic: {msg}\n{}",
+                    diagnose(&e, &old_text, s, en, tok, seed, step)
+                ),
+            };
+
+            // 1. 块索引 = 整篇重建
+            let fresh = BlockIndex::build(&e.doc);
+            assert_eq!(
+                index_sig(&e.index),
+                index_sig(&fresh),
+                "seed={seed} step={step} 块索引跟整篇重建对不上\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
+            );
+
+            // 2. 定义表 = 整篇重扫
             let new_truth = DocDefs::scan(e.doc.text());
             let got = sig(&e.defs);
             let want = sig(&new_truth);
@@ -160,6 +317,14 @@ fn 增量定义表与整篇重扫始终一致() {
             if out.defs_changed {
                 重扫了 += 1;
             }
+
+            // 3. 行首表：增量维护出错时会被"整表重建"自愈兜底，对账看不出来
+            //    → 直接盯自愈标志：它一触发就说明增量维护有 bug（release 里就中招了）。
+            assert!(
+                !e.doc.table_rebuilt,
+                "seed={seed} step={step} 行首表增量维护出错，靠整表重建兜底\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
+            );
 
             // 撤销 / 重做走的是同一条刷新路径，也要对得上。
             if step % 5 == 4 {
