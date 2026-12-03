@@ -431,7 +431,10 @@ impl Editor {
             let b = &self.index.blocks[caret_block];
             let bu = self.doc.byte_to_utf16(b.start_byte);
             (
-                self.doc.byte_to_utf16(caret_byte) - bu,
+                // 光标可能落在**块起点之前**（比如第一行缩进里、两个块之间的空行里）→
+                // 这时块内偏移是 0，不能算成负数（CI 上真炸过：
+                // attempt to subtract with overflow）。
+                self.doc.byte_to_utf16(caret_byte).saturating_sub(bu),
                 bu,
                 b.source(&self.doc).to_string(),
             )
@@ -634,6 +637,18 @@ mod tests {
         // UTF-16 偏移 2 = 第三个字"测"（字节 6）
         e.edit(2, 2, "X");
         assert_eq!(e.doc.text(), "中文X测试abc\n");
+    }
+
+    /// 光标落在**块起点之前**时，块内偏移不能算成负数。
+    ///
+    /// comrak 给缩进段落的 sourcepos 起点在缩进之后 → 光标停在缩进里
+    /// 就比块起点还早 → 减法下溢（CI 上真炸过：attempt to subtract with overflow）。
+    #[test]
+    fn 光标在块起点之前不崩() {
+        let mut e = Editor::new("  缩进的段落\n\n正文\n");
+        // 在第一行缩进中间插两个换行 → 光标落在新块起点之前
+        let out = e.edit(1, 1, "\n\n");
+        assert_eq!(out.caret_u16, 0, "块内偏移应为 0");
     }
 
     #[test]
