@@ -825,6 +825,20 @@ debug 构建里 `Document::replace` 末尾的"整表重建"自愈会把行首表
 刚编出来的 exe 一律不许执行（连从 GitHub 下载的 CI 产物也一样），详见坑 D29。
 Rust 侧的 A/B 微基准不受影响（`rustc` 直接编 + `-Cstrip=symbols` 能过），所以上表的数据是可信的。
 
+**2026-12-03 复查（本轮实测）**：
+
+| 项 | 实测 | 说明 |
+|---|---|---|
+| `VerifiedAndReputablePolicyState` | `1`（**On**） | SAC 仍然生效；`SmartAppControlState` 这个 WMI 属性已不再返回 |
+| 上次开机 | 2026-11-29 08:06 | 12-03 上午在「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制」里关掉的那次**还没落地** |
+| 策略 | `{0283ac0f-…}` | 事件日志 3077：*"did not meet the **Enterprise signing level** requirements"* |
+| `cargo` / `rustc` | **能跑** | rustup 装的工具链有"信誉记录"（官方渠道下载过）→ SAC 放行 |
+| 本地编译出的 exe | **一律被拦**（os error 4551） | 连 build script 这种最小产物都拦 → `cargo check --lib` 直接失败 |
+
+→ **SAC 的开关必须重启 Windows 才落地**；关掉之后本机 cargo 才能用
+（届时 `cargo test --lib`、release 构建、真窗口四套探针、`--disable-gpu` 内存 A/B 全部可做）。
+在那之前只能靠 **CI 当验证机**（本轮就是这么过的：三平台测试 + 三平台打包全绿）。
+
 > 复查（重启之后）：`SmartAppControlState` 仍是 `On`、`VerifiedAndReputablePolicyState` 仍是 `1`
 > ——Windows 安全中心里那次切换**没生效**。`cargo check --lib` 依旧死在 build script 上
 > （os error 4551「应用程序控制策略已阻止此文件」）→ 本机仍然编不出、跑不了任何自编 exe。
