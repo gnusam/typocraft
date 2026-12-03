@@ -319,7 +319,7 @@ impl Editor {
         let delta = inserted.len() as isize - removed.len() as isize;
         let defs_changed = self.refresh_defs(start, end, delta, inserted.len(), &before);
         let new_end = start + inserted.len();
-        let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta, new_end);
+        let (win_from, win_old_len, win_new_len) = self.reindex(bs, bend, delta, start, new_end);
         // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
         let u16_delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
         self.out(
@@ -353,11 +353,14 @@ impl Editor {
     ///
     /// `edit_new_end` 是这次编辑在**新**文本里的终点。块内容不含行尾换行，
     /// 窗口必须盖住真实被改的字节，并且先和文档长度比过再切片。
+    ///
+    /// `edit_start` 是编辑起点（字节，新旧坐标相同）。
     fn reindex(
         &mut self,
         bs: usize,
         bend: usize,
         delta: isize,
+        edit_start: usize,
         edit_new_end: usize,
     ) -> (usize, usize, usize) {
         let n = self.index.len();
@@ -367,7 +370,10 @@ impl Editor {
         }
         let win_from = bs.saturating_sub(2);
         let win_to = (bend + 2).min(n - 1);
-        let win_start = self.index.blocks[win_from].start_byte;
+        // 窗口起点**不能落在编辑之后**：编辑可能就在第一个块之前（开头那段文字
+        // 不属于任何块）→ `blocks_around` 返回的第 0 块起点反而在编辑后面 →
+        // 用旧坐标去切新文本就切到了多字节字符中间 → panic。
+        let win_start = self.index.blocks[win_from].start_byte.min(edit_start);
         let win_end_old = self.index.blocks[win_to].end_byte;
         let doc_len = self.doc.len();
         let mut end = win_end_old as isize + delta;
@@ -978,6 +984,23 @@ mod tests {
         for b in &e.index.blocks {
             assert_eq!(&e.doc.text()[b.start_byte..b.end_byte], b.source(&e.doc));
         }
+    }
+
+    /// 编辑落在**第一个块之前**的空隙里 → 窗口起点不能直接用旧坐标的块起点。
+    ///
+    /// 踩过的坑：文档以空行开头时第一个块从后面才开始；编辑在它前面 →
+    /// `blocks_around` 返回的第 0 块起点反而在编辑**之后** → 拿旧坐标去切新文本
+    /// 就切到了多字节字符中间 → panic（CI 上真炸过：start byte index 60 is not
+    /// a char boundary）。
+    #[test]
+    fn 编辑落在第一个块之前不崩() {
+        let mut e = Editor::new("\n\n# 标题\n\n正文\n");
+        e.edit(0, 0, "😀");
+        matches_rebuild(&e);
+        e.undo().unwrap();
+        matches_rebuild(&e);
+        e.redo().unwrap();
+        matches_rebuild(&e);
     }
 
     #[test]
