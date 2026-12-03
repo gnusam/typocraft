@@ -10,7 +10,7 @@
 
 use serde::Serialize;
 
-use super::blocks::{meta_of, parse_slice_with_state, Block, BlockIndex, BlockMeta};
+use super::blocks::{meta_of, parse_slice_with_state, Block, BlockIndex, BlockKind, BlockMeta};
 use super::defs::{line_kind, parse_def_line, DocDefs, LineKind};
 use super::model::Document;
 use super::render::render_block;
@@ -77,6 +77,21 @@ thread_local! {
 fn end_of_blank_line(text: &str, from: usize) -> usize {
     match text[from..].find("\n\n") {
         Some(i) => from + i + 2,
+        None => text.len(),
+    }
+}
+
+/// 从 `from` 起找下一个换行，返回它**之后**的位置；没有就返回文本长度。
+///
+/// 窗口右端必须落在**行尾**（含换行）：切在行尾换行**之前** → 同一段文字
+/// 在窗口里和在整篇里解析得不一样 —— comrak 扫 `<…>` 目标时要求目标后面
+/// **还有内容**（行尾换行就算，`manual_scan_link_url` 末尾的 `i >= len` 就返回
+/// None）→ 空目标 `<>` 正好卡在窗口末尾时**不是**定义 → 增量把它当段落、
+/// 整篇把它当定义 → 块类型对不上（CI 上真炸过：增量 `(Paragraph,46,46)` /
+/// 重建 `(RefDef,46,46)`）。
+fn end_of_line(text: &str, from: usize) -> usize {
+    match text[from..].find('\n') {
+        Some(i) => from + i + 1,
         None => text.len(),
     }
 }
@@ -421,6 +436,15 @@ impl Editor {
         // （CI 上真炸过：增量 (List, 11, 11, …) / 重建 (List, 11, 13, …)）。
         let win_start_line = self.doc.line_of_byte(win_start);
         let mut win_end = end as usize;
+        // 窗口右端要落在**行尾**（含换行）—— 见 `end_of_line` 的注释。
+        // 判据：右端**前一个字节不是换行** → 它停在行内容末尾（或行中间）
+        // → 把这一行剩下的部分（含行尾换行）包进来。
+        if win_end > win_start
+            && win_end < doc_len
+            && self.doc.text().as_bytes()[win_end - 1] != b'\n'
+        {
+            win_end = end_of_line(self.doc.text(), win_end);
+        }
         let mut rel: Vec<Block> = Vec::new();
         let mut cut = false;
         #[cfg(test)]
@@ -814,6 +838,32 @@ mod tests {
             .map(|b| (b.start_byte, b.end_byte))
             .collect();
         assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
+    /// 窗口右端切在行尾换行**之前** → 同一段文字在窗口里和在整篇里解析得不一样。
+    ///
+    /// comrak 扫 `<…>` 目标时要求目标后面**还有内容**（行尾换行就算）→
+    /// 空目标 `<>` 正好卡在窗口末尾时就不是定义了 → 增量把它当段落、
+    /// 整篇把它当定义 → 块类型对不上（CI 上差分 fuzz 真炸过：
+    /// 增量 `(Paragraph,46,46)` / 重建 `(RefDef,46,46)`）。
+    #[test]
+    fn 窗口右端要含行尾换行() {
+        let mut e = Editor::new("A段落\n\nX段落\n\n[g]: <>\n\nB段落\n");
+        // 在第一段里插一个字 → 窗口右端正好落在 "[g]: <>" 的内容末尾（换行之前）
+        e.edit(0, 0, "X");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line))
+            .collect();
+        assert_eq!(got, want, "块类型/行区间跟整篇重建对不上");
     }
 
     /// 围栏被改坏 → 代码块一路吃到文末 → 窗口右端必须跟着扩过去。
