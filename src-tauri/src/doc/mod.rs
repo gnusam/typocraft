@@ -5,6 +5,10 @@ pub mod highlight;
 pub mod model;
 pub mod render;
 
+/// 增量定义表 vs 整篇重扫的差分 fuzz（只在测试里编译）。
+#[cfg(test)]
+mod edit_fuzz;
+
 use comrak::Options;
 
 /// comrak 的**唯一**配置来源：解析（建块索引）与渲染必须用同一份，
