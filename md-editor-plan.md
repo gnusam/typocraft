@@ -1025,7 +1025,9 @@ debug 的"整表重建"自愈会盖住行首表错误 → 原来 CI 只跑 debug
 | `cargo test --lib`（debug） | **165 通过**（含 fuzz 与窗口对账） |
 | release 差分 fuzz | **2048 种子 × 200 步（40.96 万次编辑）通过**；此前 seed=1033 的病理写法已修 |
 | debug 真窗口 `?selftest=1` | **18/18 通过**；T7 按键→上屏 **中位 3.2–3.5 ms / P95 5.9–6.2 ms** |
-| debug 真窗口 `?verify=1` | **3/3 通过**：滚动 16.7 ms、A 级跳动 349 px（本夹具含 mermaid）；滚动中输入中位 **6.8–9.9 ms** |
+| release 真窗口 `?selftest=1` | **18/18 通过**；T7 **中位 2.4 ms / P95 9.0 ms** |
+| release 真窗口 `?verify=1` | **3/3 通过**：滚动 16.7 ms、A 级跳动 349 px（本夹具含 mermaid）；滚动中输入中位 **8.9 ms / P95 13.5 ms** |
+| debug 真窗口 `?verify=1` | **3/3 通过**：滚动中输入中位 **6.8–9.9 ms** |
 | M11 审计复现 | **8/8 通过**（全选粘贴/连打两键/源码连打/新建直接输入/+ 新建/快速切标签） |
 | 模式/设置/源码/更多 | 手动走查通过：模式持久化、设置即时生效、源码模式回到首行、更多菜单可开合 |
 | 原型并排 | `.oil-ui/ui-directions/shots/impl/` 下 `minimal` / `detailed-settings` / `detailed-dark` / `source` 截图；与 `shots/merged/` 原型并排核对 |
