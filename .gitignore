@@ -32,3 +32,6 @@ docs/RELEASE.md
 docs/ponytail-audit.md
 md-bench/
 .oil-ui/
+
+# 本地下载的多端安装包（发布产物不重复进仓库）
+release-assets/
