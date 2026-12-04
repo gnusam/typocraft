@@ -479,7 +479,7 @@ markdown 相对路径
 | 格式 | 实现 | 边界 |
 |---|---|---|
 | **HTML** | Rust 出**自包含** HTML（内联 CSS、去掉 `data-src`/`data-sourcepos`） | 图片仍用相对路径 → 导出到文档旁边才看得到图（有意的：自包含指样式，不含二进制） |
-| **PDF** | 隐藏 iframe + `print()` | 走系统打印（浏览器没有"直接存 PDF"的 API，Typora 也这样） |
+| **PDF** | Windows：WebView2 `ICoreWebView2_7::PrintToPdf` **直接写盘**；前端先摆打印舞台 | 不弹系统打印框；A4、无页眉页脚。非 Windows 暂不支持（返回明确错误） |
 | **PNG** | 临时把**全部**块摆到一个"导出台"上 → html2canvas | 导出台是**普通流**（虚拟滚动的块是绝对定位的，容器高度为 0 → 直接截是空画布） |
 
 ---
@@ -991,6 +991,15 @@ DOM 两种摆法。分组为外观/编辑器/图片与文件/导出/高级，主
 漏了这个选择器，去掉 `hidden` 后它只是 body 末尾的无定位 div，而 body 是
 `overflow:hidden`，于是点导出完全没反应（导出命令本身没坏）。补 CSS 后
 真窗口验证过 HTML/PNG 落盘。
+
+**直接 PDF**：前端 `exportPdfDirect()` 把全部块放进 `#content` 里的
+`#print-root`，切浅色主题并设 `html[data-printing='1']`；`@media print`
+隐藏全部 chrome、只留打印舞台，A4 分页。Rust `export_pdf_file` 用
+`ICoreWebView2_7::PrintToPdf`（A4、0.55in 边距、打印背景、无页眉页脚）写入
+文档同目录的 `.pdf`（重名自动 `(1)`；未保存文档进 `文档/MarkEditor/`）。
+`PrintToPdf` 的回调可能回 UI 线程，Rust 侧用 channel 等结果，不能在
+`with_webview` 闭包里同步阻塞。fixture 实测 4 页 / 314 KB，公式、Mermaid、
+表格、图片都在。
 
 **和原型的差异**：详细模式设置停靠默认收起（点齿轮展开）；导出组没做
 「导出时带上主题样式」这种假开关；自动保存默认仍是关闭。
