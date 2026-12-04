@@ -492,15 +492,37 @@ impl Editor {
         }
         // 起点一定在编辑之前（`blocks_around` 保证）→ 编辑前面的字节没动 → 旧坐标仍有效。
         //
-        // 窗口左端**多带两块**当上下文：单独解析这一段，结果可能和整篇不一样。
+        // 窗口左端**多带三块**当上下文：单独解析这一段，结果可能和整篇不一样。
         // comrak 有个怪癖：处理完定义行会留一个**空段落** → 下一行的
         // **空列表项**就不能打断段落（CommonMark 规则）→ 同样的 `- ` 行，
         // 窗口里是 List、整篇里是 Paragraph（CI 上真炸过）。
         // 只带一块还不够：空段落 + 空列表项的组合要看**两块之前**的状态
         // （fuzz 真炸过：`" *"` 在窗口里判成 Paragraph、整篇里判成 List）。
-        // 带上前面两块 → 上下文一致 → 结果必然一致；不一致就整篇重算（见下）。
-        let ctx_from = win_from.saturating_sub(2);
+        // 带两块还不够：编辑会让**窗口前面那个块**长进窗口里（列表的续行把
+        // 中间几行定义吞掉 → 整篇里是 `List(9,18)`，窗口从第 11 行切起就看不到
+        // 列表起点 → 那些行仍是顶层定义；本地 release fuzz 真炸过：seed=3370 step=16）。
+        // 带上前面三块 → 那块也在窗口里 → 解析结果跟旧索引对不上就整篇重算（见下）。
+        let ctx_from = win_from.saturating_sub(3);
         let win_start = line_start_of(self.doc.text(), self.index.blocks[ctx_from].start_byte);
+        // 窗口左端前面还有**没被任何块盖住**的非空白文字 → 整篇重算。
+        //
+        // 那是被 comrak 吃掉、我们扫描器没认出来的定义行（`[b]:` 空目标后面紧跟正文
+        // 时 comrak 会跨行消费）。窗口看不到它 → 复现不出 comrak"消费完定义留一个
+        // 空段落"的状态 → 后面那行的块类型会判错（本地 release fuzz 真炸过：
+        // seed=1033 step=3，增量 `(CodeBlock,3,3)` / 重建 `(Paragraph,3,3)`）。
+        //
+        // 正常定义行会被扫描器认出来、收进 `RefDef` 块（盖住了）→ 这条只在
+        // "扫描器模型跟 comrak 有分歧"的写法上触发，代价是一次整篇重算。
+        let gap_from = if ctx_from == 0 {
+            0
+        } else {
+            self.index.blocks[ctx_from - 1].end_byte
+        };
+        if !self.doc.text()[gap_from..win_start].trim().is_empty() {
+            let old_len = n;
+            self.index = BlockIndex::build(&self.doc);
+            return (0, old_len, self.index.len());
+        }
         let win_end_old = self.index.blocks[win_to].end_byte;
         let doc_len = self.doc.len();
         let mut end = win_end_old as isize + delta;
@@ -1622,6 +1644,36 @@ mod tests {
             .collect();
         assert_eq!(got, want, "块索引跟整篇重建对不上");
     }
+
+    /// 窗口左端前面有**没被任何块盖住**的文字（comrak 跨行吃掉的定义行）→ 整篇重算。
+    ///
+    /// `[b]:` 空目标后面紧跟正文时 comrak 会跨行消费它，我们扫描器认不出来 →
+    /// 这两行不属于任何块 → 窗口从第 3 行行首切起就看不到它们 → 复现不出
+    /// comrak"消费完定义留一个空段落"的状态 → 第 3 行（4 空格缩进）在窗口里是
+    /// 缩进代码块、整篇里是段落（缩进代码不能打断段落）。
+    /// fuzz 原始现场（seed=1033 step=3，本地 release 2048 种子级）。
+    #[test]
+    fn 窗口左端前面有被吃掉的定义行时要整篇重算() {
+        let doc = "[b]:\n段落文本。\n    c]: http://example.com/c\n~~~\n代码\n~~~\n后文\n";
+        let mut e = Editor::new(doc);
+        // 在第 3 行里插一个冒号（fuzz 里就是这一下让 comrak 的跨行消费变了）
+        let at = utf16_len("[b]:\n段落文本。\n    c]: http://example") as u32;
+        e.edit(at, at, ":");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
     /// 改脚注引用里的字符 → 脚注编号是**文档级**的 → 要重扫。
     #[test]
     fn 改脚注引用要重扫() {
