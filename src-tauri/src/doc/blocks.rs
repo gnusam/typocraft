@@ -89,6 +89,8 @@ pub struct BlockMeta {
     pub chars: u32,
     /// 块起点的**全局** UTF-16 偏移。前端把块内偏移换算成全局偏移靠它。
     pub u16_start: u32,
+    /// 块起始行号（1-based）。上下文栏显示“第 N 行”用。
+    pub start_line: u32,
 }
 
 /// 整篇文档的块索引。
@@ -301,6 +303,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         lines,
         chars: b.source(doc).chars().count() as u32,
         u16_start: doc.byte_to_utf16(b.start_byte) as u32,
+        start_line: b.start_line as u32,
     }
 }
 

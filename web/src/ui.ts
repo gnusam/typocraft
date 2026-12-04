@@ -27,10 +27,10 @@ export function renderTabs(
     const el = document.createElement('div')
     el.className = 'tab' + (t.id === curId ? ' cur' : '')
     el.dataset.tab = t.id
+    el.title = t.title + (t.dirty ? ' · 有未保存的修改' : '')
     const name = document.createElement('span')
     name.className = 'tab-name'
-    name.textContent = (t.dirty ? '● ' : '') + t.title
-    name.onclick = () => onSelect(t.id)
+    name.textContent = t.title
     const x = document.createElement('span')
     x.className = 'tab-x'
     x.textContent = '×'
@@ -39,7 +39,14 @@ export function renderTabs(
       e.stopPropagation()
       onClose(t.id)
     }
+    el.onclick = () => onSelect(t.id)
     el.appendChild(name)
+    if (t.dirty) {
+      const dot = document.createElement('span')
+      dot.className = 'tab-dot'
+      dot.title = '有未保存的修改'
+      el.appendChild(dot)
+    }
     el.appendChild(x)
     host.appendChild(el)
   }
@@ -211,30 +218,51 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   }
 }
 
-/** 大纲面板（侧栏）。 */
+/** 大纲面板（详细模式左侧栏）。 */
 export function createOutlinePanel(onPick: (block: number) => void) {
   const el = document.createElement('aside')
   el.id = 'outline-panel'
   el.hidden = true
   const title = document.createElement('div')
   title.className = 'panel-title'
-  title.textContent = '大纲'
+  const label = document.createElement('span')
+  label.textContent = '大纲'
+  const count = document.createElement('span')
+  count.className = 'outline-count'
+  count.textContent = ''
+  title.appendChild(label)
+  title.appendChild(count)
   const list = document.createElement('div')
   list.className = 'outline-list'
   el.appendChild(title)
   el.appendChild(list)
+  const rows: { block: number; el: HTMLElement }[] = []
 
   return {
     el,
     toggle(): void {
       el.hidden = !el.hidden
     },
+    setOpen(open: boolean): void {
+      el.hidden = !open
+    },
     get visible(): boolean {
       return !el.hidden
+    },
+    /** 高亮当前块之前最近的一级标题。 */
+    setCurrent(block: number): void {
+      let cur = -1
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].block <= block) cur = i
+        else break
+      }
+      rows.forEach((r, i) => r.el.classList.toggle('cur', i === cur))
     },
     /** 填大纲：每项 {level, text, block}。 */
     setItems(items: { level: number; text: string; block: number }[]): void {
       list.textContent = ''
+      rows.length = 0
+      count.textContent = items.length ? `${items.length} 项` : ''
       if (items.length === 0) {
         const empty = document.createElement('div')
         empty.className = 'panel-empty'
@@ -245,10 +273,13 @@ export function createOutlinePanel(onPick: (block: number) => void) {
       for (const it of items) {
         const row = document.createElement('div')
         row.className = 'outline-row'
-        row.style.paddingLeft = `${8 + (it.level - 1) * 14}px`
+        row.dataset.level = String(Math.max(1, Math.min(6, it.level)))
+        row.dataset.block = String(it.block)
         row.textContent = it.text
+        row.title = it.text
         row.onclick = () => onPick(it.block)
         list.appendChild(row)
+        rows.push({ block: it.block, el: row })
       }
     },
   }
@@ -269,134 +300,398 @@ export type Settings = {
   recent: string[]
 }
 
-/** 设置面板。 */
-export function createSettingsPanel(
-  onSave: (s: Settings) => void,
-  onOpenRecent: (index: number) => void,
-) {
+/** 窗口模式：极简只留顶栏与多标签；详细展开上下文栏、大纲、设置停靠与状态栏。 */
+export type WindowMode = 'minimal' | 'detailed'
+
+/** 前端本地偏好（不进 Rust Settings；存在 localStorage，换机器不迁移）。 */
+export type SettingsPrefs = {
+  mode: WindowMode
+  colWidth: number
+  spellcheck: boolean
+  autoUpload: boolean
+  showOutline: boolean
+  /** 快速导出（更多菜单）用的默认格式。 */
+  exportFormat: 'html' | 'pdf' | 'png'
+}
+
+/** 设置面板的回调。 */
+export type SettingsPanelHandlers = {
+  onSave: (s: Settings) => void
+  onOpenRecent: (index: number) => void
+  getPrefs: () => SettingsPrefs
+  onPrefsChange: (p: SettingsPrefs) => void
+  /** 点主题卡时即时预览（取消/关闭时不回滚，保持“立即生效”）。 */
+  onThemePreview: (theme: string) => void
+  /** 点字号分段时即时预览（需要虚拟滚动器重新校准）。 */
+  onFontPreview: (px: number) => void
+  /** 「导出」组里打开导出面板。 */
+  onOpenExport: () => void
+}
+
+/** 设置面板：详细模式是右侧停靠栏，极简模式是浮层。 */
+export function createSettingsPanel(h: SettingsPanelHandlers) {
   const el = document.createElement('div')
   el.id = 'settings-panel'
   el.hidden = true
-  const box = document.createElement('div')
-  box.className = 'settings-box'
-  const title = document.createElement('div')
-  title.className = 'panel-title'
+
+  const head = document.createElement('div')
+  head.className = 'settings-head'
+  const headText = document.createElement('div')
+  const title = document.createElement('h3')
   title.textContent = '设置'
+  const sub = document.createElement('p')
+  sub.className = 'sub'
+  sub.textContent = '改动立即生效，保存在本机'
+  headText.appendChild(title)
+  headText.appendChild(sub)
+  const closeBtn = document.createElement('button')
+  closeBtn.className = 'settings-close'
+  closeBtn.type = 'button'
+  closeBtn.textContent = '×'
+  closeBtn.title = '收起设置 (Esc)'
+  closeBtn.onclick = () => (el.hidden = true)
+  head.appendChild(headText)
+  head.appendChild(closeBtn)
 
-  const fields: HTMLInputElement[] = []
-  const mk = (label: string, value: string, type = 'text') => {
-    const row = document.createElement('label')
-    row.className = 'settings-row'
-    const l = document.createElement('span')
-    l.textContent = label
-    const i = document.createElement('input')
-    i.type = type
-    i.value = value
-    fields.push(i)
-    row.appendChild(l)
-    row.appendChild(i)
-    box.appendChild(row)
-    return i
-  }
+  const body = document.createElement('div')
+  body.className = 'settings-body'
 
-  const themeSel = document.createElement('select')
-  const themeRow = document.createElement('label')
-  themeRow.className = 'settings-row'
-  const themeLabel = document.createElement('span')
-  themeLabel.textContent = '主题'
-  for (const [v, t] of [
+  // ---- 外观 ----
+  const gAppearance = group('外观')
+  const cards = document.createElement('div')
+  cards.className = 'theme-cards'
+  let theme = 'light'
+  const themeCards: { value: string; el: HTMLButtonElement }[] = []
+  for (const [value, label] of [
     ['light', '浅色'],
     ['dark', '深色'],
     ['auto', '跟随系统'],
   ]) {
-    const o = document.createElement('option')
-    o.value = v
-    o.textContent = t
-    themeSel.appendChild(o)
+    const card = document.createElement('button')
+    card.type = 'button'
+    card.className = 'theme-card'
+    card.dataset.theme = value
+    const prev = document.createElement('span')
+    prev.className = 'prev'
+    for (let i = 0; i < 3; i++) prev.appendChild(document.createElement('i'))
+    const cap = document.createElement('span')
+    cap.className = 'cap'
+    cap.textContent = label
+    card.appendChild(prev)
+    card.appendChild(cap)
+    card.onclick = () => {
+      theme = value
+      paintTheme()
+      h.onThemePreview(value)
+    }
+    cards.appendChild(card)
+    themeCards.push({ value, el: card })
   }
-  themeRow.appendChild(themeLabel)
-  themeRow.appendChild(themeSel)
-  box.appendChild(themeRow)
+  gAppearance.appendChild(cards)
 
-  const fontInput = mk('字号（px，0 = 默认）', '0', 'number')
-  const imgFolder = mk('图片目录（相对文档，空 = 默认）', '')
-  const autosave = mk('自动保存间隔（秒，0 = 关）', '0', 'number')
-  const s3Endpoint = mk('S3 预签名服务地址', '')
-  const s3Bucket = mk('S3 bucket', '')
-  const s3Region = mk('S3 region', '')
-  const s3Public = mk('公开访问 URL 前缀', '')
+  let fontSize = 0
+  const fontSeg = document.createElement('span')
+  fontSeg.className = 'settings-seg'
+  const fontHint = document.createElement('span')
+  fontHint.className = 'hint'
+  fontHint.textContent = '16.5px · 行高 1.8'
+  const fontButtons: { value: number; el: HTMLButtonElement }[] = []
+  for (const [value, label] of [
+    [15, '小'],
+    [16.5, '标准'],
+    [18, '大'],
+  ] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.font = String(value)
+    b.textContent = label
+    b.onclick = () => {
+      fontSize = value
+      paintFont()
+      h.onFontPreview(value)
+    }
+    fontSeg.appendChild(b)
+    fontButtons.push({ value, el: b })
+  }
+  gAppearance.appendChild(
+    rowEl('正文字号', fontHint, fontSeg),
+  )
 
+  const colWidth = document.createElement('select')
+  for (const w of [680, 744, 820]) {
+    const o = document.createElement('option')
+    o.value = String(w)
+    o.textContent = `${w}px`
+    colWidth.appendChild(o)
+  }
+  colWidth.onchange = () => {
+    prefs.colWidth = Number(colWidth.value)
+    h.onPrefsChange(prefs)
+  }
+  body.appendChild(gAppearance)
+
+  // ---- 编辑器 ----
+  const gEditor = group('编辑器')
+  const modeSel = document.createElement('select')
+  for (const [value, label] of [
+    ['minimal', '极简模式'],
+    ['detailed', '详细模式'],
+  ]) {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = label
+    modeSel.appendChild(o)
+  }
+  modeSel.onchange = () => {
+    prefs.mode = modeSel.value === 'minimal' ? 'minimal' : 'detailed'
+    h.onPrefsChange(prefs)
+  }
+  const modeHint = document.createElement('span')
+  modeHint.className = 'hint'
+  modeHint.textContent = '极简模式 / 详细模式'
+  gEditor.appendChild(rowEl('窗口模式', modeHint, modeSel))
+  gEditor.appendChild(rowEl('版心宽度', null, colWidth))
+
+  const autosave = document.createElement('select')
+  for (const secs of [0, 10, 30, 60]) {
+    const o = document.createElement('option')
+    o.value = String(secs)
+    o.textContent = secs === 0 ? '关闭' : `${secs} 秒`
+    autosave.appendChild(o)
+  }
+  gEditor.appendChild(rowEl('自动保存', hintEl('停止输入后触发'), autosave))
+
+  const spell = switchEl(() => prefs.spellcheck, (v) => {
+    prefs.spellcheck = v
+    h.onPrefsChange(prefs)
+  })
+  gEditor.appendChild(rowEl('拼写检查', hintEl('代理输入框的浏览器拼写检查'), spell))
+  body.appendChild(gEditor)
+
+  // ---- 图片与文件 ----
+  const gFiles = group('图片与文件')
+  const imgFolder = document.createElement('input')
+  imgFolder.type = 'text'
+  imgFolder.placeholder = './assets'
+  imgFolder.className = 'settings-input'
+  gFiles.appendChild(rowEl('图片保存位置', hintEl('相对文档目录，空 = 默认'), imgFolder))
+
+  const autoUpload = switchEl(() => prefs.autoUpload, (v) => {
+    prefs.autoUpload = v
+    h.onPrefsChange(prefs)
+  })
+  gFiles.appendChild(rowEl('粘贴图片时自动上传', hintEl('配置 S3 后生效'), autoUpload))
+  body.appendChild(gFiles)
+
+  // ---- 导出 ----
+  const gExport = group('导出')
+  const exportSel = document.createElement('select')
+  for (const [value, label] of [
+    ['html', 'HTML'],
+    ['pdf', 'PDF'],
+    ['png', 'PNG'],
+  ]) {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = label
+    exportSel.appendChild(o)
+  }
+  exportSel.onchange = () => {
+    prefs.exportFormat = exportSel.value as SettingsPrefs['exportFormat']
+    h.onPrefsChange(prefs)
+  }
+  gExport.appendChild(rowEl('默认格式', hintEl('更多菜单里的快速导出'), exportSel))
+  const exportBtn = document.createElement('button')
+  exportBtn.type = 'button'
+  exportBtn.className = 'settings-reset'
+  exportBtn.textContent = '打开导出面板…'
+  exportBtn.onclick = () => h.onOpenExport()
+  gExport.appendChild(rowEl('导出文档', null, exportBtn))
+  body.appendChild(gExport)
+
+  // ---- 高级：S3 + 最近打开 ----
+  const advanced = document.createElement('details')
+  advanced.className = 'settings-advanced'
+  const summary = document.createElement('summary')
+  summary.textContent = '高级：S3 上传与最近打开'
+  advanced.appendChild(summary)
+
+  const s3 = {
+    endpoint: mkInput('S3 预签名服务地址', ''),
+    bucket: mkInput('S3 bucket', ''),
+    region: mkInput('S3 region', ''),
+    public_base: mkInput('公开访问 URL 前缀', ''),
+  }
+  for (const k of Object.keys(s3) as (keyof typeof s3)[]) {
+    advanced.appendChild(rowEl(s3[k].label, null, s3[k].input))
+  }
+  const recentTitle = document.createElement('p')
+  recentTitle.className = 'settings-group-label'
+  recentTitle.textContent = '最近打开'
+  advanced.appendChild(recentTitle)
   const recentBox = document.createElement('div')
   recentBox.className = 'settings-recent'
+  advanced.appendChild(recentBox)
+  body.appendChild(advanced)
 
-  const saveBtn = document.createElement('button')
-  saveBtn.textContent = '保存'
-  saveBtn.className = 'settings-save'
-  const closeBtn = document.createElement('button')
-  closeBtn.textContent = '关闭'
-  closeBtn.className = 'settings-close'
-  closeBtn.onclick = () => el.hidden = true
-
-  box.appendChild(title)
-  box.appendChild(themeRow)
-  // 输入框**已经在** mk() 里连同它的行加进 box 了 —— 这里再 append 一次
-  // 会把输入框从行里**拽出来**（行里只剩标签），布局就散了。
-  const recentTitle = document.createElement('div')
-  recentTitle.className = 'settings-sub'
-  recentTitle.textContent = '最近打开'
-  box.appendChild(recentTitle)
-  box.appendChild(recentBox)
+  // ---- 底部 ----
+  const foot = document.createElement('div')
+  foot.className = 'settings-foot'
+  const note = document.createElement('span')
+  note.className = 'note'
+  note.textContent = '偏好保存在本机'
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
+  const resetBtn = document.createElement('button')
+  resetBtn.type = 'button'
+  resetBtn.className = 'settings-reset'
+  resetBtn.textContent = '重置'
+  resetBtn.onclick = () => reset()
+  const saveBtn = document.createElement('button')
+  saveBtn.type = 'button'
+  saveBtn.className = 'settings-save'
+  saveBtn.textContent = '完成'
+  saveBtn.onclick = () => h.onSave(collect())
+  actions.appendChild(resetBtn)
   actions.appendChild(saveBtn)
-  actions.appendChild(closeBtn)
-  box.appendChild(actions)
-  el.appendChild(box)
+  foot.appendChild(note)
+  foot.appendChild(actions)
 
-  el.onclick = (e) => {
-    if (e.target === el) el.hidden = true
+  el.appendChild(head)
+  el.appendChild(body)
+  el.appendChild(foot)
+
+  let prefs: SettingsPrefs = { ...h.getPrefs() }
+  let recent: string[] = []
+
+  function group(labelText: string): HTMLElement {
+    const g = document.createElement('section')
+    g.className = 'settings-group'
+    const l = document.createElement('p')
+    l.className = 'settings-group-label'
+    l.textContent = labelText
+    g.appendChild(l)
+    return g
   }
 
-  /** 收集面板上的值。 */
+  function hintEl(text: string): HTMLElement {
+    const s = document.createElement('span')
+    s.className = 'hint'
+    s.textContent = text
+    return s
+  }
+
+  function rowEl(labelText: string, hint: HTMLElement | null, control: HTMLElement): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'settings-row'
+    const label = document.createElement('span')
+    label.textContent = labelText
+    if (hint) label.appendChild(hint)
+    row.appendChild(label)
+    row.appendChild(control)
+    return row
+  }
+
+  function mkInput(labelText: string, value: string) {
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.value = value
+    input.className = 'settings-input'
+    return { label: labelText, input }
+  }
+
+  function switchEl(get: () => boolean, set: (v: boolean) => void): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'switch'
+    b.setAttribute('role', 'switch')
+    b.onclick = () => {
+      const next = !get()
+      set(next)
+      paintSwitch(b, next)
+    }
+    return b
+  }
+
+  function paintTheme(): void {
+    for (const c of themeCards) c.el.classList.toggle('on', c.value === theme)
+  }
+
+  function paintFont(): void {
+    for (const b of fontButtons) b.el.classList.toggle('on', b.value === fontSize)
+    fontHint.textContent = `${fontSize}px · 行高 1.8`
+  }
+
+  function paintSwitch(b: HTMLButtonElement, on: boolean): void {
+    b.classList.toggle('on', on)
+    b.setAttribute('aria-checked', on ? 'true' : 'false')
+  }
+
+  function paintPrefs(): void {
+    modeSel.value = prefs.mode
+    colWidth.value = String(prefs.colWidth)
+    paintSwitch(spell, prefs.spellcheck)
+    paintSwitch(autoUpload, prefs.autoUpload)
+    exportSel.value = prefs.exportFormat
+  }
+
+  function reset(): void {
+    theme = 'light'
+    fontSize = 16.5
+    prefs = { mode: 'detailed', colWidth: 744, spellcheck: false, autoUpload: true, showOutline: true, exportFormat: 'html' }
+    imgFolder.value = ''
+    autosave.value = '0'
+    s3.endpoint.input.value = ''
+    s3.bucket.input.value = ''
+    s3.region.input.value = ''
+    s3.public_base.input.value = ''
+    paintTheme()
+    paintFont()
+    paintPrefs()
+    h.onThemePreview(theme)
+    h.onFontPreview(fontSize)
+    h.onPrefsChange(prefs)
+  }
+
   function collect(): Settings {
     return {
-      theme: themeSel.value,
-      font_size: Number(fontInput.value) || 0,
-      image_folder: imgFolder.value,
+      theme,
+      font_size: fontSize,
+      image_folder: imgFolder.value.trim(),
       autosave_secs: Number(autosave.value) || 0,
       s3: {
-        endpoint: s3Endpoint.value.trim(),
-        bucket: s3Bucket.value.trim(),
-        region: s3Region.value.trim(),
-        public_base: s3Public.value.trim(),
+        endpoint: s3.endpoint.input.value.trim(),
+        bucket: s3.bucket.input.value.trim(),
+        region: s3.region.input.value.trim(),
+        public_base: s3.public_base.input.value.trim(),
       },
       recent: [],
     }
   }
-  // 「保存」按钮必须真的调 onSave —— 少了这一句，面板改了等于没改。
-  saveBtn.onclick = () => onSave(collect())
 
   return {
     el,
     show(s: Settings): void {
-      themeSel.value = s.theme || 'light'
-      const inputs = [fontInput, imgFolder, autosave, s3Endpoint, s3Bucket, s3Region, s3Public]
-      const values = [
-        String(s.font_size ?? 0),
-        s.image_folder ?? '',
-        String(s.autosave_secs ?? 0),
-        s.s3?.endpoint ?? '',
-        s.s3?.bucket ?? '',
-        s.s3?.region ?? '',
-        s.s3?.public_base ?? '',
-      ]
-      inputs.forEach((i, k) => (i.value = values[k]))
+      theme = s.theme || 'light'
+      fontSize = s.font_size > 0 ? s.font_size : 16.5
+      prefs = { ...h.getPrefs() }
+      imgFolder.value = s.image_folder ?? ''
+      autosave.value = String(s.autosave_secs ?? 0)
+      s3.endpoint.input.value = s.s3?.endpoint ?? ''
+      s3.bucket.input.value = s.s3?.bucket ?? ''
+      s3.region.input.value = s.s3?.region ?? ''
+      s3.public_base.input.value = s.s3?.public_base ?? ''
+      paintTheme()
+      paintFont()
+      paintPrefs()
+      recent = s.recent ?? []
       recentBox.textContent = ''
-      ;(s.recent ?? []).forEach((p, index) => {
+      recent.forEach((p, index) => {
         const row = document.createElement('div')
         row.className = 'settings-recent-row'
         row.textContent = p
-        row.onclick = () => onOpenRecent(index)
+        row.title = p
+        row.onclick = () => h.onOpenRecent(index)
         recentBox.appendChild(row)
       })
       el.hidden = false

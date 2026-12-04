@@ -36,7 +36,9 @@ import {
   createUploadPanel,
   renderTabs,
   type Settings,
+  type SettingsPrefs,
   type TabInfo,
+  type WindowMode,
 } from './ui'
 
 type DocMeta = {
@@ -107,6 +109,10 @@ type Tab = {
   whole: boolean
   /** 后台标签上还没写进块对象的 UTF-16 平移。当前标签的平移在虚拟滚动器里。 */
   u16: U16Adjust
+  /** 上次成功落盘的时间（ms）；未命名的新文档为 0。 */
+  savedAt: number
+  /** 打开时的字节数（状态栏 KB 用；编辑后不实时重算）。 */
+  byteLen: number
 }
 
 const scroller = document.querySelector<HTMLElement>('#scroller')!
@@ -227,6 +233,58 @@ let settings: Settings = {
   recent: [],
 }
 
+// --- 前端本地偏好（窗口模式 / 版心 / 拼写 / 粘贴上传 / 大纲）-------------
+const PREF = {
+  mode: 'md-window-mode',
+  col: 'md-col-width',
+  spell: 'md-spellcheck',
+  upload: 'md-paste-upload',
+  outline: 'md-show-outline',
+  export: 'md-export-format',
+}
+
+function loadPrefs(): SettingsPrefs {
+  const read = (k: string): string | null => {
+    try {
+      return localStorage.getItem(k)
+    } catch {
+      return null
+    }
+  }
+  const mode = read(PREF.mode)
+  const col = Number(read(PREF.col))
+  return {
+    mode: mode === 'minimal' || mode === 'detailed' ? mode : 'detailed',
+    colWidth: col === 680 || col === 744 || col === 820 ? col : 744,
+    spellcheck: read(PREF.spell) === '1',
+    autoUpload: read(PREF.upload) !== '0',
+    showOutline: read(PREF.outline) !== '0',
+    exportFormat: (['html', 'pdf', 'png'] as const).includes(
+      read(PREF.export) as 'html' | 'pdf' | 'png',
+    )
+      ? (read(PREF.export) as 'html' | 'pdf' | 'png')
+      : 'html',
+  }
+}
+
+function savePrefs(): void {
+  try {
+    localStorage.setItem(PREF.mode, prefs.mode)
+    localStorage.setItem(PREF.col, String(prefs.colWidth))
+    localStorage.setItem(PREF.spell, prefs.spellcheck ? '1' : '0')
+    localStorage.setItem(PREF.upload, prefs.autoUpload ? '1' : '0')
+    localStorage.setItem(PREF.outline, prefs.showOutline ? '1' : '0')
+    localStorage.setItem(PREF.export, prefs.exportFormat)
+  } catch {
+    /* 隐私模式等场景忽略 */
+  }
+}
+
+let prefs: SettingsPrefs = loadPrefs()
+// 先落模式再做别的：避免启动瞬间闪一下“详细模式的大纲”。
+document.documentElement.dataset.mode = prefs.mode
+document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
+
 const proxy = new Proxy(overlay, {
   onInput: (value, _sel) => {
     const tab = tid()
@@ -243,6 +301,8 @@ const proxy = new Proxy(overlay, {
     drawCaret()
   },
 })
+proxy.ta.spellcheck = prefs.spellcheck
+srcMode.spellcheck = prefs.spellcheck
 
 // --- 打开 ---------------------------------------------------------------
 
@@ -311,16 +371,60 @@ async function main() {
   await v.whenSettled()
   const tFirst = performance.now()
   sessionStorage.setItem('md-path', docPath)
+  if (path) lastSavedAt = Date.now()
 
   wireInput()
-  // 面板挂到 body 上（ui.ts 只造 DOM，不管挂哪儿）。
+  // 面板定位：大纲和设置是工作区的一部分（设置是停靠/浮层），其余仍是 body 级浮层。
+  const workarea = document.querySelector<HTMLElement>('#workarea')!
+  workarea.insertBefore(outlinePanel.el, scroller)
+  workarea.appendChild(settingsPanel.el)
   document.body.appendChild(searchPanel.el)
-  document.body.appendChild(outlinePanel.el)
-  document.body.appendChild(settingsPanel.el)
   document.body.appendChild(exportPanel.el)
   document.body.appendChild(uploadPanel.el)
   document.body.appendChild(ctxMenu.el)
+  applyPrefs()
+  syncSrcButtons()
+  updateDocInfo()
   syncTopbarHeight()
+  // 窗口模式切换 / 侧栏开合会改滚动容器尺寸 → 虚拟滚动器要重新算视口。
+  new ResizeObserver(() => v?.update()).observe(scroller)
+  // 窗口尺寸变了（含最大化 / 拖边）：宽度变了要重新校准折行与高度。
+  let resizeTimer = 0
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer)
+    resizeTimer = window.setTimeout(() => {
+      v.relayout()
+      updateDocStats()
+    }, 120)
+  })
+  // 字体/样式真正就绪后再校准一次：生产构建里 CSS 可能比 JS 晚到，
+  // 早校准会把 charsPerLine 算成默认字体（实测 25 字/行 vs 真实的 48）。
+  void document.fonts.ready.then(() => {
+    v.relayout()
+    updateDocStats()
+  })
+  window.setTimeout(() => {
+    v.relayout()
+    updateDocStats()
+  }, 400)
+  window.addEventListener('load', () => {
+    v.relayout()
+    updateDocStats()
+  })
+  // 大纲高亮与“第 N 行”跟着视口走（没点过正文时以视口顶部块为准）。
+  let scrollTick = 0
+  scroller.addEventListener(
+    'scroll',
+    () => {
+      if (scrollTick) return
+      scrollTick = requestAnimationFrame(() => {
+        scrollTick = 0
+        outlinePanel.setCurrent(activeBlock >= 0 ? activeBlock : v.viewportBlock())
+        if (activeBlock < 0) updateDirtyUI()
+      })
+    },
+    { passive: true },
+  )
   // 顶栏高度会变（标签行换行、状态栏文字变长、字号缩放）→ 用 ResizeObserver 跟着改。
   // 只在启动时量一次的话，滚动容器的 padding 会比顶栏矮一截（实测 53 vs 71）：
   // 文档顶部被顶栏盖住，顶部那一条还点不到（右键菜单弹不出来、Ctrl+1 不生效都是它引起的）。
@@ -348,8 +452,9 @@ async function main() {
     `估算偏差 ${v.worstKind()}`,
   ]
   renderStats()
-
-  // ?all=1 → M1.1 验收：渲染全部块，测高度估算误差
+  // 样式/字体已就绪：用真实的正文字号重新校准一次（生产构建里 JS 可能先于 CSS 生效）。
+  v.relayout()
+  updateDocStats()
   const params = new URLSearchParams(location.search)
   if (params.has('all')) {
     const m = await v.measureAll()
@@ -379,18 +484,29 @@ async function main() {
   }
   // ?verify=1 → 总验收：滚动 + 编辑 + 定位（含"滚动中输入"）
   if (params.has('verify')) {
-    v.resetDrift()
-    const b = await v.benchScroll(120)
-    const d1 = driftText()
-    v.resetDrift()
-    const st = await benchScrollType(30)
-    const d2 = driftText()
-    const r = await runSelfTest()
-    renderStats(
-      `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${d1}` +
-        `｜滚动中输入 中位 ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms（n=${st.length}）/ 跳动 ${d2}` +
-        `｜${r}`,
-    )
+    const W = window as unknown as { __verifyStage?: string }
+    try {
+      W.__verifyStage = 'benchScroll'
+      v.resetDrift()
+      const b = await v.benchScroll(120)
+      const d1 = driftText()
+      W.__verifyStage = 'scrollType'
+      v.resetDrift()
+      const st = await benchScrollType(30)
+      const d2 = driftText()
+      W.__verifyStage = 'selftest'
+      const r = await runSelfTest()
+      renderStats(
+        `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${d1}` +
+          `｜滚动中输入 中位 ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms（n=${st.length}）/ 跳动 ${d2}` +
+          `｜${r}`,
+      )
+      W.__verifyStage = 'done'
+    } catch (e) {
+      const stage = W.__verifyStage
+      W.__verifyStage = 'error'
+      renderStats(`验收异常（${stage}）：${String(e)}`)
+    }
   }
 }
 
@@ -452,6 +568,8 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     fullRaw: '',
     whole: false,
     u16: { from: 0, bias: 0 },
+    savedAt: Date.now(),
+    byteLen: meta.byte_len,
   }
   const exist = tabs.findIndex((x) => x.id === id)
   if (exist >= 0) tabs[exist] = t
@@ -479,6 +597,8 @@ async function newDoc(): Promise<DocMeta> {
     fullRaw: '',
     whole: false,
     u16: { from: 0, bias: 0 },
+    savedAt: 0,
+    byteLen: 0,
   }
   tabs.push(t)
   await gotoTab(id)
@@ -513,9 +633,14 @@ async function gotoTab(id: string): Promise<void> {
   v.commitU16()
   flushU16(target.blocks, target.u16)
   v.setBlocks(target.blocks)
+  docCharsCache = -1
+  lastSavedAt = target.savedAt
   await v.whenSettled()
   updateTitle()
   renderTabBar()
+  updateDocInfo()
+  updateDocStats()
+  void refreshOutline()
   if (srcModeOn) {
     srcRaw = await invoke<string>('get_document_text', { tab: id })
     srcNorm = normalizeSource(srcRaw)
@@ -573,8 +698,10 @@ async function saveTab(t: Tab): Promise<boolean> {
   try {
     await invoke<string>('save_document', { tab: t.id })
     t.dirty = false
+    t.savedAt = Date.now()
     if (t.id === curId) {
       dirty = false
+      lastSavedAt = t.savedAt
       updateTitle()
     }
     renderTabBar()
@@ -649,9 +776,207 @@ async function onCloseRequested() {
 
 /** 状态栏的基础信息（M1 的测量结果），后面追加 M2/M3 的测量。 */
 let baseParts: string[] = []
+let statsExtra = ''
+
+function paintStats(): void {
+  stats.textContent = [...baseParts, ...(statsExtra ? [statsExtra] : [])].join(' | ')
+}
 
 function renderStats(extra?: string) {
-  stats.textContent = [...baseParts, ...(extra ? [extra] : '')].join(' | ')
+  statsExtra = extra ?? ''
+  paintStats()
+}
+
+// --- 窗口模式 / 上下文栏 / 文档信息 ------------------------------------
+
+const ui = {
+  ctxBar: document.querySelector<HTMLElement>('#contextbar'),
+  crumb: document.querySelector<HTMLElement>('#ctx-crumb'),
+  chars: document.querySelector<HTMLElement>('#ctx-chars'),
+  line: document.querySelector<HTMLElement>('#ctx-line'),
+  saved: document.querySelector<HTMLElement>('#ctx-saved'),
+  savedText: document.querySelector<HTMLElement>('#ctx-saved-text'),
+  saveState: document.querySelector<HTMLElement>('#save-state'),
+  modeButtons: [...document.querySelectorAll<HTMLButtonElement>('#window-mode button')],
+  srcButtons: {
+    edit: document.querySelector<HTMLButtonElement>('#ctx-edit'),
+    source: document.querySelector<HTMLButtonElement>('#ctx-source'),
+  },
+}
+
+let lastSavedAt = 0
+let docCharsCache = -1
+let docInfoTimer = 0
+let lastCharText = '0 字'
+
+function docChars(): number {
+  if (docCharsCache >= 0) return docCharsCache
+  if (typeof v === 'undefined') return 0
+  let n = 0
+  for (let i = 0, c = v.metaCount(); i < c; i++) n += v.metaAt(i)?.chars ?? 0
+  docCharsCache = n
+  lastCharText = `${n.toLocaleString('zh-CN')} 字`
+  return n
+}
+
+/** 编辑后块数/字数变了：先标脏，再防抖重算一次（4 万块逐块加也就几毫秒）。 */
+function scheduleDocInfo(): void {
+  docCharsCache = -1
+  clearTimeout(docInfoTimer)
+  docInfoTimer = window.setTimeout(() => {
+    updateDocInfo()
+    updateDocStats()
+    void refreshOutline()
+  }, 160)
+}
+
+function fmtTime(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function updateCrumb(): void {
+  if (!ui.crumb) return
+  ui.crumb.textContent = ''
+  const path = docPath.replace(/\\/g, '/')
+  const parts = path.split('/').filter(Boolean)
+  const add = (text: string, tag: 'span' | 'b' = 'span', cls = ''): void => {
+    const el = document.createElement(tag)
+    el.textContent = text
+    if (cls) el.className = cls
+    ui.crumb!.appendChild(el)
+  }
+  if (parts.length === 0) {
+    add('未命名', 'b')
+    return
+  }
+  const shown = parts.slice(-3)
+  if (parts.length > shown.length) {
+    add('…', 'span', 'sep')
+    add('/', 'span', 'sep')
+  }
+  shown.forEach((p, i) => {
+    if (i > 0) add('/', 'span', 'sep')
+    add(p, i === shown.length - 1 ? 'b' : 'span')
+  })
+}
+
+function lineOfCaret(): number {
+  if (wholeDoc) return 1
+  const idx = activeBlock >= 0 ? activeBlock : (v?.viewportBlock() ?? -1)
+  if (idx < 0) return 1
+  return v?.metaAt(idx)?.start_line ?? 1
+}
+
+function updateDirtyUI(): void {
+  if (ui.line) ui.line.textContent = `第 ${lineOfCaret()} 行`
+  if (ui.savedText) {
+    ui.savedText.textContent = dirty
+      ? '有未保存的修改'
+      : lastSavedAt > 0
+        ? `已保存 · ${fmtTime(lastSavedAt)}`
+        : '已保存'
+  }
+  ui.saved?.classList.toggle('dirty', dirty)
+  if (ui.saveState) ui.saveState.textContent = `${lastCharText} · ${dirty ? '未保存' : '已保存'}`
+  outlinePanel.setCurrent(activeBlock >= 0 ? activeBlock : (v?.viewportBlock() ?? 0))
+}
+
+function updateDocInfo(): void {
+  if (typeof v === 'undefined') return
+  const chars = docChars()
+  lastCharText = `${chars.toLocaleString('zh-CN')} 字`
+  if (ui.chars) ui.chars.textContent = lastCharText
+  updateDirtyUI()
+  updateCrumb()
+}
+
+/** 状态栏的文档信息（KB / 块 / 挂载元素）：切标签、打开新文档、编辑后刷新。 */
+function updateDocStats(): void {
+  if (typeof v === 'undefined' || baseParts.length < 3) return
+  const t = cur()
+  if (!t) return
+  baseParts[0] = `${Math.round((t.byteLen || 0) / 1024)} KB`
+  baseParts[1] = `${v.metaCount()} 块`
+  baseParts[2] = `挂载 ${v.mountedCount()} 块 / ${elementsOf()} 元素`
+  if (baseParts.length >= 9) {
+    baseParts[7] = `每行 ${v.calibratedCharsPerLine().toFixed(0)} 字`
+    baseParts[8] = `估算偏差 ${v.worstKind()}`
+  }
+  paintStats()
+}
+
+/** 详细模式下刷新大纲（没有显示就跳过）。 */
+async function refreshOutline(): Promise<void> {
+  if (prefs.mode !== 'detailed' || !prefs.showOutline) return
+  try {
+    const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
+    outlinePanel.setItems(items)
+    outlinePanel.setCurrent(activeBlock >= 0 ? activeBlock : (v?.viewportBlock() ?? 0))
+  } catch {
+    /* 大纲失败不影响编辑 */
+  }
+}
+
+function syncSrcButtons(): void {
+  const on = typeof srcModeOn !== 'undefined' && srcModeOn
+  ui.srcButtons.edit?.classList.toggle('on', !on)
+  ui.srcButtons.source?.classList.toggle('on', on)
+}
+
+/** 版心宽度 / 字号变了才需要整篇重新估高；模式切换只是视口尺寸变。 */
+let lastColWidth = prefs.colWidth
+let relayoutTimer = 0
+
+function relayoutSoon(): void {
+  clearTimeout(relayoutTimer)
+  relayoutTimer = window.setTimeout(() => {
+    v?.relayout()
+    v?.update()
+  }, 30)
+}
+
+function applyPrefs(): void {
+  document.documentElement.dataset.mode = prefs.mode
+  document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
+  document.documentElement.style.setProperty(
+    '--content-inset',
+    prefs.mode === 'detailed' ? '46px' : '80px',
+  )
+  for (const b of ui.modeButtons) {
+    const on = b.dataset.mode === prefs.mode
+    b.classList.toggle('on', on)
+    b.setAttribute('aria-pressed', on ? 'true' : 'false')
+  }
+  if (ui.ctxBar) ui.ctxBar.hidden = prefs.mode === 'minimal'
+  proxy.ta.spellcheck = prefs.spellcheck
+  srcMode.spellcheck = prefs.spellcheck
+  outlinePanel.setOpen(prefs.mode === 'detailed' && prefs.showOutline)
+  const colChanged = lastColWidth !== prefs.colWidth
+  lastColWidth = prefs.colWidth
+  updateDocInfo()
+  if (colChanged) relayoutSoon()
+  else requestAnimationFrame(() => v?.update())
+  void refreshOutline()
+}
+
+function setMode(mode: WindowMode): void {
+  if (prefs.mode === mode) return
+  prefs.mode = mode
+  savePrefs()
+  applyPrefs()
+}
+
+function toggleMode(): void {
+  setMode(prefs.mode === 'detailed' ? 'minimal' : 'detailed')
+}
+
+function applyFontSize(px: number): void {
+  settings.font_size = px
+  appliedFontSize = px
+  if (px > 0) document.documentElement.style.setProperty('--md-font-size', `${px}px`)
+  else document.documentElement.style.removeProperty('--md-font-size')
+  relayoutSoon()
 }
 
 /** 标签栏。 */
@@ -670,9 +995,11 @@ function renderTabBar() {
     (id) => void closeTab(id),
     () => void newDoc(),
   )
+  updateDirtyUI()
 }
 
 /** 应用设置到界面（主题、字号、自动保存）。 */
+let appliedFontSize = -1
 function applySettings() {
   const theme =
     settings.theme === 'auto'
@@ -683,8 +1010,13 @@ function applySettings() {
   document.documentElement.dataset.theme = theme
   if (settings.font_size > 0) {
     document.documentElement.style.setProperty('--md-font-size', `${settings.font_size}px`)
+  } else {
+    document.documentElement.style.removeProperty('--md-font-size')
   }
+  const fontChanged = appliedFontSize !== settings.font_size
+  appliedFontSize = settings.font_size
   applyAutosave()
+  if (fontChanged && typeof v !== 'undefined') relayoutSoon()
 }
 
 // --- 自动保存 -----------------------------------------------------------
@@ -806,7 +1138,7 @@ function wireInput() {
     beginEmptyEdit()
   })
 
-  // 按钮在 index.html 里（静态的，不受 #stats 刷新影响）。
+  // 旧按钮（兼容快捷键脚本 / 验收脚本）：仍然保留在 DOM 里，只是藏在 #toolbar。
   document.querySelector('#btn-new')!.addEventListener('click', () => void newDoc())
   document.querySelector('#btn-open')!.addEventListener('click', () => void doOpen())
   document.querySelector('#btn-save')!.addEventListener('click', () => void doSave())
@@ -817,6 +1149,66 @@ function wireInput() {
   document.querySelector('#btn-theme')!.addEventListener('click', () => void toggleTheme())
   document.querySelector('#srcmode-btn')!.addEventListener('click', () => void toggleSourceMode())
   document.querySelector('#setdefault-btn')!.addEventListener('click', () => void setDefaultApp())
+
+  // 新顶栏的图标入口。
+  document.querySelector('#icon-search')!.addEventListener('click', () => void openSearch())
+  document.querySelector('#icon-settings')!.addEventListener('click', () => void openSettings())
+  document.querySelector('#icon-theme')!.addEventListener('click', () => void toggleTheme())
+
+  // 窗口模式。
+  document.querySelector('#mode-minimal')!.addEventListener('click', () => setMode('minimal'))
+  document.querySelector('#mode-detailed')!.addEventListener('click', () => setMode('detailed'))
+
+  // 上下文栏的编辑 / 源码。
+  document.querySelector('#ctx-edit')!.addEventListener('click', () => void toggleSourceMode(false))
+  document.querySelector('#ctx-source')!.addEventListener('click', () => void toggleSourceMode(true))
+
+  // 「更多」菜单。
+  const moreBtn = document.querySelector<HTMLButtonElement>('#icon-more')!
+  const moreMenu = document.querySelector<HTMLElement>('#more-menu')!
+  const setMenu = (open: boolean): void => {
+    moreMenu.hidden = !open
+    moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+  }
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    setMenu(moreMenu.hasAttribute('hidden'))
+  })
+  moreMenu.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd]')
+    if (!btn) return
+    setMenu(false)
+    switch (btn.dataset.cmd) {
+      case 'new':
+        void newDoc()
+        break
+      case 'open':
+        void doOpen()
+        break
+      case 'save':
+        void doSave()
+        break
+      case 'export':
+        void openExport()
+        break
+      case 'quick-export':
+        void doExport(prefs.exportFormat)
+        break
+      case 'source':
+        void toggleSourceMode()
+        break
+      case 'outline':
+        void toggleOutline()
+        break
+      case 'default':
+        void setDefaultApp()
+        break
+    }
+  })
+  document.addEventListener('click', () => setMenu(false))
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setMenu(false)
+  })
 
   // 保存/打开的快捷键放**文档级**：代理 textarea 未必有焦点（刚打开文件时），
   // 而这两个键又不需要光标位置。Ctrl+Z/Y 仍然只在 textarea 上（要作用于编辑历史）。
@@ -870,6 +1262,16 @@ function wireInput() {
       void copySource()
       return
     }
+    if (k === 'm' && e.shiftKey) {
+      e.preventDefault()
+      toggleMode()
+      return
+    }
+    if (k === 'e' && !e.shiftKey) {
+      e.preventDefault()
+      void toggleSourceMode()
+      return
+    }
     if (k === ',') {
       e.preventDefault()
       void openSettings()
@@ -913,6 +1315,7 @@ async function activateBlock(index: number, src: string, caret: number, focus = 
   // 焦点一走，用户接着打的字就打到文档里去了（查找框里打字却改到了正文）。
   if (focus) proxy.ta.focus({ preventScroll: true })
   drawCaret()
+  updateDirtyUI()
 }
 
 /** 点击渲染层 → 换算成源码偏移 → 激活该块。 */
@@ -1151,6 +1554,8 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
   dirty = true
   updateTitle()
   renderTabBar()
+  docCharsCache = -1
+  scheduleDocInfo()
   if (keepCaret) return
   activeBlock = out.caret_block
   activeRaw = out.caret_source
@@ -1171,6 +1576,8 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
     proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
   }
   drawCaret()
+  updateDirtyUI()
+  scheduleDocInfo()
 }
 
 function onKey(e: KeyboardEvent): boolean {
@@ -1239,8 +1646,14 @@ let srcRaw = ''
 let srcNorm = ''
 let srcModeOn = false
 
-async function toggleSourceMode() {
-  srcModeOn = !srcModeOn
+async function toggleSourceMode(on?: boolean) {
+  const want = on ?? !srcModeOn
+  if (want === srcModeOn) {
+    syncSrcButtons()
+    return
+  }
+  srcModeOn = want
+  syncSrcButtons()
   if (srcModeOn) {
     const tab = tid()
     await editTail.get(tab)
@@ -1256,6 +1669,9 @@ async function toggleSourceMode() {
     srcMode.style.display = 'block'
     scroller.style.display = 'none'
     srcMode.focus()
+    srcMode.setSelectionRange(0, 0)
+    srcMode.scrollTop = 0
+    updateDocInfo()
     return
   }
   srcMode.style.display = 'none'
@@ -1278,6 +1694,8 @@ async function toggleSourceMode() {
     t.caretRaw = 0
     t.whole = false
   }
+  docCharsCache = -1
+  updateDocInfo()
 }
 
 // --- 打开 / 保存（M0.6）-------------------------------------------------
@@ -1308,6 +1726,8 @@ async function doSaveAs(): Promise<boolean> {
     sessionStorage.setItem('md-path', p)
     dirty = false
     t.dirty = false
+    t.savedAt = Date.now()
+    lastSavedAt = t.savedAt
     updateTitle()
     renderTabBar()
     renderStats(`已另存为 · ${p}`)
@@ -1523,7 +1943,14 @@ async function jumpTo(block: number, globalU16: number, focus = true) {
 const outlinePanel = createOutlinePanel((block) => void jumpTo(block, 0))
 
 async function toggleOutline() {
-  outlinePanel.toggle()
+  if (prefs.mode === 'minimal') {
+    prefs.mode = 'detailed'
+    prefs.showOutline = true
+  } else {
+    prefs.showOutline = !prefs.showOutline
+  }
+  savePrefs()
+  applyPrefs()
   if (!outlinePanel.visible) return
   try {
     const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
@@ -1610,10 +2037,22 @@ async function toggleTheme() {
 
 const uploadPanel = createUploadPanel()
 
-const settingsPanel = createSettingsPanel(
-  (s) => void saveSettings(s),
-  (index) => void openRecent(index),
-)
+const settingsPanel = createSettingsPanel({
+  onSave: (s) => void saveSettings(s),
+  onOpenRecent: (index) => void openRecent(index),
+  getPrefs: () => prefs,
+  onPrefsChange: (p) => {
+    prefs = { ...p }
+    savePrefs()
+    applyPrefs()
+  },
+  onThemePreview: (theme) => {
+    settings.theme = theme
+    applySettings()
+  },
+  onFontPreview: (px) => applyFontSize(px),
+  onOpenExport: () => void openExport(),
+})
 
 async function openRecent(index: number) {
   const path = await invoke<string | null>('claim_recent', { index })
@@ -1623,6 +2062,7 @@ async function openRecent(index: number) {
 
 async function openSettings() {
   settingsPanel.show(settings)
+  requestAnimationFrame(() => v?.update())
 }
 
 async function saveSettings(s: Settings) {
@@ -1631,7 +2071,9 @@ async function saveSettings(s: Settings) {
   applySettings()
   await invoke('save_settings', { settings })
   settingsPanel.close()
+  requestAnimationFrame(() => v?.update())
   renderStats('设置已保存')
+  updateDocInfo()
 }
 
 // --- Ctrl+A / Ctrl+C ----------------------------------------------------
@@ -1873,8 +2315,9 @@ async function insertImage(file: File) {
     const buf = new Uint8Array(await file.arrayBuffer())
     const ext = (file.name.split('.').pop() || 'png').toLowerCase()
     const alt = file.name.replace(/\.[^.]+$/, '')
-    // 配了 S3 → 传上去，markdown 里写公开 URL；没配 → 存到文档旁边，写相对路径。
-    if (settings.s3.endpoint) {
+    // 配了 S3 且允许自动上传 → 传上去，markdown 里写公开 URL；
+    // 否则存到文档旁边，写相对路径。
+    if (settings.s3.endpoint && prefs.autoUpload) {
       const url = await uploadQueue().enqueue(file.name, buf, file.type || 'image/png')
       await insertAtCaret(`![${alt}](${url})`)
       renderStats(`图片已上传 · ${url}`)

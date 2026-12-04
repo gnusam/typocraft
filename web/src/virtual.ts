@@ -36,6 +36,8 @@ export type BlockMeta = {
   chars: number
   /** 块起点的**全局** UTF-16 偏移（Rust 侧算好，前端直接加）。 */
   u16_start: number
+  /** 块起始行号（1-based，Rust 侧算好；上下文栏显示“第 N 行”用）。 */
+  start_line: number
 }
 
 /**
@@ -88,7 +90,13 @@ export function readU16(blocks: BlockMeta[], adj: U16Adjust, i: number): BlockMe
   const m = blocks[i]
   if (!m) return
   if (adj.bias !== 0 && i >= adj.from) {
-    return { kind: m.kind, lines: m.lines, chars: m.chars, u16_start: m.u16_start + adj.bias }
+    return {
+      kind: m.kind,
+      lines: m.lines,
+      chars: m.chars,
+      u16_start: m.u16_start + adj.bias,
+      start_line: m.start_line,
+    }
   }
   return m
 }
@@ -134,9 +142,9 @@ export type OnMount = (el: HTMLElement, index: number) => void
  * 否则它进视口时高度一改，视口里的内容被推走（实测跳动 168 px）。
  * 单块的估算误差实测可达 50 px、累积起来几百像素 → 600 px 不够，1500 px 才够。
  */
-const LINE_H = 24 // --md-line-h
-const CODE_LINE_H = 21 // --md-code-line-h
-const GAP = 12 // --md-gap
+const LINE_H = 28.8 // 16px × 1.8（--md-line-h = 16.5 × 1.8，由 scale 换算）
+const CODE_LINE_H = 23.2 // 13.5px × 1.72（--md-code-line-h）
+const GAP = 18 // --md-gap
 const OVERSCAN_PX = 1500 // 视口上下各多挂载多少 px
 
 /** 估算一个块的高度（px）。数值必须与 `web/src/style.css` 的块样式对得上。 */
@@ -157,34 +165,27 @@ function estimateBase(b: BlockMeta, charsPerLine: number): number {
   const visual = Math.max(b.lines, Math.ceil(b.chars / charsPerLine), 1)
   switch (b.kind) {
     case KIND.H1:
-      return 38 + GAP // font-size 32 × line-height 1.2
+      return 43 + 24 // 32 × 1.32 + margin-bottom
     case KIND.H2:
-      return 30 + GAP // 24 × 1.25
+      return 30 + 22 + 12 // 21 × 1.4 + margin-top + margin-bottom
     case KIND.H3:
-      return 26 + GAP // 20 × 1.3
+      return 27 + 18 + 10 // 18 × 1.45 + margin-top + margin-bottom
     case KIND.H4:
-      return 24 + GAP // 16 × --md-line-h
+      return Math.round(LINE_H) + GAP
     case KIND.CODE:
-      return b.lines * CODE_LINE_H + 26 + GAP // 26 = padding 24 + border 2
+      return b.lines * CODE_LINE_H + 32 + 22 // 30 = padding 15×2，2 = border；22 = margin-bottom
     case KIND.HTML:
       return visual * LINE_H + GAP
     case KIND.LIST:
-      // 逐块对账实测：列表项的内容被 comrak 包成 `<p>`（带 12px 下边距），
-      // 但相邻项的下边距**互相折叠**，所以一个列表项仍是 24+12，不是 36。
-      // （按 `GAP * b.lines` 算会把每个列表多算几十 px → 全文误差 +8.84%。）
       return visual * LINE_H + GAP
     case KIND.QUOTE:
-      // 引用块里只有**一个** `<p>`（整块引文算一段），只多 12。
-      return visual * LINE_H + GAP
+      return visual * LINE_H + 4 + 22
     case KIND.RULE:
-      return 24 + GAP
+      return 1 + 34
     case KIND.TABLE:
-      // GFM 表格的 `| --- |` 分隔行不渲染成行；
-      // 行高 = 行高 24 + 上下内边距 12 + 边框 1
-      return Math.max(1, b.lines - 1) * 37 + GAP
+      return Math.max(1, b.lines - 1) * 40 + 22
     case KIND.ALERT:
-      // callout：上下内边距 20 + 标题行 24 + 标题下边距 4 = 48（与 style.css 对上）
-      return visual * LINE_H + 48 + GAP
+      return visual * LINE_H + 26 + 22
     default:
       return visual * LINE_H + GAP
   }
@@ -258,16 +259,21 @@ export class Virtualizer {
     })
   }
 
-  /** 用 canvas 量出正文列里一行能放多少个字符（自校准，不写死字体宽度）。 */
+  /** 用真实 DOM 量出正文列里一行能放多少个字符（canvas 对 -apple-system 家族会算偏）。 */
   private calibrate() {
-    const ctx = document.createElement('canvas').getContext('2d')
-    const cs = getComputedStyle(document.body)
+    const root = getComputedStyle(document.documentElement)
+    const fs = parseFloat(root.getPropertyValue('--md-font-size')) || 16
     // 字号缩放：估算值是按 16px 基准写死的，用户改了字号就得跟着缩放。
-    this.scale = (parseFloat(cs.fontSize) || 16) / 16
-    if (!ctx) return
-    ctx.font = `${cs.fontSize} ${cs.fontFamily}`
-    const sample = '中文abc，测试'
-    const w = ctx.measureText(sample).width / sample.length
+    this.scale = fs / 16
+    const probe = document.createElement('span')
+    probe.textContent = '中文abc，测试'
+    probe.style.cssText =
+      'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;' +
+      `font-family:var(--md-font);font-size:${fs}px`
+    document.body.appendChild(probe)
+    const sample = probe.textContent ?? ''
+    const w = probe.getBoundingClientRect().width / Math.max(1, sample.length)
+    probe.remove()
     const colW = this.content.clientWidth - 32
     if (w > 0 && colW > 0) this.charsPerLine = Math.max(8, colW / w)
   }
@@ -603,7 +609,9 @@ export class Virtualizer {
         this.addHeightDelta(m.i, dh)
       }
     }
-    this.recalibrate(measured)
+    // 不再用测量高度反推 charsPerLine：DOM 高度里含 margin/内联标记，
+    // 反推值会把 cpl 拉到 17 这种离谱值，导致整篇高度估错。
+    // this.recalibrate(measured)
     const newScroll = this.yAt(anchor) + anchorDelta
     if (newScroll !== this.scroller.scrollTop) this.scroller.scrollTop = newScroll
     for (const [i, el] of this.nodes) {
@@ -636,6 +644,31 @@ export class Virtualizer {
       if (this.inflight.size === 0) resolve()
       else this.waiters.push(resolve)
     })
+  }
+
+  /**
+   * 容器宽度 / 字号变了之后整篇重估。
+   *
+   * 版心宽度和正文字号都会改变折行数，块高度跟着变；不重估的话滚动条长度
+   * 和锚点补偿会一路偏。只重估高度，不动块内容。
+   */
+  relayout(): void {
+    const n = this.meta.length
+    this.calibrate()
+    if (n === 0) {
+      this.recompute()
+      this.update()
+      return
+    }
+    const st = this.scroller.scrollTop
+    const anchor = Math.min(n - 1, Math.max(0, this.indexAt(st)))
+    const delta = st - this.yAt(anchor)
+    this.heights = this.meta.map((b) => estimateHeight(b, this.charsPerLine, this.scale))
+    this.measured = this.meta.map(() => false)
+    this.calibrated = false
+    this.recompute()
+    this.update()
+    this.scroller.scrollTop = Math.max(0, this.yAt(anchor) + delta)
   }
 
   /** 已挂载的块数。 */
