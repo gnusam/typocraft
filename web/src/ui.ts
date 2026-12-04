@@ -314,20 +314,35 @@ export type SettingsPrefs = {
   exportFormat: 'html' | 'pdf' | 'png'
 }
 
+/** 阅读排版是**当前文档**的视图状态，不进全局设置。 */
+export type ReadingView = {
+  fontSize: number
+  colWidth: number
+}
+
 /** 设置面板的回调。 */
 export type SettingsPanelHandlers = {
   onSave: (s: Settings) => void
-  onOpenRecent: (index: number) => void
   getPrefs: () => SettingsPrefs
   onPrefsChange: (p: SettingsPrefs) => void
   /** 点主题卡时即时预览（取消/关闭时不回滚，保持“立即生效”）。 */
   onThemePreview: (theme: string) => void
-  /** 点字号分段时即时预览（需要虚拟滚动器重新校准）。 */
-  onFontPreview: (px: number) => void
   /** 「导出」组里打开导出面板。 */
   onOpenExport: () => void
   /** 「导出」组里的快捷导出（直接拉起保存对话框）。 */
   onQuickExport: (kind: 'html' | 'pdf' | 'png') => void
+  /** 当前标签页的阅读排版。 */
+  getReading: () => ReadingView
+  /** 新文档的默认阅读排版。 */
+  getReadingDefaults: () => ReadingView
+  /** 当前文档标题（文件名 / 未命名）。 */
+  getDocLabel: () => string
+  /** 阅读排版即时预览并记到当前文档。 */
+  onReadingChange: (r: ReadingView) => void
+  /** 当前文档恢复默认排版。 */
+  onReadingReset: () => void
+  /** 测试 S3 预签名服务（不真正上传文件）。 */
+  onTestS3: (cfg: Settings['s3']) => Promise<string>
 }
 
 /** 设置面板：详细模式是右侧停靠栏，极简模式是浮层。 */
@@ -343,7 +358,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   title.textContent = '设置'
   const sub = document.createElement('p')
   sub.className = 'sub'
-  sub.textContent = '改动立即生效，保存在本机'
+  sub.textContent = '应用偏好与本篇阅读排版分开保存'
   headText.appendChild(title)
   headText.appendChild(sub)
   const closeBtn = document.createElement('button')
@@ -355,10 +370,34 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   head.appendChild(headText)
   head.appendChild(closeBtn)
 
+  const tabs = document.createElement('div')
+  tabs.className = 'settings-tabs'
+  tabs.setAttribute('role', 'tablist')
+  const appTab = document.createElement('button')
+  appTab.type = 'button'
+  appTab.textContent = '应用设置'
+  appTab.setAttribute('role', 'tab')
+  appTab.dataset.pane = 'app'
+  const readingTab = document.createElement('button')
+  readingTab.type = 'button'
+  readingTab.textContent = '阅读设置'
+  readingTab.setAttribute('role', 'tab')
+  readingTab.dataset.pane = 'reading'
+  tabs.appendChild(appTab)
+  tabs.appendChild(readingTab)
+
   const body = document.createElement('div')
   body.className = 'settings-body'
+  const appPane = document.createElement('div')
+  appPane.className = 'settings-pane'
+  appPane.dataset.pane = 'app'
+  const readingPane = document.createElement('div')
+  readingPane.className = 'settings-pane'
+  readingPane.dataset.pane = 'reading'
+  body.appendChild(appPane)
+  body.appendChild(readingPane)
 
-  // ---- 外观 ----
+  // ---- 应用设置 / 外观 ----
   const gAppearance = group('外观')
   const cards = document.createElement('div')
   cards.className = 'theme-cards'
@@ -390,50 +429,10 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     themeCards.push({ value, el: card })
   }
   gAppearance.appendChild(cards)
+  appPane.appendChild(gAppearance)
 
-  let fontSize = 0
-  const fontSeg = document.createElement('span')
-  fontSeg.className = 'settings-seg'
-  const fontHint = document.createElement('span')
-  fontHint.className = 'hint'
-  fontHint.textContent = '16.5px · 行高 1.8'
-  const fontButtons: { value: number; el: HTMLButtonElement }[] = []
-  for (const [value, label] of [
-    [15, '小'],
-    [16.5, '标准'],
-    [18, '大'],
-  ] as const) {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.dataset.font = String(value)
-    b.textContent = label
-    b.onclick = () => {
-      fontSize = value
-      paintFont()
-      h.onFontPreview(value)
-    }
-    fontSeg.appendChild(b)
-    fontButtons.push({ value, el: b })
-  }
-  gAppearance.appendChild(
-    rowEl('正文字号', fontHint, fontSeg),
-  )
-
-  const colWidth = document.createElement('select')
-  for (const w of [680, 744, 820]) {
-    const o = document.createElement('option')
-    o.value = String(w)
-    o.textContent = `${w}px`
-    colWidth.appendChild(o)
-  }
-  colWidth.onchange = () => {
-    prefs.colWidth = Number(colWidth.value)
-    h.onPrefsChange(prefs)
-  }
-  body.appendChild(gAppearance)
-
-  // ---- 编辑器 ----
-  const gEditor = group('编辑器')
+  // ---- 应用设置 / 工作区 ----
+  const gWorkspace = group('工作区')
   const modeSel = document.createElement('select')
   for (const [value, label] of [
     ['minimal', '极简模式'],
@@ -448,12 +447,13 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     prefs.mode = modeSel.value === 'minimal' ? 'minimal' : 'detailed'
     h.onPrefsChange(prefs)
   }
-  const modeHint = document.createElement('span')
-  modeHint.className = 'hint'
-  modeHint.textContent = '极简模式 / 详细模式'
-  gEditor.appendChild(rowEl('窗口模式', modeHint, modeSel))
-  gEditor.appendChild(rowEl('版心宽度', null, colWidth))
+  gWorkspace.appendChild(
+    rowEl('窗口模式', hintEl('极简只留顶栏，详细展开大纲与状态栏'), modeSel),
+  )
+  appPane.appendChild(gWorkspace)
 
+  // ---- 应用设置 / 编辑 ----
+  const gEditor = group('编辑')
   const autosave = document.createElement('select')
   for (const secs of [0, 10, 30, 60]) {
     const o = document.createElement('option')
@@ -462,30 +462,72 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     autosave.appendChild(o)
   }
   gEditor.appendChild(rowEl('自动保存', hintEl('停止输入后触发'), autosave))
-
   const spell = switchEl(() => prefs.spellcheck, (v) => {
     prefs.spellcheck = v
     h.onPrefsChange(prefs)
   })
   gEditor.appendChild(rowEl('拼写检查', hintEl('代理输入框的浏览器拼写检查'), spell))
-  body.appendChild(gEditor)
+  appPane.appendChild(gEditor)
 
-  // ---- 图片与文件 ----
+  // ---- 应用设置 / 图片与文件 ----
   const gFiles = group('图片与文件')
   const imgFolder = document.createElement('input')
   imgFolder.type = 'text'
   imgFolder.placeholder = './assets'
   imgFolder.className = 'settings-input'
   gFiles.appendChild(rowEl('图片保存位置', hintEl('相对文档目录，空 = 默认'), imgFolder))
-
   const autoUpload = switchEl(() => prefs.autoUpload, (v) => {
     prefs.autoUpload = v
     h.onPrefsChange(prefs)
   })
   gFiles.appendChild(rowEl('粘贴图片时自动上传', hintEl('配置 S3 后生效'), autoUpload))
-  body.appendChild(gFiles)
+  appPane.appendChild(gFiles)
 
-  // ---- 导出 ----
+  // ---- 应用设置 / S3 上传 ----
+  const gS3 = document.createElement('section')
+  gS3.className = 'settings-group settings-s3'
+  const s3Head = document.createElement('div')
+  s3Head.className = 'settings-s3-head'
+  const s3Label = document.createElement('p')
+  s3Label.className = 'settings-group-label'
+  s3Label.textContent = 'S3 图片上传'
+  const s3Badge = document.createElement('span')
+  s3Badge.className = 'settings-badge'
+  s3Head.appendChild(s3Label)
+  s3Head.appendChild(s3Badge)
+  gS3.appendChild(s3Head)
+
+  const s3Endpoint = s3Field('预签名服务地址', 'https://api.example.com/presign')
+  const s3Bucket = s3Field('存储桶（Bucket）', 'my-bucket')
+  const s3Region = s3Field('区域（Region）', 'ap-northeast-1')
+  const s3Public = s3Field('公开访问 URL 前缀', 'https://cdn.example.com')
+  gS3.appendChild(s3Endpoint.el)
+  const s3Grid = document.createElement('div')
+  s3Grid.className = 'settings-field-grid'
+  s3Grid.appendChild(s3Bucket.el)
+  s3Grid.appendChild(s3Region.el)
+  gS3.appendChild(s3Grid)
+  gS3.appendChild(s3Public.el)
+
+  const s3Note = document.createElement('p')
+  s3Note.className = 'settings-note'
+  s3Note.textContent = '密钥只留在预签名服务，本地不存 AWS 密钥。测试只发起预签名请求，不上传文件。'
+  gS3.appendChild(s3Note)
+
+  const s3TestRow = document.createElement('div')
+  s3TestRow.className = 'settings-test-row'
+  const s3Test = document.createElement('button')
+  s3Test.type = 'button'
+  s3Test.className = 'settings-test'
+  s3Test.textContent = '测试连接'
+  const s3Result = document.createElement('span')
+  s3Result.className = 'settings-test-result'
+  s3TestRow.appendChild(s3Test)
+  s3TestRow.appendChild(s3Result)
+  gS3.appendChild(s3TestRow)
+  appPane.appendChild(gS3)
+
+  // ---- 应用设置 / 导出 ----
   const gExport = group('导出')
   const exportSel = document.createElement('select')
   for (const [value, label] of [
@@ -520,39 +562,84 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   exportBtn.textContent = '打开导出面板…'
   exportBtn.onclick = () => h.onOpenExport()
   gExport.appendChild(rowEl('导出文档', null, exportBtn))
-  body.appendChild(gExport)
+  appPane.appendChild(gExport)
 
-  // ---- 高级：S3 + 最近打开 ----
-  const advanced = document.createElement('details')
-  advanced.className = 'settings-advanced'
-  const summary = document.createElement('summary')
-  summary.textContent = '高级：S3 上传与最近打开'
-  advanced.appendChild(summary)
+  // ---- 阅读设置 / 当前文档 ----
+  const docCard = document.createElement('div')
+  docCard.className = 'settings-doc-card'
+  const docKicker = document.createElement('span')
+  docKicker.className = 'settings-doc-kicker'
+  docKicker.textContent = '当前文档'
+  const docName = document.createElement('strong')
+  docName.className = 'settings-doc-name'
+  const docNote = document.createElement('span')
+  docNote.className = 'settings-doc-note'
+  docNote.textContent = '只影响当前文档；切换文件后各自恢复'
+  docCard.appendChild(docKicker)
+  docCard.appendChild(docName)
+  docCard.appendChild(docNote)
+  readingPane.appendChild(docCard)
 
-  const s3 = {
-    endpoint: mkInput('S3 预签名服务地址', ''),
-    bucket: mkInput('S3 bucket', ''),
-    region: mkInput('S3 region', ''),
-    public_base: mkInput('公开访问 URL 前缀', ''),
+  const gReading = group('阅读排版')
+  const readingFontSeg = document.createElement('span')
+  readingFontSeg.className = 'settings-seg reading-font-seg'
+  const readingFontHint = document.createElement('span')
+  readingFontHint.className = 'hint'
+  const readingFontButtons: { value: number; el: HTMLButtonElement }[] = []
+  for (const [value, label] of [
+    [15, '小'],
+    [16.5, '标准'],
+    [18, '大'],
+    [20, '特大'],
+  ] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.font = String(value)
+    b.textContent = label
+    b.onclick = () => {
+      reading = { ...reading, fontSize: value }
+      paintReading()
+      h.onReadingChange({ ...reading })
+    }
+    readingFontSeg.appendChild(b)
+    readingFontButtons.push({ value, el: b })
   }
-  for (const k of Object.keys(s3) as (keyof typeof s3)[]) {
-    advanced.appendChild(rowEl(s3[k].label, null, s3[k].input))
+  gReading.appendChild(rowEl('正文字号', readingFontHint, readingFontSeg))
+
+  const readingCol = document.createElement('select')
+  for (const w of [680, 744, 820]) {
+    const o = document.createElement('option')
+    o.value = String(w)
+    o.textContent = `${w}px`
+    readingCol.appendChild(o)
   }
-  const recentTitle = document.createElement('p')
-  recentTitle.className = 'settings-group-label'
-  recentTitle.textContent = '最近打开'
-  advanced.appendChild(recentTitle)
-  const recentBox = document.createElement('div')
-  recentBox.className = 'settings-recent'
-  advanced.appendChild(recentBox)
-  body.appendChild(advanced)
+  readingCol.onchange = () => {
+    reading = { ...reading, colWidth: Number(readingCol.value) }
+    h.onReadingChange({ ...reading })
+  }
+  gReading.appendChild(rowEl('版心宽度', hintEl('正文最大宽度'), readingCol))
+  readingPane.appendChild(gReading)
+
+  const preview = document.createElement('div')
+  preview.className = 'settings-reading-preview'
+  const previewLabel = document.createElement('span')
+  previewLabel.className = 'settings-reading-preview-label'
+  previewLabel.textContent = '排版预览'
+  const previewText = document.createElement('p')
+  previewText.className = 'settings-reading-preview-text'
+  previewText.textContent = '排版不是装饰。字号、行宽和留白，决定你读得多快、读多久。'
+  const previewMeta = document.createElement('span')
+  previewMeta.className = 'settings-reading-preview-meta'
+  preview.appendChild(previewLabel)
+  preview.appendChild(previewText)
+  preview.appendChild(previewMeta)
+  readingPane.appendChild(preview)
 
   // ---- 底部 ----
   const foot = document.createElement('div')
   foot.className = 'settings-foot'
   const note = document.createElement('span')
   note.className = 'note'
-  note.textContent = '偏好保存在本机'
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
   const resetBtn = document.createElement('button')
@@ -560,7 +647,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   resetBtn.className = 'settings-reset'
   resetBtn.textContent = '重置'
   resetBtn.id = 'settings-reset'
-  resetBtn.onclick = () => reset()
+  resetBtn.onclick = () => (activePane === 'app' ? resetApp() : resetReading())
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
   saveBtn.className = 'settings-save'
@@ -572,11 +659,15 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   foot.appendChild(actions)
 
   el.appendChild(head)
+  el.appendChild(tabs)
   el.appendChild(body)
   el.appendChild(foot)
 
   let prefs: SettingsPrefs = { ...h.getPrefs() }
-  let recent: string[] = []
+  let defaultFontSize = 16.5
+  let reading: ReadingView = h.getReading()
+  let activePane: 'app' | 'reading' = 'app'
+  let s3TestSeq = 0
 
   function group(labelText: string): HTMLElement {
     const g = document.createElement('section')
@@ -606,12 +697,26 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     return row
   }
 
-  function mkInput(labelText: string, value: string) {
+  function s3Field(labelText: string, placeholder: string): { el: HTMLElement; input: HTMLInputElement } {
+    const wrap = document.createElement('div')
+    wrap.className = 'settings-field'
+    const label = document.createElement('label')
+    const l = document.createElement('span')
+    l.textContent = labelText
     const input = document.createElement('input')
     input.type = 'text'
-    input.value = value
-    input.className = 'settings-input'
-    return { label: labelText, input }
+    input.className = 'settings-input settings-input-wide'
+    input.placeholder = placeholder
+    input.spellcheck = false
+    label.appendChild(l)
+    label.appendChild(input)
+    wrap.appendChild(label)
+    input.addEventListener('input', () => {
+      s3Result.textContent = '未测试'
+      s3Result.className = 'settings-test-result'
+      paintS3State()
+    })
+    return { el: wrap, input }
   }
 
   function switchEl(get: () => boolean, set: (v: boolean) => void): HTMLButtonElement {
@@ -631,9 +736,12 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     for (const c of themeCards) c.el.classList.toggle('on', c.value === theme)
   }
 
-  function paintFont(): void {
-    for (const b of fontButtons) b.el.classList.toggle('on', b.value === fontSize)
-    fontHint.textContent = `${fontSize}px · 行高 1.8`
+  function paintReading(): void {
+    for (const b of readingFontButtons) b.el.classList.toggle('on', b.value === reading.fontSize)
+    readingFontHint.textContent = `${reading.fontSize}px · 行高 1.8`
+    readingCol.value = String(reading.colWidth)
+    previewText.style.fontSize = `${reading.fontSize}px`
+    previewMeta.textContent = `${reading.fontSize}px · 版心 ${reading.colWidth}px`
   }
 
   function paintSwitch(b: HTMLButtonElement, on: boolean): void {
@@ -643,71 +751,139 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
 
   function paintPrefs(): void {
     modeSel.value = prefs.mode
-    colWidth.value = String(prefs.colWidth)
     paintSwitch(spell, prefs.spellcheck)
     paintSwitch(autoUpload, prefs.autoUpload)
     exportSel.value = prefs.exportFormat
   }
 
-  function reset(): void {
+  function readS3(): Settings['s3'] {
+    return {
+      endpoint: s3Endpoint.input.value.trim(),
+      bucket: s3Bucket.input.value.trim(),
+      region: s3Region.input.value.trim(),
+      public_base: s3Public.input.value.trim(),
+    }
+  }
+
+  function paintS3State(): void {
+    const cfg = readS3()
+    const configured = !!cfg.endpoint && !!cfg.bucket && !!cfg.region
+    s3Badge.textContent = configured ? '已配置' : '未配置'
+    s3Badge.classList.toggle('on', configured)
+    s3Test.disabled = !configured
+    autoUpload.disabled = !configured
+    if (!configured) paintSwitch(autoUpload, false)
+    else paintSwitch(autoUpload, prefs.autoUpload)
+  }
+
+  function paintDoc(): void {
+    docName.textContent = h.getDocLabel()
+  }
+
+  function setPane(pane: 'app' | 'reading'): void {
+    activePane = pane
+    for (const b of [appTab, readingTab]) {
+      const on = b.dataset.pane === pane
+      b.classList.toggle('on', on)
+      b.setAttribute('aria-selected', on ? 'true' : 'false')
+    }
+    appPane.hidden = pane !== 'app'
+    readingPane.hidden = pane !== 'reading'
+    note.textContent = ''
+    resetBtn.textContent = pane === 'app' ? '重置' : '恢复本篇默认'
+    body.scrollTop = 0
+  }
+
+  function resetApp(): void {
     theme = 'light'
-    fontSize = 16.5
-    prefs = { mode: 'detailed', colWidth: 744, spellcheck: false, autoUpload: true, showOutline: true, exportFormat: 'html' }
+    prefs = {
+      mode: 'detailed',
+      colWidth: 744,
+      spellcheck: false,
+      autoUpload: true,
+      showOutline: true,
+      exportFormat: 'html',
+    }
     imgFolder.value = ''
     autosave.value = '0'
-    s3.endpoint.input.value = ''
-    s3.bucket.input.value = ''
-    s3.region.input.value = ''
-    s3.public_base.input.value = ''
+    s3Endpoint.input.value = ''
+    s3Bucket.input.value = ''
+    s3Region.input.value = ''
+    s3Public.input.value = ''
     paintTheme()
-    paintFont()
     paintPrefs()
+    paintS3State()
     h.onThemePreview(theme)
-    h.onFontPreview(fontSize)
     h.onPrefsChange(prefs)
+  }
+
+  function resetReading(): void {
+    const d = h.getReadingDefaults()
+    reading = { fontSize: d.fontSize, colWidth: d.colWidth }
+    paintReading()
+    h.onReadingReset()
   }
 
   function collect(): Settings {
     return {
       theme,
-      font_size: fontSize,
+      font_size: defaultFontSize,
       image_folder: imgFolder.value.trim(),
       autosave_secs: Number(autosave.value) || 0,
-      s3: {
-        endpoint: s3.endpoint.input.value.trim(),
-        bucket: s3.bucket.input.value.trim(),
-        region: s3.region.input.value.trim(),
-        public_base: s3.public_base.input.value.trim(),
-      },
+      s3: readS3(),
       recent: [],
     }
   }
+
+  s3Test.onclick = () => {
+    const seq = ++s3TestSeq
+    s3Test.disabled = true
+    s3Test.textContent = '测试中…'
+    s3Result.textContent = '测试中…'
+    s3Result.className = 'settings-test-result'
+    h.onTestS3(readS3())
+      .then((msg) => {
+        if (seq !== s3TestSeq) return
+        s3Result.textContent = msg
+        s3Result.className = 'settings-test-result ok'
+      })
+      .catch((e) => {
+        if (seq !== s3TestSeq) return
+        const msg = String(e?.message ?? e).replace(/^Error:\s*/, '')
+        s3Result.textContent = msg
+        s3Result.className = 'settings-test-result err'
+      })
+      .finally(() => {
+        if (seq !== s3TestSeq) return
+        s3Test.disabled = false
+        s3Test.textContent = '测试连接'
+      })
+  }
+
+  appTab.onclick = () => setPane('app')
+  readingTab.onclick = () => setPane('reading')
 
   return {
     el,
     show(s: Settings): void {
       theme = s.theme || 'light'
-      fontSize = s.font_size > 0 ? s.font_size : 16.5
+      defaultFontSize = s.font_size > 0 ? s.font_size : 16.5
       prefs = { ...h.getPrefs() }
+      reading = { ...h.getReading() }
       imgFolder.value = s.image_folder ?? ''
       autosave.value = String(s.autosave_secs ?? 0)
-      s3.endpoint.input.value = s.s3?.endpoint ?? ''
-      s3.bucket.input.value = s.s3?.bucket ?? ''
-      s3.region.input.value = s.s3?.region ?? ''
-      s3.public_base.input.value = s.s3?.public_base ?? ''
+      s3Endpoint.input.value = s.s3?.endpoint ?? ''
+      s3Bucket.input.value = s.s3?.bucket ?? ''
+      s3Region.input.value = s.s3?.region ?? ''
+      s3Public.input.value = s.s3?.public_base ?? ''
+      s3Result.textContent = '未测试'
+      s3Result.className = 'settings-test-result'
       paintTheme()
-      paintFont()
       paintPrefs()
-      recent = s.recent ?? []
-      recentBox.textContent = ''
-      recent.forEach((p, index) => {
-        const row = document.createElement('div')
-        row.className = 'settings-recent-row'
-        row.textContent = p
-        row.title = p
-        row.onclick = () => h.onOpenRecent(index)
-        recentBox.appendChild(row)
-      })
+      paintS3State()
+      paintReading()
+      paintDoc()
+      setPane('app')
       el.hidden = false
     },
     close(): void {

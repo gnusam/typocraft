@@ -184,6 +184,50 @@ function assertHttps(url: string, label: string): void {
   if (parsed.protocol !== 'https:') throw new Error(`${label} 必须是 https`)
 }
 
+/**
+ * 设置页的“测试连接”：只验证配置能否拿到预签名地址，不把文件 PUT 上去，
+ * 所以不会在 bucket 里留测试垃圾。CORS / 网络错误会明确报出来。
+ */
+export async function testS3Config(cfg: S3Config): Promise<string> {
+  const endpoint = cfg.endpoint.trim()
+  const bucket = cfg.bucket.trim()
+  const region = cfg.region.trim()
+  const publicBase = cfg.public_base.trim()
+  if (!endpoint) throw new Error('请先填写预签名服务地址')
+  if (!bucket) throw new Error('请先填写 bucket')
+  if (!region) throw new Error('请先填写 region')
+  assertHttps(endpoint, '预签名服务')
+  if (publicBase) assertHttps(publicBase, '公开访问 URL 前缀')
+
+  let res: Response
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        bucket,
+        region,
+        key: `.markeditor-probe-${Date.now()}.png`,
+        content_type: 'image/png',
+        size: 1,
+      }),
+    })
+  } catch {
+    throw new Error('预签名服务不可达（网络错误或 CORS 限制）')
+  }
+  if (!res.ok) throw new Error(`预签名服务返回 HTTP ${res.status}`)
+  let reply: PresignReply
+  try {
+    reply = (await res.json()) as PresignReply
+  } catch {
+    throw new Error('预签名服务没有返回 JSON')
+  }
+  const uploadUrl = reply.upload_url ?? reply.uploadUrl
+  if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
+  assertHttps(uploadUrl, '上传地址')
+  return `预签名服务正常 · ${new URL(endpoint).host}`
+}
+
 const TEST_CFG: S3Config = {
   endpoint: 'https://api.example/presign',
   bucket: 'b',

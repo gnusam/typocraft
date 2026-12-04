@@ -113,6 +113,7 @@ Var hOptAssoc
 Var hOptContext
 Var hOptDefault
 Var hOptTag
+Var hOptImage
 Var OptTagIndex
 
 ; Uninstall registry key of a previous WiX installation,
@@ -150,7 +151,7 @@ Var VersionCompareResult
 !include "shortcuts.nsh"
 
 Name "${PRODUCTNAME}"
-BrandingText "${COPYRIGHT}"
+BrandingText "MarkEditor"
 OutFile "${OUTFILE}"
 
 ; We don't actually use this value as default install path,
@@ -286,9 +287,11 @@ Page custom MarkEditorOptionsPage MarkEditorOptionsLeave
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 ; 桌面快捷方式在上一页的安装选项里选；完成页不再重复放一个复选框。
 !define MUI_FINISHPAGE_TITLE "MarkEditor 安装完成"
-!define MUI_FINISHPAGE_TEXT "Markdown 已经就位。$\r$\n$\r$\n源码原样写回，块级虚拟化让大文件也保持流畅。"
+!define MUI_FINISHPAGE_TEXT "Markdown 已经就位。源码原样写回，块级虚拟化让大文件也保持流畅。"
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "运行 MarkEditor"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishPageShow
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 ; Allow hooks to `!undef` or redefine the finish page defines above
@@ -297,6 +300,12 @@ Page custom MarkEditorOptionsPage MarkEditorOptionsLeave
 !endif
 !insertmacro MUI_PAGE_FINISH
 
+Function FinishPageShow
+  ; MUI 的 RUN_TEXT 在部分语言/模板分支下会被语言字符串覆盖；这里直接改控件文字。
+  ${If} $mui.FinishPage.Run != 0
+    SendMessage $mui.FinishPage.Run ${WM_SETTEXT} 0 "STR:运行 MarkEditor"
+  ${EndIf}
+FunctionEnd
 Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
 FunctionEnd
@@ -323,6 +332,9 @@ FunctionEnd
 !insertmacro MUI_LANGUAGE "{{this}}"
 LangString choowHowToInstall 0 ""
 {{/each}}
+; SimpChinese.nlf 默认字体是宋体，在 150% 缩放下发虚；覆盖成与 App 一致的无衬线字体。
+LangString ^Font 0 "Microsoft YaHei UI"
+LangString ^FontSize 0 "9"
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
   !include "{{this}}"
@@ -823,37 +835,46 @@ Function MarkEditorOptionsPage
     Abort
   ${EndIf}
 
-  ${NSD_CreateLabel} 0 0 100% 24u "MarkEditor 已准备好。以下选项现在就能勾选；以后也可以在应用设置里调整。"
+  ; 和完成页共用同一条纸白品牌侧栏；正文起点与 MUI 内容页一致（120u）。
+  ${NSD_CreateBitmap} 0 0 109u 193u ""
+  Pop $0
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\sidebar.bmp "${SIDEBARIMAGE}"
+  ${NSD_SetBitmap} $0 "$PLUGINSDIR\sidebar.bmp" $hOptImage
+  System::Call 'gdi32::CreateSolidBrush(i 0x00ffffff) p .r0'
+  System::Call 'user32::SetClassLongPtr(p $hOptPage, i -10, p r0) i .r1'
+  System::Call 'user32::InvalidateRect(p $hOptPage, p 0, i 1)'
+  ${NSD_CreateLabel} 90u 0 190u 24u "勾选集成项，然后点击下一步。"
   Pop $0
 
-  ${NSD_CreateCheckbox} 0 30u 100% 13u "创建桌面快捷方式"
+  ${NSD_CreateCheckbox} 90u 30u 190u 13u "创建桌面快捷方式"
   Pop $hOptDesktop
   ${If} $OptDesktop = 1
     ${NSD_Check} $hOptDesktop
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 0 48u 100% 13u "关联 .md / .markdown 文档"
+  ${NSD_CreateCheckbox} 90u 48u 190u 13u "关联 .md / .markdown 文档"
   Pop $hOptAssoc
   ${If} $OptAssoc = 1
     ${NSD_Check} $hOptAssoc
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 0 66u 100% 13u "在右键菜单加入「用 MarkEditor 打开」"
+  ${NSD_CreateCheckbox} 90u 66u 190u 13u "右键菜单：用 MarkEditor 打开"
   Pop $hOptContext
   ${If} $OptContext = 1
     ${NSD_Check} $hOptContext
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 0 84u 100% 14u "注册为 .md 默认程序候选（系统设置里确认）"
+  ${NSD_CreateCheckbox} 90u 84u 190u 14u "注册为 .md 默认程序"
   Pop $hOptDefault
   ${If} $OptDefault = 1
     ${NSD_Check} $hOptDefault
   ${EndIf}
 
-  ${NSD_CreateLabel} 0 104u 100% 18u "只写入当前用户目录与 HKCU，不需要管理员权限；不会覆盖已有默认程序。"
+  ${NSD_CreateLabel} 90u 104u 190u 18u "只写当前用户目录，不覆盖默认程序。"
   Pop $0
 
-  ${NSD_CreateLabel} 0 126u 100% 16u "源码原样写回 · 块级虚拟化 · 大文件不卡"
+  ${NSD_CreateLabel} 90u 126u 190u 16u "源码原样写回 · 块级虚拟化 · 大文件不卡"
   Pop $hOptTag
   ${NSD_CreateTimer} MarkEditorTagTimer 1200
 
@@ -863,12 +884,12 @@ FunctionEnd
 Function MarkEditorTagTimer
   IntOp $OptTagIndex $OptTagIndex + 1
   ${If} $OptTagIndex = 1
-    StrCpy $0 "极简模式专注写作 · 详细模式展开大纲与性能信息"
+    StrCpy $0 "极简专注写作 · 详细展开大纲"
   ${ElseIf} $OptTagIndex = 2
-    StrCpy $0 "KaTeX 公式 · Mermaid 图表 · 直接落盘 PDF"
+    StrCpy $0 "公式、图表与 PDF 导出"
   ${Else}
     StrCpy $OptTagIndex 0
-    StrCpy $0 "源码原样写回 · 块级虚拟化 · 大文件不卡"
+    StrCpy $0 "源码原样写回 · 大文件不卡"
   ${EndIf}
   SendMessage $hOptTag ${WM_SETTEXT} 0 "STR:$0"
 FunctionEnd

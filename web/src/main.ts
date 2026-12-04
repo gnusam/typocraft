@@ -25,7 +25,7 @@ import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragr
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
-import { UploadQueue, runS3SelfTest } from './s3'
+import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
   createContextMenu,
   createExportPanel,
@@ -36,6 +36,7 @@ import {
   renderTabs,
   type Settings,
   type SettingsPrefs,
+  type ReadingView,
   type TabInfo,
   type WindowMode,
 } from './ui'
@@ -112,6 +113,8 @@ type Tab = {
   savedAt: number
   /** 打开时的字节数（状态栏 KB 用；编辑后不实时重算）。 */
   byteLen: number
+  /** 当前文档的阅读排版；按文件路径持久化，切换标签各自保留。 */
+  reading: ReadingView
 }
 
 const scroller = document.querySelector<HTMLElement>('#scroller')!
@@ -283,6 +286,71 @@ let prefs: SettingsPrefs = loadPrefs()
 // 先落模式再做别的：避免启动瞬间闪一下“详细模式的大纲”。
 document.documentElement.dataset.mode = prefs.mode
 document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
+
+// --- 当前文档的阅读排版 --------------------------------------------------
+// 阅读字号/版心不是全局设置：按文件路径记住，切换标签时各自恢复。
+const READING_KEY = 'md-reading-views'
+let readingViews: Record<string, ReadingView> = loadReadingViews()
+
+function loadReadingViews(): Record<string, ReadingView> {
+  try {
+    const raw = localStorage.getItem(READING_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, Partial<ReadingView>>
+    const out: Record<string, ReadingView> = {}
+    for (const [path, r] of Object.entries(parsed)) {
+      if (!path || !r) continue
+      const fontSize = Number(r.fontSize)
+      const colWidth = Number(r.colWidth)
+      if (fontSize >= 10 && fontSize <= 48 && colWidth >= 400 && colWidth <= 1200) {
+        out[path] = { fontSize, colWidth }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function saveReadingViews(): void {
+  try {
+    localStorage.setItem(READING_KEY, JSON.stringify(readingViews))
+  } catch {
+    /* 隐私模式等场景忽略 */
+  }
+}
+
+function readingDefaults(): ReadingView {
+  return {
+    fontSize: settings.font_size > 0 ? settings.font_size : 16.5,
+    colWidth: prefs.colWidth,
+  }
+}
+
+function readingForPath(path: string): ReadingView {
+  return (path && readingViews[path]) || readingDefaults()
+}
+
+function rememberReading(path: string, r: ReadingView): void {
+  if (!path) return
+  readingViews[path] = { ...r }
+  saveReadingViews()
+}
+
+function applyReading(r: ReadingView): void {
+  document.documentElement.style.setProperty('--md-font-size', `${r.fontSize}px`)
+  document.documentElement.style.setProperty('--md-col-w', `${r.colWidth}px`)
+  lastColWidth = r.colWidth
+  relayoutSoon()
+}
+
+/** 当前文档在设置面板里的标题。 */
+function docLabel(): string {
+  const t = cur()
+  if (!t?.path) return '未命名文档'
+  return t.path.split(/[\\/]/).pop() || t.path
+}
+
 
 const proxy = new Proxy(overlay, {
   onInput: (value, _sel) => {
@@ -569,6 +637,7 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     u16: { from: 0, bias: 0 },
     savedAt: Date.now(),
     byteLen: meta.byte_len,
+    reading: readingForPath(meta.path || key),
   }
   const exist = tabs.findIndex((x) => x.id === id)
   if (exist >= 0) tabs[exist] = t
@@ -598,6 +667,7 @@ async function newDoc(): Promise<DocMeta> {
     u16: { from: 0, bias: 0 },
     savedAt: 0,
     byteLen: 0,
+    reading: readingDefaults(),
   }
   tabs.push(t)
   await gotoTab(id)
@@ -631,6 +701,7 @@ async function gotoTab(id: string): Promise<void> {
   }
   v.commitU16()
   flushU16(target.blocks, target.u16)
+  applyReading(target.reading)
   v.setBlocks(target.blocks)
   docCharsCache = -1
   lastSavedAt = target.savedAt
@@ -937,7 +1008,6 @@ function relayoutSoon(): void {
 
 function applyPrefs(): void {
   document.documentElement.dataset.mode = prefs.mode
-  document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
   document.documentElement.style.setProperty(
     '--content-inset',
     prefs.mode === 'detailed' ? '46px' : '80px',
@@ -951,11 +1021,8 @@ function applyPrefs(): void {
   proxy.ta.spellcheck = prefs.spellcheck
   srcMode.spellcheck = prefs.spellcheck
   outlinePanel.setOpen(prefs.mode === 'detailed' && prefs.showOutline)
-  const colChanged = lastColWidth !== prefs.colWidth
-  lastColWidth = prefs.colWidth
   updateDocInfo()
-  if (colChanged) relayoutSoon()
-  else requestAnimationFrame(() => v?.update())
+  requestAnimationFrame(() => v?.update())
   void refreshOutline()
 }
 
@@ -968,14 +1035,6 @@ function setMode(mode: WindowMode): void {
 
 function toggleMode(): void {
   setMode(prefs.mode === 'detailed' ? 'minimal' : 'detailed')
-}
-
-function applyFontSize(px: number): void {
-  settings.font_size = px
-  appliedFontSize = px
-  if (px > 0) document.documentElement.style.setProperty('--md-font-size', `${px}px`)
-  else document.documentElement.style.removeProperty('--md-font-size')
-  relayoutSoon()
 }
 
 /** 标签栏。 */
@@ -997,8 +1056,7 @@ function renderTabBar() {
   updateDirtyUI()
 }
 
-/** 应用设置到界面（主题、字号、自动保存）。 */
-let appliedFontSize = -1
+/** 应用设置到界面（主题、自动保存）。阅读字号/版心由当前文档的 reading 控制。 */
 function applySettings() {
   const theme =
     settings.theme === 'auto'
@@ -1007,15 +1065,7 @@ function applySettings() {
         : 'light'
       : settings.theme || 'light'
   document.documentElement.dataset.theme = theme
-  if (settings.font_size > 0) {
-    document.documentElement.style.setProperty('--md-font-size', `${settings.font_size}px`)
-  } else {
-    document.documentElement.style.removeProperty('--md-font-size')
-  }
-  const fontChanged = appliedFontSize !== settings.font_size
-  appliedFontSize = settings.font_size
   applyAutosave()
-  if (fontChanged && typeof v !== 'undefined') relayoutSoon()
 }
 
 // --- 自动保存 -----------------------------------------------------------
@@ -1724,7 +1774,10 @@ async function doSaveAs(): Promise<boolean> {
   try {
     const p = await invoke<string | null>('save_document_as', { tab: t.id })
     if (!p) return false
+    const oldPath = t.path
     t.path = p
+    if (oldPath && oldPath !== p) delete readingViews[oldPath]
+    rememberReading(p, t.reading)
     if (t.id === curId) docPath = p
     sessionStorage.setItem('md-path', p)
     dirty = false
@@ -2099,7 +2152,6 @@ const uploadPanel = createUploadPanel()
 
 const settingsPanel = createSettingsPanel({
   onSave: (s) => void saveSettings(s),
-  onOpenRecent: (index) => void openRecent(index),
   getPrefs: () => prefs,
   onPrefsChange: (p) => {
     prefs = { ...p }
@@ -2110,16 +2162,29 @@ const settingsPanel = createSettingsPanel({
     settings.theme = theme
     applySettings()
   },
-  onFontPreview: (px) => applyFontSize(px),
   onOpenExport: () => void openExport(),
   onQuickExport: (kind) => void doExport(kind),
+  getReading: () => cur()?.reading ?? readingDefaults(),
+  getReadingDefaults: readingDefaults,
+  getDocLabel: docLabel,
+  onReadingChange: (r) => {
+    const t = cur()
+    if (!t) return
+    t.reading = { ...r }
+    rememberReading(t.path, t.reading)
+    applyReading(t.reading)
+    updateDocInfo()
+  },
+  onReadingReset: () => {
+    const t = cur()
+    if (!t) return
+    t.reading = readingDefaults()
+    rememberReading(t.path, t.reading)
+    applyReading(t.reading)
+    updateDocInfo()
+  },
+  onTestS3: (cfg) => testS3Config(cfg),
 })
-
-async function openRecent(index: number) {
-  const path = await invoke<string | null>('claim_recent', { index })
-  if (!path) return
-  await openDoc(path, true)
-}
 
 async function openSettings() {
   settingsPanel.show(settings)
