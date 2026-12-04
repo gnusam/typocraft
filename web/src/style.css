@@ -1692,3 +1692,99 @@ html[data-mode='minimal'] #srcmode {
 #topbar .topbar-spacer {
   display: none;
 }
+
+/* 导出弹窗（ui.ts 只造 DOM，外观在这里；否则会以无定位的 div 挂在 body 末尾，
+   body overflow hidden → 点导出看起来“没反应”） */
+#export-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+#export-panel .settings-box {
+  box-shadow: 0 18px 48px var(--shadow);
+}
+
+/* 设置里的快捷导出按钮 */
+.quick-export {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.quick-export button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.quick-export button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 导出弹窗：跟新面板同一套卡片样式 */
+#export-panel .settings-box {
+  width: min(460px, 92vw);
+  padding: 20px 22px 18px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px var(--shadow);
+}
+
+#export-panel .panel-title {
+  padding: 0 0 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--fg);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+#export-panel .settings-sub {
+  margin: 10px 0 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-faint);
+}
+
+#export-panel .settings-actions {
+  margin-top: 18px;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+#export-panel .settings-actions button {
+  padding: 6px 13px;
+  font-size: 12.5px;
+  color: var(--fg-dim);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#export-panel .settings-actions button:first-child {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+#export-panel .settings-actions button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#export-panel .settings-actions button:first-child:hover {
+  color: #fff;
+  filter: brightness(1.06);
+}

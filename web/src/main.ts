@@ -1976,7 +1976,10 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
         tab: tid(),
         defaultName: `${base}.html`,
       })
-      if (!p) return
+      if (!p) {
+        renderStats('已取消导出')
+        return
+      }
       renderStats(`已导出 HTML · ${p}`)
       return
     }
@@ -1992,7 +1995,10 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
       defaultName: `${base}.png`,
       bytes,
     })
-    if (!p) return
+    if (!p) {
+      renderStats('已取消导出')
+      return
+    }
     renderStats(`已导出 PNG · ${p}`)
   } catch (e) {
     renderStats(`导出失败：${String(e)}`)
@@ -2052,6 +2058,7 @@ const settingsPanel = createSettingsPanel({
   },
   onFontPreview: (px) => applyFontSize(px),
   onOpenExport: () => void openExport(),
+  onQuickExport: (kind) => void doExport(kind),
 })
 
 async function openRecent(index: number) {

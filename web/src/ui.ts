@@ -326,6 +326,8 @@ export type SettingsPanelHandlers = {
   onFontPreview: (px: number) => void
   /** 「导出」组里打开导出面板。 */
   onOpenExport: () => void
+  /** 「导出」组里的快捷导出（直接拉起保存对话框）。 */
+  onQuickExport: (kind: 'html' | 'pdf' | 'png') => void
 }
 
 /** 设置面板：详细模式是右侧停靠栏，极简模式是浮层。 */
@@ -501,6 +503,17 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     h.onPrefsChange(prefs)
   }
   gExport.appendChild(rowEl('默认格式', hintEl('更多菜单里的快速导出'), exportSel))
+  const quick = document.createElement('span')
+  quick.className = 'quick-export'
+  for (const kind of ['html', 'pdf', 'png'] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = kind.toUpperCase()
+    b.title = `导出 ${kind.toUpperCase()}`
+    b.onclick = () => h.onQuickExport(kind)
+    quick.appendChild(b)
+  }
+  gExport.appendChild(rowEl('快速导出', hintEl('直接选择保存位置'), quick))
   const exportBtn = document.createElement('button')
   exportBtn.type = 'button'
   exportBtn.className = 'settings-reset'
