@@ -7,7 +7,7 @@
 #    没配置下面的 secret 时，流程照常出包，只是产物是**未签名**的（不会因此失败）：
 #      - macOS：首次打开需右键打开，或 xattr -dr com.apple.quarantine <app>
 #      - Windows：会弹 SmartScreen「未知发布者」警告
-#    需要哪些 secret、怎么配，见 docs/RELEASE.md。
+#    需要哪些 secret、怎么配，见本文件的环境变量说明。
 name: Release
 
 on:
@@ -92,7 +92,7 @@ jobs:
 
       # 只出 MSI：NSIS 依赖的 nsis_tauri_utils.dll 会被 Windows Defender 误判成木马并当场隔离，
       # makensis 因此报 "Plugin not found" 中断。MSI 不依赖那个插件，可以直接出。
-      # NSIS 安装包在本地用 scripts/build-nsis.ps1 出（见 docs/RELEASE.md）。
+      # NSIS 安装包在本地用 scripts/build-nsis.ps1 出。
       - name: 打包（Windows）
         if: runner.os == 'Windows'
         run: npx tauri build --bundles msi

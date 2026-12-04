@@ -14,7 +14,7 @@ use comrak::Options;
 /// comrak 的**唯一**配置来源：解析（建块索引）与渲染必须用同一份，
 /// 否则块索引的 sourcepos 和最终 HTML 对不上。
 ///
-/// 特性取舍见计划第 2 章与 `md-bench` 实测：
+/// 特性取舍（按本项目实测）：
 /// - 表格 / 删除线 / 任务列表 / 自动链接：Typora 级必选。
 /// - 数学公式：comrak 只负责**识别** `$...$`，渲染交给前端 KaTeX（M4.1）。
 /// - 警告框（callout）：**打开** comrak 的 `alerts` 扩展（GitHub 风格 `> [!NOTE]`）。

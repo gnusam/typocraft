@@ -24,3 +24,11 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# 本地开发过程材料（不随仓库发布；保留在本机，便于继续开发）
+md-editor-plan.md
+md-editor-architecture.md
+docs/RELEASE.md
+docs/ponytail-audit.md
+md-bench/
+.oil-ui/

@@ -1,8 +1,15 @@
 {
   "name": "markeditor",
-  "private": true,
   "version": "0.1.0",
+  "description": "Typora-style WYSIWYG Markdown editor with block-level virtualization, built with Tauri 2 + Rust + comrak.",
+  "private": true,
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/laoertongxue/MarkEditor.git"
+  },
+  "homepage": "https://github.com/laoertongxue/MarkEditor",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

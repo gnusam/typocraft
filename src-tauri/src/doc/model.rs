@@ -5,7 +5,7 @@
 //! 一个中文字是 1 个 UTF-16 unit 但 2–4 个 UTF-8 字节，两套坐标不能直接互换。
 //! 实测：输入 "中文测试abc"，JS 侧长度 7，字节侧 15，**差 8**。
 //!
-//! 口径（来自 `md-bench` 对 comrak 1.2.0 的实测，见架构文档 4.1 节）：
+//! 口径（comrak 实测）：
 //! - `start.column` 是首字节的 1-based 位置 → `byte = line_start + (column - 1)`
 //! - `end.column` 是**末字节**的 1-based 位置 → `byte = line_start + column`（exclusive）
 //!

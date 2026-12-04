@@ -1,11 +1,11 @@
-﻿# 打包 Windows NSIS 安装包。
+# 打包 Windows NSIS 安装包。
 #
 # 为什么不用 `npx tauri build --bundles nsis` 直接出包：
 # Windows Defender 会把 Tauri 的 NSIS 插件 nsis_tauri_utils.dll 误判成
 # Trojan:Win32/Wacatac.H!ml 并当场隔离（每次解压都被杀），makensis 找不到插件
 # 就在 "pages\reinstall.nsh" 上报 "Plugin not found" 中断。
 # 这里把模板里仅有的 3 类插件调用换成 NSIS 自带能力，装完就不依赖那个插件了。
-# 详见 md-editor-plan.md 坑表 D10。
+# 原因就是上面这段（Defender 误报 Tauri 的 NSIS 插件）。
 #
 # 用法： powershell -ExecutionPolicy Bypass -File scripts\build-nsis.ps1
 $ErrorActionPreference = 'Stop'

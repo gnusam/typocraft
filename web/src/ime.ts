@@ -1,7 +1,7 @@
 /**
  * IME 守卫：组字期**绝不**回写 textarea.value。
  *
- * 三条硬规则（照搬 `md-bench/web/ime_test.html` 的 T1–T4，三平台通用）：
+ * 三条硬规则（来自既有 IME 测试的 T1–T4，三平台通用）：
  * 1. `compositionstart` → 组字中；`compositionend` → 结束。
  * 2. 组字期的 `input` 事件只更新预编辑文本，**不**把渲染结果写回 value。
  *    外部回写会打断输入法，候选窗直接消失（Windows WebView2 最常见的坑）。

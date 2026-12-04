@@ -104,7 +104,7 @@ jobs:
 
       # release 模式再跑一遍**全部**单测（含差分 fuzz）：
       # debug 构建里"整表重建"自愈会把行首表的错误盖住 → 只有 release 才暴露。
-      # 整篇重扫耗时也打在这个输出里（release 实测，架构文档 3.11 引用它）。
+      # 整篇重扫耗时也打在这个输出里（release 实测）。
       # 只在 Linux 跑一次：release 依赖已经被上面的 tauri build 编译过，基本是秒级增量。
       - name: Rust 单元测试（release，含差分 fuzz）
         if: runner.os == 'Linux'
@@ -116,7 +116,7 @@ jobs:
 
       # 只出 MSI：NSIS 依赖的 nsis_tauri_utils.dll 会被 Windows Defender 误判成木马并当场隔离，
       # makensis 因此报 "Plugin not found" 中断。MSI 不依赖那个插件，可以直接出。
-      # NSIS 安装包在本地用 scripts/build-nsis.ps1 出（见 docs/RELEASE.md）。
+      # NSIS 安装包在本地用 scripts/build-nsis.ps1 出。
       - name: 打包（Windows）
         if: runner.os == 'Windows'
         run: npx tauri build --bundles msi

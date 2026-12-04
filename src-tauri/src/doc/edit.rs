@@ -1674,6 +1674,35 @@ mod tests {
         assert_eq!(got, want, "块索引跟整篇重建对不上");
     }
 
+    /// 编辑让**窗口前面那个块**长进窗口里 → 左上下文必须把它带上。
+    ///
+    /// 摆法：第 9 行的列表项后面隔一个空行，接着几行定义行；编辑把第 16 行的定义
+    /// 改坏 → 整篇里列表的续行把中间那些定义行全吞了（`List(9,18)`），而窗口从
+    /// 第 11 行切起就看不到列表起点 → 那些行在窗口里仍是顶层定义。
+    /// 左上下文带三块（把那个列表也带上）→ 解析结果跟旧索引对不上 → 整篇重算。
+    /// fuzz 原始现场（seed=3370 step=16，本地 release 4096 种子级）。
+    #[test]
+    fn 窗口前面的块长进窗口时要整篇重算() {
+        let head = "    缩进代码\n1. 有序项\n标题\n=  标题\n[o]: http://example.com/|标题\"\n标题下面跟定义。\n[h]: http://example.c~~~h\n脚[a]: \n- 项目\n\n  [m]: http://exam]com/m\n[p]: <http://example.co m/p>\n  \t[f]: htt见[^f]//example.com/f\n[p]: <http://example.com/见[^f]>\n[p]: <http://exa    .com^>\n[p]: ";
+        let tail = "<http://example.com/p>\n[g]: <>\n  \t[f]: http:\n\nexample.com/f\n  - 嵌套项\n  - 嵌套项\n段落文本。\n  [n]: http://example.co[g]:n<div>\n  \t[f]: http:/[g]: http://xxample.com/f\n  - 嵌套项\n  [n]: http://example.com/n\n~~~\n代码\n~~~\n";
+        let mut e = Editor::new(&format!("{head}{tail}"));
+        let at = utf16_len(head) as u32;
+        e.edit(at, at, "[a]: ");
+        let fresh = BlockIndex::build(&e.doc);
+        let got: Vec<(BlockKind, usize, usize, usize, usize)> = e
+            .index
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        let want: Vec<(BlockKind, usize, usize, usize, usize)> = fresh
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+            .collect();
+        assert_eq!(got, want, "块索引跟整篇重建对不上");
+    }
+
     /// 改脚注引用里的字符 → 脚注编号是**文档级**的 → 要重扫。
     #[test]
     fn 改脚注引用要重扫() {
