@@ -565,6 +565,18 @@ fn set_close_ready(state: tauri::State<AppState>) {
     state.close_ready.store(true, Ordering::Relaxed);
 }
 
+/// 前端处理完未保存的标签后，让 Rust 真正销毁主窗口。
+///
+/// 不用前端 `getCurrentWindow().destroy()`：那需要 `core:window:allow-destroy`
+/// 权限，默认 capability 没有，Tauri 会拒绝 → 用户点右上角 X 看起来毫无反应。
+/// 走 Rust 命令不走前端权限表，三平台行为一致。
+#[tauri::command]
+fn close_main_window(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.destroy();
+    }
+}
+
 pub fn run() {
     let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>());
     let mut granted = HashSet::new();
@@ -634,7 +646,8 @@ pub fn run() {
             load_settings,
             save_settings,
             app_platform,
-            set_close_ready
+            set_close_ready,
+            close_main_window
         ])
         .on_webview_event(|webview, event| {
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {

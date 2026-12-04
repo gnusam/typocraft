@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import './style.css'
 import {
@@ -768,7 +767,7 @@ async function onCloseRequested() {
         if (!ok) return
       }
     }
-    await getCurrentWindow().destroy()
+    await invoke('close_main_window')
   } finally {
     closePrompt = false
   }
