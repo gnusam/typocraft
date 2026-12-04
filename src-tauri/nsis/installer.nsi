@@ -573,7 +573,8 @@ Section Install
   ${Else}
     DeleteRegKey HKCU "Software\MarkEditor"
     DeleteRegValue HKCU "Software\RegisteredApplications" "MarkEditor"
-    DeleteRegKey HKCU "Software\Classes\MarkEditor.md"
+    ; 不要删 Software\Classes\MarkEditor.md：它可能仍被"关联 .md"选项使用。
+    ; 关联取消时由上面的 APP_UNASSOCIATE 负责清理。
   ${EndIf}
 
   ; Create desktop shortcut for silent and passive installers
