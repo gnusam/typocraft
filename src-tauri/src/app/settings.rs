@@ -19,7 +19,7 @@ pub struct Settings {
     pub theme: String,
     /// 正文字号（px），0 表示用默认
     #[serde(default)]
-    pub font_size: u32,
+    pub font_size: f32,
     /// 图片存放子目录（相对文档目录），空 = 默认 `<文档名>.assets`
     #[serde(default)]
     pub image_folder: String,
@@ -40,7 +40,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "light".to_string(),
-            font_size: 0,
+            font_size: 0.0,
             image_folder: String::new(),
             autosave_secs: 0,
             s3: S3Config::default(),
@@ -119,8 +119,8 @@ impl Settings {
         if !matches!(self.theme.as_str(), "light" | "dark" | "auto") {
             self.theme = "light".to_string();
         }
-        if !(12..=48).contains(&self.font_size) {
-            self.font_size = 0;
+        if !(12.0..=48.0).contains(&self.font_size) {
+            self.font_size = 0.0;
         }
         if self.autosave_secs > 3600 {
             self.autosave_secs = 3600;
@@ -163,7 +163,7 @@ mod tests {
         let p = tmp_settings_path("roundtrip");
         let mut s = Settings::default();
         s.theme = "dark".to_string();
-        s.font_size = 16;
+        s.font_size = 16.0;
         s.image_folder = "img".to_string();
         s.autosave_secs = 30;
         s.s3.endpoint = "https://api.example.com/presign".to_string();
@@ -196,7 +196,7 @@ mod tests {
         let s = load_settings_from(&p);
         assert_eq!(s.theme, "dark");
         // 其余字段取默认值
-        assert_eq!(s.font_size, 0);
+        assert_eq!(s.font_size, 0.0);
         assert_eq!(s.image_folder, "");
         assert_eq!(s.autosave_secs, 0);
         assert_eq!(s.s3.endpoint, "");
@@ -212,7 +212,7 @@ mod tests {
 
         let s = load_settings_from(&p);
         assert_eq!(s.theme, "light");
-        assert_eq!(s.font_size, 0);
+        assert_eq!(s.font_size, 0.0);
         assert!(s.recent.is_empty());
 
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
@@ -223,7 +223,7 @@ mod tests {
         let p = tmp_settings_path("missing");
         let s = load_settings_from(&p);
         assert_eq!(s.theme, "light");
-        assert_eq!(s.font_size, 0);
+        assert_eq!(s.font_size, 0.0);
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
 
         let s = load_settings_from(&p);
         assert_eq!(s.theme, "light");
-        assert_eq!(s.font_size, 0);
+        assert_eq!(s.font_size, 0.0);
         assert_eq!(s.autosave_secs, 3600);
 
         let _ = std::fs::remove_dir_all(p.parent().unwrap());

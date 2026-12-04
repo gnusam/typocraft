@@ -2,7 +2,7 @@ pub mod app;
 pub mod doc;
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -340,6 +340,158 @@ async fn export_png_file(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// 把 `foo (1).pdf`、`foo (2).pdf` 这类候选找一个不存在的。
+#[cfg(target_os = "windows")]
+fn unique_pdf_path(base: PathBuf) -> PathBuf {
+    if !base.exists() {
+        return base;
+    }
+    let parent = base.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("未命名")
+        .to_string();
+    let ext = base
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("pdf")
+        .to_string();
+    for n in 1..1000 {
+        let candidate = parent.join(format!("{stem} ({n}).{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    base
+}
+
+/// PDF 直接落盘的位置：优先文档同目录同名 `.pdf`；未保存文档放「文档/MarkEditor」。
+#[cfg(target_os = "windows")]
+fn pdf_output_path(app: &tauri::AppHandle, doc_path: &str) -> Result<PathBuf, String> {
+    if doc_path.is_empty() {
+        let dir = app
+            .path()
+            .document_dir()
+            .map_err(|e| format!("取文档目录失败：{e}"))?
+            .join("MarkEditor");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败：{e}"))?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        return Ok(unique_pdf_path(dir.join(format!("未命名-{stamp}.pdf"))));
+    }
+    let p = Path::new(doc_path);
+    let parent = p.parent().ok_or_else(|| "文档没有父目录".to_string())?;
+    let stem = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("未命名");
+    Ok(unique_pdf_path(parent.join(format!("{stem}.pdf"))))
+}
+
+/// 直接导出 PDF：用 WebView2 的 `PrintToPdf` 写文件，**不弹系统打印框**。
+///
+/// 前端会先把整篇文档摆到一个 `#print-root` 里、切到打印布局，再调这个命令。
+/// `PrintToPdf` 是异步的，完成回调可能回到 UI 线程，所以命令通过 channel 等结果，
+/// 不能在 `with_webview` 的闭包里同步阻塞。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+async fn export_pdf_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    tab: String,
+) -> Result<String, String> {
+    let doc_path = with_doc(&state, &tab, |s| s.path.clone())?;
+    let out = pdf_output_path(&app, &doc_path)?;
+    let out_str = out.to_string_lossy().into_owned();
+    let print_path = out_str.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let tx_setup = tx.clone();
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "找不到主窗口".to_string())?;
+    window
+        .with_webview(move |webview| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2Environment6, ICoreWebView2_7,
+            };
+            use webview2_com::PrintToPdfCompletedHandler;
+            use windows::core::{Interface, PCWSTR};
+
+            let result = (|| -> Result<(), String> {
+                unsafe {
+                    let core = webview
+                        .controller()
+                        .CoreWebView2()
+                        .map_err(|e| e.to_string())?;
+                    let core: ICoreWebView2_7 = core.cast().map_err(|e| e.to_string())?;
+                    let env: ICoreWebView2Environment6 =
+                        webview.environment().cast().map_err(|e| e.to_string())?;
+                    let settings = env.CreatePrintSettings().map_err(|e| e.to_string())?;
+                    // A4（英寸），四周 0.55in ≈ 14mm；打印底色，不要页眉页脚。
+                    settings.SetPageWidth(8.27).map_err(|e| e.to_string())?;
+                    settings.SetPageHeight(11.69).map_err(|e| e.to_string())?;
+                    settings.SetMarginTop(0.55).map_err(|e| e.to_string())?;
+                    settings.SetMarginBottom(0.55).map_err(|e| e.to_string())?;
+                    settings.SetMarginLeft(0.55).map_err(|e| e.to_string())?;
+                    settings.SetMarginRight(0.55).map_err(|e| e.to_string())?;
+                    settings.SetScaleFactor(1.0).map_err(|e| e.to_string())?;
+                    settings
+                        .SetShouldPrintBackgrounds(true)
+                        .map_err(|e| e.to_string())?;
+                    settings
+                        .SetShouldPrintHeaderAndFooter(false)
+                        .map_err(|e| e.to_string())?;
+
+                    let wide: Vec<u16> = print_path
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let tx_pdf = tx.clone();
+                    let handler = PrintToPdfCompletedHandler::create(Box::new(move |hr, ok| {
+                        let res = if hr.is_ok() && ok {
+                            Ok(())
+                        } else {
+                            Err(format!("WebView2 打印失败：{hr:?}"))
+                        };
+                        let _ = tx_pdf.send(res);
+                        Ok(())
+                    }));
+                    core.PrintToPdf(PCWSTR(wide.as_ptr()), &settings, &handler)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            })();
+            if let Err(e) = result {
+                let _ = tx_setup.send(Err(e));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    let printed = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(std::time::Duration::from_secs(120))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|_| "导出 PDF 超时".to_string())?;
+    printed?;
+    Ok(out_str)
+}
+
+/// 非 Windows（项目主要目标是 Windows）没有 WebView2，保留明确报错。
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+async fn export_pdf_file(
+    _app: tauri::AppHandle,
+    _state: tauri::State<'_, AppState>,
+    _tab: String,
+) -> Result<String, String> {
+    Err("直接导出 PDF 目前只支持 Windows（WebView2 PrintToPdf）".to_string())
+}
+
+
 /// 全文搜索（M6.1）：返回命中位置（块索引 + 全局 UTF-16 偏移）。
 #[tauri::command]
 fn search_document(
@@ -477,6 +629,7 @@ pub fn run() {
             read_doc_image,
             export_html_file,
             export_png_file,
+            export_pdf_file,
             save_image,
             load_settings,
             save_settings,

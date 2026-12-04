@@ -25,7 +25,7 @@ import { caretRect, domToSource, pointToSource, sourceToDom, srcRange } from './
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
-import { elementToPng, makeExportStage, printHtml, runExportSelfTest } from './exporter'
+import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
 import { UploadQueue, runS3SelfTest } from './s3'
 import {
   createContextMenu,
@@ -1207,7 +1207,11 @@ function wireInput() {
   })
   document.addEventListener('click', () => setMenu(false))
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') setMenu(false)
+    if (e.key !== 'Escape') return
+    setMenu(false)
+    if (exportPanel.visible) exportPanel.close()
+    else if (searchPanel.visible) searchPanel.close()
+    else if (settingsPanel.visible) settingsPanel.close()
   })
 
   // 保存/打开的快捷键放**文档级**：代理 textarea 未必有焦点（刚打开文件时），
@@ -1984,9 +1988,7 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
       return
     }
     if (kind === 'pdf') {
-      const html = await invoke<string>('export_html', { tab: tid() })
-      printHtml(html)
-      renderStats('已调起系统打印（选"Microsoft Print to PDF"另存为 PDF）')
+      await exportPdfDirect()
       return
     }
     // PNG：整篇（临时把全部块摆到一个导出台上）
@@ -2002,6 +2004,59 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
     renderStats(`已导出 PNG · ${p}`)
   } catch (e) {
     renderStats(`导出失败：${String(e)}`)
+  }
+}
+
+/**
+ * 直接导出 PDF：把整篇摆到 `#content` 的打印舞台，切到浅色 + 打印布局，
+ * 让 WebView2 的 PrintToPdf 直接写盘（不弹系统打印框）。路径由 Rust 决定：
+ * 文档同目录同名 `.pdf`；未保存文档放「文档/MarkEditor/未命名-时间戳.pdf」。
+ */
+async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup: () => void }> {
+  const htmls = await invoke<string[]>('get_blocks_html', {
+    tab: tid(),
+    from: 0,
+    count: v.metaCount(),
+  })
+  const stage = makeExportStage(htmls)
+  stage.id = 'print-root'
+  // 屏幕上先放屏幕外，避免导出期间正文底部突然多出一大段；
+  // 打印时由 @media print 的 !important 改回正常文档流。
+  stage.style.cssText =
+    'position:absolute;left:-30000px;top:0;width:760px;background:#fff;color:#1f2328;padding:0;margin:0'
+  content.appendChild(stage)
+  const prevTheme = document.documentElement.dataset.theme
+  document.documentElement.dataset.theme = 'light'
+  document.documentElement.dataset.printing = '1'
+  const cleanup = () => {
+    stage.remove()
+    delete document.documentElement.dataset.printing
+    if (prevTheme) document.documentElement.dataset.theme = prevTheme
+  }
+  try {
+    await renderMath(stage)
+    await renderDiagrams(stage)
+    await resolveLocalImages(stage)
+    await waitImages(stage)
+    // 等一帧，确保打印布局（隐藏 chrome、重新流排）已经生效。
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+  } catch (e) {
+    cleanup()
+    throw e
+  }
+  return { stage, cleanup }
+}
+
+async function exportPdfDirect(): Promise<void> {
+  const { cleanup } = await preparePrintStage()
+  try {
+    renderStats('正在生成 PDF…')
+    const p = await invoke<string>('export_pdf_file', { tab: tid() })
+    renderStats(`已导出 PDF · ${p}`)
+  } catch (e) {
+    renderStats(`导出 PDF 失败：${String(e)}`)
+  } finally {
+    cleanup()
   }
 }
 

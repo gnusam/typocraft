@@ -559,6 +559,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   resetBtn.type = 'button'
   resetBtn.className = 'settings-reset'
   resetBtn.textContent = '重置'
+  resetBtn.id = 'settings-reset'
   resetBtn.onclick = () => reset()
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
@@ -732,7 +733,7 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
   box.appendChild(title)
   const desc = document.createElement('div')
   desc.className = 'settings-sub'
-  desc.textContent = '导出整篇文档（PNG 会临时全量渲染成一张长图）'
+  desc.textContent = '导出整篇文档（PDF 直接写盘；PNG 临时全量渲染成一张长图）'
   box.appendChild(desc)
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
@@ -746,7 +747,7 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
     actions.appendChild(b)
   }
   mk('导出 HTML', 'html')
-  mk('导出 PDF（系统打印）', 'pdf')
+  mk('导出 PDF', 'pdf')
   mk('导出 PNG', 'png')
   const close = document.createElement('button')
   close.textContent = '关闭'
@@ -761,6 +762,12 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
     el,
     show(): void {
       el.hidden = false
+    },
+    close(): void {
+      el.hidden = true
+    },
+    get visible(): boolean {
+      return !el.hidden
     },
   }
 }
