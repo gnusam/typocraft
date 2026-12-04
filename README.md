@@ -1,5 +1,8 @@
 # MarkEditor
 
+[![CI](https://github.com/laoertongxue/MarkEditor/actions/workflows/ci.yml/badge.svg)](https://github.com/laoertongxue/MarkEditor/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/laoertongxue/MarkEditor)](https://github.com/laoertongxue/MarkEditor/releases/latest)
+
 > **Typora 级所见即所得 Markdown 编辑器** —— 源码原样写回，块级虚拟化，大文件不卡。
 > Tauri 2 + Rust（comrak）+ 系统 WebView，支持 Windows / macOS / Linux。
 
@@ -15,7 +18,7 @@ multi-megabyte documents open instantly — and your Markdown is written back by
 | 平台 | 产物 |
 |---|---|
 | Windows x64 | `.msi` |
-| macOS | `.dmg`（Intel / Apple Silicon 取决于构建机） |
+| macOS Apple Silicon | `.dmg`（Intel 版暂未构建） |
 | Linux amd64 | `.deb` / `.AppImage` |
 
 > 安装包目前**未签名**。Windows 会出现 SmartScreen「未知发布者」提示；
