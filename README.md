@@ -17,10 +17,16 @@ multi-megabyte documents open instantly — and your Markdown is written back by
 
 | 平台 | 产物 |
 |---|---|
-| Windows x64 | `.msi` |
+| Windows x64 | `.msi`（通用）/ `.exe`（自定义安装器，可选桌面快捷方式、.md 关联、右键菜单） |
 | macOS Apple Silicon | `.dmg`（Intel 版暂未构建） |
 | Linux amd64 | `.deb` / `.AppImage` |
 
+> **Windows 自定义安装器**（.exe）会在安装向导里提供四个选项：
+> 创建桌面快捷方式、关联 .md、加入右键菜单、注册为 .md 默认程序候选。
+> 安装只写入当前用户目录与 HKCU，不需要管理员权限；Windows 10/11 的默认程序仍需在系统设置里最终确认。
+>
+> ![Windows 安装选项](docs/installer-options.png)
+>
 > 安装包目前**未签名**。Windows 会出现 SmartScreen「未知发布者」提示；
 > macOS 首次打开需右键 → 打开（或 `xattr -dr com.apple.quarantine <app>`）。
 >

@@ -90,12 +90,16 @@ jobs:
         if: runner.os == 'macOS'
         run: npx tauri build --bundles dmg
 
-      # 只出 MSI：NSIS 依赖的 nsis_tauri_utils.dll 会被 Windows Defender 误判成木马并当场隔离，
-      # makensis 因此报 "Plugin not found" 中断。MSI 不依赖那个插件，可以直接出。
-      # NSIS 安装包在本地用 scripts/build-nsis.ps1 出。
-      - name: 打包（Windows）
+      # MSI 是通用安装包；NSIS 是带安装选项（快捷方式/关联/右键菜单）的自定义安装器。
+      # NSIS 依赖的 nsis_tauri_utils.dll 有概率被 Defender 误报，失败时不让整个 Release 挂掉。
+      - name: 打包（Windows MSI）
         if: runner.os == 'Windows'
         run: npx tauri build --bundles msi
+
+      - name: 打包（Windows NSIS 自定义安装器，可选）
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: npx tauri build --bundles nsis
 
       # MSI 出来后再用 signtool 签名：tauri.conf.json 里的 bundle.windows.certificateThumbprint
       # 走的是「证书装在系统证书库里」的路子，CI 里用 PFX 更省事。
@@ -142,6 +146,7 @@ jobs:
           };
           const arch = f => (/aarch64|arm64/i.test(f) ? "aarch64" : "x64");
           for (const f of pick("msi", ".msi")) fs.copyFileSync(path.join(src, "msi", f), path.join(out, "MarkEditor_" + ver + "_" + arch(f) + ".msi"));
+          for (const f of pick("nsis", ".exe").filter(f => !/uninstall/i.test(f))) fs.copyFileSync(path.join(src, "nsis", f), path.join(out, "MarkEditor_" + ver + "_" + arch(f) + "-setup.exe"));
           for (const f of pick("dmg", ".dmg")) fs.copyFileSync(path.join(src, "dmg", f), path.join(out, "MarkEditor_" + ver + "_macOS_" + arch(f) + ".dmg"));
           for (const f of pick("deb", ".deb")) fs.copyFileSync(path.join(src, "deb", f), path.join(out, "MarkEditor_" + ver + "_amd64.deb"));
           for (const f of pick("appimage", ".appimage")) fs.copyFileSync(path.join(src, "appimage", f), path.join(out, "MarkEditor_" + ver + "_amd64.AppImage"));

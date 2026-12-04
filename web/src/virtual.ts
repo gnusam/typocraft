@@ -666,6 +666,15 @@ export class Virtualizer {
     this.heights = this.meta.map((b) => estimateHeight(b, this.charsPerLine, this.scale))
     this.measured = this.meta.map(() => false)
     this.calibrated = false
+    // 已挂载的块保留真实高度：字体/版心变化后它们的新高度必须重新量，
+    // 否则（尤其是 Mermaid 这种异步长高的块）后面的块仍按估算位置摆 → 文字重叠。
+    for (const [i, el] of this.nodes) {
+      const h = el.offsetHeight
+      if (h > 0) {
+        this.heights[i] = h
+        this.measured[i] = true
+      }
+    }
     this.recompute()
     this.update()
     this.scroller.scrollTop = Math.max(0, this.yAt(anchor) + delta)
