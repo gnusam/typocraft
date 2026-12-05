@@ -345,77 +345,65 @@ export type SettingsPanelHandlers = {
   onOpenExport: () => void
   /** 「导出」组里的快捷导出（直接拉起保存对话框）。 */
   onQuickExport: (kind: 'html' | 'pdf' | 'png') => void
-  /** 当前标签页的阅读排版。 */
-  getReading: () => ReadingView
-  /** 新文档的默认阅读排版。 */
-  getReadingDefaults: () => ReadingView
-  /** 当前文档标题（文件名 / 未命名）。 */
-  getDocLabel: () => string
-  /** 阅读排版即时预览并记到当前文档。 */
-  onReadingChange: (r: ReadingView) => void
-  /** 当前文档恢复默认排版。 */
-  onReadingReset: () => void
   /** 测试 S3 预签名服务（不真正上传文件）。 */
   onTestS3: (cfg: Settings['s3']) => Promise<string>
   /** 测试 S3 文件同步配置。 */
   onTestSync: (cfg: Settings['sync']) => Promise<string>
   onPickSyncRoot: () => Promise<string | null>
+  onOpenTrash: () => void
 }
 
-/** 设置面板：详细模式是右侧停靠栏，极简模式是浮层。 */
-export function createSettingsPanel(h: SettingsPanelHandlers) {
+/** 阅读设置独立浮层：只作用于当前文档，不进入应用设置。 */
+export type ReadingPopoverHandlers = {
+  getReading: () => ReadingView
+  getDefaults: () => ReadingView
+  getLabel: () => string
+  onChange: (r: ReadingView) => void
+  onReset: () => void
+}
+
+/** 应用设置：完整设置页，左侧分区，不再和当前文档的阅读排版混在一起。 */
+export function createSettingsPage(h: SettingsPanelHandlers) {
   const el = document.createElement('div')
-  el.id = 'settings-panel'
+  el.id = 'settings-page'
+  el.className = 'settings-page'
   el.hidden = true
 
   const head = document.createElement('div')
-  head.className = 'settings-head'
+  head.className = 'settings-page-head'
   const headText = document.createElement('div')
-  const title = document.createElement('h3')
-  title.textContent = '设置'
+  const title = document.createElement('h1')
+  title.textContent = '应用设置'
   const sub = document.createElement('p')
-  sub.className = 'sub'
-  sub.textContent = '应用偏好与本篇阅读排版分开保存'
+  sub.textContent = '应用级偏好，不包含当前文档的阅读排版'
   headText.appendChild(title)
   headText.appendChild(sub)
   const closeBtn = document.createElement('button')
-  closeBtn.className = 'settings-close'
+  closeBtn.className = 'settings-page-close'
   closeBtn.type = 'button'
-  closeBtn.textContent = '×'
-  closeBtn.title = '收起设置 (Esc)'
-  closeBtn.onclick = () => (el.hidden = true)
+  closeBtn.textContent = '完成'
+  closeBtn.title = '保存并关闭 (Esc)'
+  closeBtn.onclick = () => finish()
   head.appendChild(headText)
   head.appendChild(closeBtn)
 
-  const tabs = document.createElement('div')
-  tabs.className = 'settings-tabs'
-  tabs.setAttribute('role', 'tablist')
-  const appTab = document.createElement('button')
-  appTab.type = 'button'
-  appTab.textContent = '应用设置'
-  appTab.setAttribute('role', 'tab')
-  appTab.dataset.pane = 'app'
-  const readingTab = document.createElement('button')
-  readingTab.type = 'button'
-  readingTab.textContent = '阅读设置'
-  readingTab.setAttribute('role', 'tab')
-  readingTab.dataset.pane = 'reading'
-  tabs.appendChild(appTab)
-  tabs.appendChild(readingTab)
+  const shell = document.createElement('div')
+  shell.className = 'settings-shell'
+  const nav = document.createElement('aside')
+  nav.className = 'settings-nav'
+  nav.setAttribute('aria-label', '设置分区')
+  const body = document.createElement('main')
+  body.className = 'settings-content'
+  shell.appendChild(nav)
+  shell.appendChild(body)
+  el.appendChild(head)
+  el.appendChild(shell)
 
-  const body = document.createElement('div')
-  body.className = 'settings-body'
+  // 下面沿用现有表单控件，先挂到 staging，最后再按分区移动。
   const appPane = document.createElement('div')
-  appPane.className = 'settings-pane'
-  appPane.dataset.pane = 'app'
-  const readingPane = document.createElement('div')
-  readingPane.className = 'settings-pane'
-  readingPane.dataset.pane = 'reading'
-  body.appendChild(appPane)
-  body.appendChild(readingPane)
 
   // ---- 应用设置 / 外观 ----
-  const gAppearance = group('外观')
+  const gAppearance = group('主题')
   const cards = document.createElement('div')
   cards.className = 'theme-cards'
   let theme = 'light'
@@ -449,7 +437,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   appPane.appendChild(gAppearance)
 
   // ---- 应用设置 / 工作区 ----
-  const gWorkspace = group('工作区')
+  const gWorkspace = group('窗口布局')
   const modeSel = document.createElement('select')
   for (const [value, label] of [
     ['minimal', '极简模式'],
@@ -467,10 +455,15 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   gWorkspace.appendChild(
     rowEl('窗口模式', hintEl('极简只留顶栏，详细展开大纲与状态栏'), modeSel),
   )
+  const outlineSwitch = switchEl(() => prefs.showOutline, (v) => {
+    prefs.showOutline = v
+    h.onPrefsChange(prefs)
+  })
+  gWorkspace.appendChild(rowEl('显示大纲', hintEl('详细模式下显示左侧大纲'), outlineSwitch))
   appPane.appendChild(gWorkspace)
 
   // ---- 应用设置 / 编辑 ----
-  const gEditor = group('编辑')
+  const gEditor = group('编辑行为')
   const autosave = document.createElement('select')
   for (const secs of [0, 10, 30, 60]) {
     const o = document.createElement('option')
@@ -487,7 +480,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   appPane.appendChild(gEditor)
 
   // ---- 应用设置 / 版本历史 ----
-  const gHistory = group('版本历史')
+  const gHistory = group('保留规则')
   const historyLimit = document.createElement('select')
   for (const n of [50, 100, 200, 500]) {
     const o = document.createElement('option')
@@ -512,7 +505,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   appPane.appendChild(gHistory)
 
   // ---- 应用设置 / 图片与文件 ----
-  const gFiles = group('图片与文件')
+  const gFiles = group('图片与附件')
   const imgFolder = document.createElement('input')
   imgFolder.type = 'text'
   imgFolder.placeholder = './assets'
@@ -685,109 +678,103 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   gExport.appendChild(rowEl('导出文档', null, exportBtn))
   appPane.appendChild(gExport)
 
-  // ---- 阅读设置 / 当前文档 ----
-  const docCard = document.createElement('div')
-  docCard.className = 'settings-doc-card'
-  const docKicker = document.createElement('span')
-  docKicker.className = 'settings-doc-kicker'
-  docKicker.textContent = '当前文档'
-  const docName = document.createElement('strong')
-  docName.className = 'settings-doc-name'
-  const docNote = document.createElement('span')
-  docNote.className = 'settings-doc-note'
-  docNote.textContent = '只影响当前文档；切换文件后各自恢复'
-  docCard.appendChild(docKicker)
-  docCard.appendChild(docName)
-  docCard.appendChild(docNote)
-  readingPane.appendChild(docCard)
+  // ---- 分区导航 ----
+  const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
+    { id: 'appearance', label: '外观与工作区', hint: '主题、窗口、大纲', items: [gAppearance, gWorkspace] },
+    { id: 'editor', label: '编辑器', hint: '自动保存、拼写检查', items: [gEditor] },
+    { id: 'files', label: '文件与图片', hint: '附件位置、S3 图片上传', items: [gFiles, gS3] },
+    { id: 'sync', label: '同步', hint: 'S3 文件同步、自动同步', items: [syncDetails] },
+    { id: 'history', label: '版本与回收站', hint: '保留策略、文件恢复', items: [gHistory] },
+    { id: 'export', label: '导出', hint: '默认格式、快速导出', items: [gExport] },
+  ]
+  const categoriesEl: HTMLElement[] = []
+  const navButtons: HTMLButtonElement[] = []
+  let activeCategory = 'appearance'
 
-  const gReading = group('阅读排版')
-  const readingFontSeg = document.createElement('span')
-  readingFontSeg.className = 'settings-seg reading-font-seg'
-  const readingFontHint = document.createElement('span')
-  readingFontHint.className = 'hint'
-  const readingFontButtons: { value: number; el: HTMLButtonElement }[] = []
-  for (const [value, label] of [
-    [15, '小'],
-    [16.5, '标准'],
-    [18, '大'],
-    [20, '特大'],
-  ] as const) {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.dataset.font = String(value)
-    b.textContent = label
-    b.onclick = () => {
-      reading = { ...reading, fontSize: value }
-      paintReading()
-      h.onReadingChange({ ...reading })
+  for (const cat of categories) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'settings-nav-item'
+    btn.dataset.category = cat.id
+    const label = document.createElement('span')
+    label.className = 'settings-nav-label'
+    label.textContent = cat.label
+    const hint = document.createElement('span')
+    hint.className = 'settings-nav-hint'
+    hint.textContent = cat.hint
+    btn.appendChild(label)
+    btn.appendChild(hint)
+    btn.onclick = () => setCategory(cat.id)
+    nav.appendChild(btn)
+    navButtons.push(btn)
+
+    const section = document.createElement('section')
+    section.className = 'settings-category'
+    section.dataset.category = cat.id
+    const catHead = document.createElement('div')
+    catHead.className = 'settings-category-head'
+    const h2 = document.createElement('h2')
+    h2.textContent = cat.label
+    catHead.appendChild(h2)
+    section.appendChild(catHead)
+    for (const item of cat.items) section.appendChild(item)
+    if (cat.id === 'history') {
+      const openTrash = document.createElement('button')
+      openTrash.type = 'button'
+      openTrash.className = 'settings-reset'
+      openTrash.textContent = '打开回收站…'
+      openTrash.onclick = () => {
+        el.hidden = true
+        h.onOpenTrash()
+      }
+      section.appendChild(rowEl('文件回收站', hintEl('恢复或彻底删除已删除的文件'), openTrash))
     }
-    readingFontSeg.appendChild(b)
-    readingFontButtons.push({ value, el: b })
+    body.appendChild(section)
+    categoriesEl.push(section)
   }
-  gReading.appendChild(rowEl('正文字号', readingFontHint, readingFontSeg))
 
-  const readingCol = document.createElement('select')
-  for (const w of [680, 744, 820]) {
-    const o = document.createElement('option')
-    o.value = String(w)
-    o.textContent = `${w}px`
-    readingCol.appendChild(o)
+  function setCategory(id: string): void {
+    activeCategory = id
+    for (const b of navButtons) {
+      const on = b.dataset.category === id
+      b.classList.toggle('active', on)
+      b.setAttribute('aria-current', on ? 'page' : 'false')
+    }
+    for (const section of categoriesEl) {
+      section.hidden = section.dataset.category !== id
+    }
+    body.scrollTop = 0
   }
-  readingCol.onchange = () => {
-    reading = { ...reading, colWidth: Number(readingCol.value) }
-    h.onReadingChange({ ...reading })
-  }
-  gReading.appendChild(rowEl('版心宽度', hintEl('正文最大宽度'), readingCol))
-  readingPane.appendChild(gReading)
-
-  const preview = document.createElement('div')
-  preview.className = 'settings-reading-preview'
-  const previewLabel = document.createElement('span')
-  previewLabel.className = 'settings-reading-preview-label'
-  previewLabel.textContent = '排版预览'
-  const previewText = document.createElement('p')
-  previewText.className = 'settings-reading-preview-text'
-  previewText.textContent = '排版不是装饰。字号、行宽和留白，决定你读得多快、读多久。'
-  const previewMeta = document.createElement('span')
-  previewMeta.className = 'settings-reading-preview-meta'
-  preview.appendChild(previewLabel)
-  preview.appendChild(previewText)
-  preview.appendChild(previewMeta)
-  readingPane.appendChild(preview)
 
   // ---- 底部 ----
   const foot = document.createElement('div')
-  foot.className = 'settings-foot'
+  foot.className = 'settings-page-foot'
   const note = document.createElement('span')
-  note.className = 'note'
+  note.className = 'settings-page-note'
+  note.textContent = '设置保存在本机'
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
   const resetBtn = document.createElement('button')
   resetBtn.type = 'button'
   resetBtn.className = 'settings-reset'
-  resetBtn.textContent = '重置'
+  resetBtn.textContent = '重置应用设置'
   resetBtn.id = 'settings-reset'
-  resetBtn.onclick = () => (activePane === 'app' ? resetApp() : resetReading())
+  resetBtn.onclick = () => {
+    if (window.confirm('把应用设置恢复为默认值？阅读排版不会被重置。')) resetApp()
+  }
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
   saveBtn.className = 'settings-save'
   saveBtn.textContent = '完成'
-  saveBtn.onclick = () => h.onSave(collect())
+  saveBtn.onclick = () => finish()
   actions.appendChild(resetBtn)
   actions.appendChild(saveBtn)
   foot.appendChild(note)
   foot.appendChild(actions)
-
-  el.appendChild(head)
-  el.appendChild(tabs)
-  el.appendChild(body)
   el.appendChild(foot)
 
   let prefs: SettingsPrefs = { ...h.getPrefs() }
   let defaultFontSize = 16.5
-  let reading: ReadingView = h.getReading()
-  let activePane: 'app' | 'reading' = 'app'
   let s3TestSeq = 0
 
   function group(labelText: string): HTMLElement {
@@ -880,14 +867,6 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     for (const c of themeCards) c.el.classList.toggle('on', c.value === theme)
   }
 
-  function paintReading(): void {
-    for (const b of readingFontButtons) b.el.classList.toggle('on', b.value === reading.fontSize)
-    readingFontHint.textContent = `${reading.fontSize}px · 行高 1.8`
-    readingCol.value = String(reading.colWidth)
-    previewText.style.fontSize = `${reading.fontSize}px`
-    previewMeta.textContent = `${reading.fontSize}px · 版心 ${reading.colWidth}px`
-  }
-
   function paintSwitch(b: HTMLButtonElement, on: boolean): void {
     b.classList.toggle('on', on)
     b.setAttribute('aria-checked', on ? 'true' : 'false')
@@ -896,6 +875,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   function paintPrefs(): void {
     modeSel.value = prefs.mode
     paintSwitch(spell, prefs.spellcheck)
+    paintSwitch(outlineSwitch, prefs.showOutline)
     paintSwitch(autoUpload, prefs.autoUpload)
     exportSel.value = prefs.exportFormat
   }
@@ -970,24 +950,6 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       })
   }
 
-  function paintDoc(): void {
-    docName.textContent = h.getDocLabel()
-  }
-
-  function setPane(pane: 'app' | 'reading'): void {
-    activePane = pane
-    for (const b of [appTab, readingTab]) {
-      const on = b.dataset.pane === pane
-      b.classList.toggle('on', on)
-      b.setAttribute('aria-selected', on ? 'true' : 'false')
-    }
-    appPane.hidden = pane !== 'app'
-    readingPane.hidden = pane !== 'reading'
-    note.textContent = ''
-    resetBtn.textContent = pane === 'app' ? '重置' : '恢复本篇默认'
-    body.scrollTop = 0
-  }
-
   function resetApp(): void {
     theme = 'light'
     prefs = {
@@ -1023,13 +985,6 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     paintSyncState()
     h.onThemePreview(theme)
     h.onPrefsChange(prefs)
-  }
-
-  function resetReading(): void {
-    const d = h.getReadingDefaults()
-    reading = { fontSize: d.fontSize, colWidth: d.colWidth }
-    paintReading()
-    h.onReadingReset()
   }
 
   function collect(): Settings {
@@ -1071,8 +1026,9 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       })
   }
 
-  appTab.onclick = () => setPane('app')
-  readingTab.onclick = () => setPane('reading')
+  function finish(): void {
+    h.onSave(collect())
+  }
 
   return {
     el,
@@ -1080,7 +1036,6 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       theme = s.theme || 'light'
       defaultFontSize = s.font_size > 0 ? s.font_size : 16.5
       prefs = { ...h.getPrefs() }
-      reading = { ...h.getReading() }
       imgFolder.value = s.image_folder ?? ''
       autosave.value = String(s.autosave_secs ?? 0)
       historyLimit.value = String(s.history_limit || 100)
@@ -1108,10 +1063,162 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       paintPrefs()
       paintS3State()
       paintSyncState()
-      paintReading()
-      paintDoc()
-      setPane('app')
+      setCategory(activeCategory)
       el.hidden = false
+    },
+    close(): void {
+      el.hidden = true
+    },
+    /** Esc / 返回时也保存：设置页没有“取消”这个语义，避免静默丢字段。 */
+    requestClose(): void {
+      finish()
+    },
+    get visible(): boolean {
+      return !el.hidden
+    },
+    collect,
+  }
+}
+
+/** 当前文档的阅读排版浮层：和应用设置彻底分开。 */
+export function createReadingPopover(h: ReadingPopoverHandlers) {
+  const el = document.createElement('div')
+  el.id = 'reading-popover'
+  el.hidden = true
+  el.setAttribute('role', 'dialog')
+  el.setAttribute('aria-label', '阅读设置')
+
+  const box = document.createElement('div')
+  box.className = 'reading-popover-box'
+  const head = document.createElement('div')
+  head.className = 'reading-popover-head'
+  const headText = document.createElement('div')
+  const kicker = document.createElement('span')
+  kicker.className = 'reading-kicker'
+  kicker.textContent = '当前文档'
+  const name = document.createElement('strong')
+  name.className = 'reading-doc-name'
+  headText.appendChild(kicker)
+  headText.appendChild(name)
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.className = 'settings-page-close'
+  close.textContent = '×'
+  close.title = '关闭阅读设置'
+  close.onclick = () => (el.hidden = true)
+  head.appendChild(headText)
+  head.appendChild(close)
+
+  const body = document.createElement('div')
+  body.className = 'reading-popover-body'
+  const g = document.createElement('div')
+  g.className = 'reading-group'
+  const fontLabel = document.createElement('div')
+  fontLabel.className = 'reading-group-label'
+  fontLabel.textContent = '正文字号'
+  const fontSeg = document.createElement('div')
+  fontSeg.className = 'reading-font-seg'
+  const buttons: { value: number; el: HTMLButtonElement }[] = []
+  for (const [value, label] of [
+    [15, '小'],
+    [16.5, '标准'],
+    [18, '大'],
+    [20, '特大'],
+  ] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = label
+    b.onclick = () => {
+      reading = { ...reading, fontSize: value }
+      paint()
+      h.onChange({ ...reading })
+    }
+    fontSeg.appendChild(b)
+    buttons.push({ value, el: b })
+  }
+  g.appendChild(fontLabel)
+  g.appendChild(fontSeg)
+  body.appendChild(g)
+
+  const widthRow = document.createElement('label')
+  widthRow.className = 'reading-row'
+  const widthText = document.createElement('span')
+  widthText.textContent = '版心宽度'
+  const widthSel = document.createElement('select')
+  for (const w of [680, 744, 820]) {
+    const o = document.createElement('option')
+    o.value = String(w)
+    o.textContent = `${w}px`
+    widthSel.appendChild(o)
+  }
+  widthSel.onchange = () => {
+    reading = { ...reading, colWidth: Number(widthSel.value) }
+    paint()
+    h.onChange({ ...reading })
+  }
+  widthRow.appendChild(widthText)
+  widthRow.appendChild(widthSel)
+  body.appendChild(widthRow)
+
+  const preview = document.createElement('div')
+  preview.className = 'reading-preview'
+  const previewLabel = document.createElement('span')
+  previewLabel.className = 'reading-preview-label'
+  previewLabel.textContent = '排版预览'
+  const previewText = document.createElement('p')
+  previewText.className = 'reading-preview-text'
+  previewText.textContent = '正文示例：一行字，两行字，看看当前字号和版心的阅读节奏。'
+  const previewMeta = document.createElement('span')
+  previewMeta.className = 'reading-preview-meta'
+  preview.appendChild(previewLabel)
+  preview.appendChild(previewText)
+  preview.appendChild(previewMeta)
+  body.appendChild(preview)
+
+  const foot = document.createElement('div')
+  foot.className = 'reading-popover-foot'
+  const note = document.createElement('span')
+  note.textContent = '只影响当前文档；切换文件各自恢复'
+  const reset = document.createElement('button')
+  reset.type = 'button'
+  reset.className = 'settings-reset'
+  reset.textContent = '恢复默认'
+  reset.onclick = () => {
+    reading = { ...h.getDefaults() }
+    paint()
+    h.onReset()
+  }
+  foot.appendChild(note)
+  foot.appendChild(reset)
+  box.appendChild(head)
+  box.appendChild(body)
+  box.appendChild(foot)
+  el.appendChild(box)
+
+  let reading = h.getReading()
+
+  function paint(): void {
+    for (const b of buttons) b.el.classList.toggle('on', b.value === reading.fontSize)
+    widthSel.value = String(reading.colWidth)
+    previewText.style.fontSize = `${reading.fontSize}px`
+    const scale = reading.colWidth === 680 ? 82 : reading.colWidth === 744 ? 90 : 100
+    previewText.style.width = `${scale}%`
+    previewMeta.textContent = `${reading.fontSize}px · 版心 ${reading.colWidth}px`
+  }
+
+  return {
+    el,
+    show(): void {
+      reading = { ...h.getReading() }
+      name.textContent = h.getLabel()
+      paint()
+      el.hidden = false
+    },
+    refresh(): void {
+      if (el.hidden) return
+      reading = { ...h.getReading() }
+      name.textContent = h.getLabel()
+      paint()
     },
     close(): void {
       el.hidden = true
@@ -1119,7 +1226,6 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     get visible(): boolean {
       return !el.hidden
     },
-    collect,
   }
 }
 

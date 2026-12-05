@@ -32,7 +32,8 @@ import {
   createHistoryPanel,
   createOutlinePanel,
   createSearchPanel,
-  createSettingsPanel,
+  createReadingPopover,
+  createSettingsPage,
   createTrashPanel,
   createUploadPanel,
   renderTabs,
@@ -362,8 +363,8 @@ function saveReadingViews(): void {
 
 function readingDefaults(): ReadingView {
   return {
-    fontSize: settings.font_size > 0 ? settings.font_size : 16.5,
-    colWidth: prefs.colWidth,
+    fontSize: 16.5,
+    colWidth: 744,
   }
 }
 
@@ -484,7 +485,8 @@ async function main() {
   // 面板定位：大纲和设置是工作区的一部分（设置是停靠/浮层），其余仍是 body 级浮层。
   const workarea = document.querySelector<HTMLElement>('#workarea')!
   workarea.insertBefore(outlinePanel.el, scroller)
-  workarea.appendChild(settingsPanel.el)
+  document.body.appendChild(settingsPanel.el)
+  document.body.appendChild(readingPanel.el)
   document.body.appendChild(searchPanel.el)
   document.body.appendChild(exportPanel.el)
   document.body.appendChild(historyPanel.el)
@@ -500,6 +502,7 @@ async function main() {
   // 窗口尺寸变了（含最大化 / 拖边）：宽度变了要重新校准折行与高度。
   let resizeTimer = 0
   window.addEventListener('resize', () => {
+    if (readingPanel.visible) positionReadingPanel()
     clearTimeout(resizeTimer)
     resizeTimer = window.setTimeout(() => {
       v.relayout()
@@ -744,6 +747,7 @@ async function gotoTab(id: string): Promise<void> {
   v.commitU16()
   flushU16(target.blocks, target.u16)
   applyReading(target.reading)
+  readingPanel.refresh()
   v.setBlocks(target.blocks)
   docCharsCache = -1
   lastSavedAt = target.savedAt
@@ -1251,6 +1255,10 @@ function wireInput() {
 
   // 新顶栏的图标入口。
   document.querySelector('#icon-search')!.addEventListener('click', () => void openSearch())
+  document.querySelector('#icon-reading')!.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleReadingPanel()
+  })
   document.querySelector('#icon-history')!.addEventListener('click', () => void openHistory())
   document.querySelector('#icon-settings')!.addEventListener('click', () => void openSettings())
   document.querySelector('#icon-theme')!.addEventListener('click', () => void toggleTheme())
@@ -1288,6 +1296,9 @@ function wireInput() {
       case 'save':
         void doSave()
         break
+      case 'save-as':
+        void doSaveAs()
+        break
       case 'export':
         void openExport()
         break
@@ -1299,6 +1310,12 @@ function wireInput() {
         break
       case 'outline':
         void toggleOutline()
+        break
+      case 'reading-settings':
+        toggleReadingPanel()
+        break
+      case 'app-settings':
+        void openSettings()
         break
       case 'history':
         void openHistory()
@@ -1321,6 +1338,14 @@ function wireInput() {
     }
   })
   document.addEventListener('click', () => setMenu(false))
+  document.addEventListener('click', (e) => {
+    if (!readingPanel.visible) return
+    const target = e.target as Node
+    if (readingPanel.el.contains(target)) return
+    const elTarget = e.target as HTMLElement
+    if (elTarget.closest('#icon-reading') || elTarget.closest('#more-menu')) return
+    closeReadingPanel()
+  })
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     setMenu(false)
@@ -1328,7 +1353,8 @@ function wireInput() {
     else if (searchPanel.visible) searchPanel.close()
     else if (historyPanel.visible) historyPanel.close()
     else if (trashPanel.visible) trashPanel.close()
-    else if (settingsPanel.visible) settingsPanel.close()
+    else if (readingPanel.visible) closeReadingPanel()
+    else if (settingsPanel.visible) settingsPanel.requestClose()
   })
 
   // 保存/打开的快捷键放**文档级**：代理 textarea 未必有焦点（刚打开文件时），
@@ -2218,7 +2244,7 @@ async function toggleTheme() {
 
 const uploadPanel = createUploadPanel()
 
-const settingsPanel = createSettingsPanel({
+const settingsPanel = createSettingsPage({
   onSave: (s) => void saveSettings(s),
   getPrefs: () => prefs,
   onPrefsChange: (p) => {
@@ -2232,10 +2258,17 @@ const settingsPanel = createSettingsPanel({
   },
   onOpenExport: () => void openExport(),
   onQuickExport: (kind) => void doExport(kind),
+  onOpenTrash: () => trashPanel.show(),
+  onTestS3: (cfg) => testS3Config(cfg),
+  onTestSync: (cfg) => invoke<string>('s3_sync_test', { config: cfg }),
+  onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
+})
+
+const readingPanel = createReadingPopover({
   getReading: () => cur()?.reading ?? readingDefaults(),
-  getReadingDefaults: readingDefaults,
-  getDocLabel: docLabel,
-  onReadingChange: (r) => {
+  getDefaults: readingDefaults,
+  getLabel: docLabel,
+  onChange: (r) => {
     const t = cur()
     if (!t) return
     t.reading = { ...r }
@@ -2243,7 +2276,7 @@ const settingsPanel = createSettingsPanel({
     applyReading(t.reading)
     updateDocInfo()
   },
-  onReadingReset: () => {
+  onReset: () => {
     const t = cur()
     if (!t) return
     t.reading = readingDefaults()
@@ -2251,9 +2284,6 @@ const settingsPanel = createSettingsPanel({
     applyReading(t.reading)
     updateDocInfo()
   },
-  onTestS3: (cfg) => testS3Config(cfg),
-  onTestSync: (cfg) => invoke<string>('s3_sync_test', { config: cfg }),
-  onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
 })
 
 const historyPanel = createHistoryPanel({
@@ -2277,7 +2307,43 @@ const trashPanel = createTrashPanel({
   open: (path) => openDoc(path, true).then(() => undefined),
 })
 
+function readingButton(): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>('#icon-reading')
+}
+
+function positionReadingPanel(): void {
+  const btn = readingButton()
+  if (!btn) return
+  const rect = btn.getBoundingClientRect()
+  const context = document.querySelector<HTMLElement>('#contextbar')
+  const top = context && !context.hidden ? context.getBoundingClientRect().bottom + 10 : rect.bottom + 8
+  readingPanel.el.style.top = `${Math.round(top)}px`
+  readingPanel.el.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`
+}
+
+function closeReadingPanel(): void {
+  readingPanel.close()
+  const btn = readingButton()
+  btn?.classList.remove('active')
+  btn?.setAttribute('aria-expanded', 'false')
+}
+
+function openReadingPanel(): void {
+  settingsPanel.close()
+  readingPanel.show()
+  positionReadingPanel()
+  const btn = readingButton()
+  btn?.classList.add('active')
+  btn?.setAttribute('aria-expanded', 'true')
+}
+
+function toggleReadingPanel(): void {
+  if (readingPanel.visible) closeReadingPanel()
+  else openReadingPanel()
+}
+
 async function openSettings() {
+  closeReadingPanel()
   settingsPanel.show(settings)
   requestAnimationFrame(() => v?.update())
 }
