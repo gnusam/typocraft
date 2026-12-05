@@ -29,6 +29,9 @@ pub struct Settings {
     /// S3 预签名服务配置（**本地绝不存 AWS 密钥**，只存服务端点与桶名）
     #[serde(default)]
     pub s3: S3Config,
+    /// 本地版本历史 / S3 同步配置
+    #[serde(default)]
+    pub sync: SyncConfig,
     /// 最近打开的文件（最多 20 条，新的在前）
     #[serde(default)]
     pub recent: Vec<String>,
@@ -44,6 +47,7 @@ impl Default for Settings {
             image_folder: String::new(),
             autosave_secs: 0,
             s3: S3Config::default(),
+            sync: SyncConfig::default(),
             recent: Vec::new(),
         }
     }
@@ -62,6 +66,33 @@ pub struct S3Config {
     /// 上传后公开访问 URL 的前缀，如 "https://cdn.example.com"
     #[serde(default)]
     pub public_base: String,
+}
+
+/// 直接连 S3 兼容存储的同步配置。
+///
+/// 图片上传走的是"预签名服务"，这里则是同步用的 S3 API 凭证；
+/// 两套配置互不复用，避免把图片上传服务误当文件同步后端。
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct SyncConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// S3 API 地址，如 https://s3.us-east-1.amazonaws.com 或 MinIO 地址
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub bucket: String,
+    #[serde(default)]
+    pub region: String,
+    /// 远端对象前缀，空 = 根
+    #[serde(default)]
+    pub prefix: String,
+    /// 本地同步根目录；只允许这个目录下的文件同步
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub access_key: String,
+    #[serde(default)]
+    pub secret_key: String,
 }
 
 /// 设置文件的存放位置（Windows: %APPDATA%/MarkEditor/settings.json；
@@ -109,7 +140,13 @@ pub(crate) fn save_settings_to(path: &Path, s: &Settings) -> Result<(), String> 
         }
     }
     let json = to_json(s)?;
-    atomic_write(path, json.as_bytes())
+    atomic_write(path, json.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 impl Settings {
@@ -125,6 +162,12 @@ impl Settings {
         if self.autosave_secs > 3600 {
             self.autosave_secs = 3600;
         }
+        self.sync.endpoint = self.sync.endpoint.trim().to_string();
+        self.sync.bucket = self.sync.bucket.trim().to_string();
+        self.sync.region = self.sync.region.trim().to_string();
+        self.sync.prefix = self.sync.prefix.trim().trim_matches('/').to_string();
+        self.sync.root = self.sync.root.trim().to_string();
+        self.sync.access_key = self.sync.access_key.trim().to_string();
         self.recent.truncate(20);
     }
 }

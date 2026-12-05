@@ -20,6 +20,9 @@
           <button id="icon-search" class="icon-btn" type="button" title="查找 (Ctrl+F)" aria-label="查找">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
           </button>
+          <button id="icon-history" class="icon-btn" type="button" title="版本历史" aria-label="版本历史">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>
+          </button>
           <button id="icon-settings" class="icon-btn" type="button" title="设置 (Ctrl+,)" aria-label="设置">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></svg>
           </button>
@@ -37,6 +40,9 @@
               <button type="button" data-cmd="quick-export" role="menuitem">按默认格式导出</button>
               <button type="button" data-cmd="export" role="menuitem">导出…</button>
               <button type="button" data-cmd="source" role="menuitem">源码模式</button>
+              <div class="menu-sep"></div>
+              <button type="button" data-cmd="history" role="menuitem">版本历史…</button>
+              <button type="button" data-cmd="sync" role="menuitem">同步当前文档</button>
               <div class="menu-sep"></div>
               <button type="button" data-cmd="outline" role="menuitem">大纲<kbd>Ctrl+Shift+O</kbd></button>
               <button type="button" data-cmd="default" role="menuitem">设为默认 Markdown 编辑器</button>

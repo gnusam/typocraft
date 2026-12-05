@@ -10,10 +10,11 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use app::files::{canonical_key, DocMeta, DocSession};
+use app::history;
 use app::media::SavedImage;
 use app::outline::OutlineItem;
 use app::search::SearchHit;
-use app::settings::Settings;
+use app::settings::{Settings, SyncConfig};
 use doc::edit::EditOut;
 
 /// 应用状态：待打开的文件路径 + **所有打开着的文档**。
@@ -150,6 +151,78 @@ fn close_document(tab: String, state: tauri::State<AppState>) -> bool {
     state.docs.lock().unwrap().remove(&tab).is_some()
 }
 
+/// 列出某个文件的本地历史版本（磁盘上的快照）。
+#[tauri::command]
+fn history_list(
+    path: String,
+    state: tauri::State<AppState>,
+) -> Result<Vec<app::history::HistoryVersion>, String> {
+    let key = require_grant(&state, &path)?;
+    history::list(&key)
+}
+
+/// 读取一个历史版本的全文（只读预览）。
+#[tauri::command]
+fn history_read(path: String, id: String, state: tauri::State<AppState>) -> Result<String, String> {
+    let key = require_grant(&state, &path)?;
+    history::read(&key, &id)
+}
+
+/// 删除一个历史版本。
+#[tauri::command]
+fn history_delete(path: String, id: String, state: tauri::State<AppState>) -> Result<(), String> {
+    let key = require_grant(&state, &path)?;
+    history::delete(&key, &id)
+}
+
+/// 立即给当前文件留一版（手动“保存版本”）。
+#[tauri::command]
+fn history_capture(
+    path: String,
+    state: tauri::State<AppState>,
+) -> Result<app::history::HistoryVersion, String> {
+    let key = require_grant(&state, &path)?;
+    history::capture_manual(&key)
+}
+
+/// 测试 S3 同步配置（HEAD bucket，不传文件）。
+#[tauri::command]
+async fn s3_sync_test(config: SyncConfig) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app::s3_sync::test_connection(&config))
+        .await
+        .map_err(|e| format!("测试任务失败：{e}"))?
+}
+
+/// 手动同步当前文件；冲突只生成 conflict 副本，不覆盖本地。
+#[tauri::command]
+async fn sync_document(
+    tab: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<app::s3_sync::SyncResult, String> {
+    let (path, text) = with_doc(&state, &tab, |s| {
+        Ok::<(String, String), String>((s.path.clone(), s.editor.doc.text().to_string()))
+    })??;
+    if path.is_empty() {
+        return Err("先保存这个文档，再同步".to_string());
+    }
+    let cfg = app::settings::load_settings().sync;
+    tauri::async_runtime::spawn_blocking(move || {
+        app::s3_sync::sync_file(&cfg, &path, text.as_bytes())
+    })
+    .await
+    .map_err(|e| format!("同步任务失败：{e}"))?
+}
+
+/// 选择 S3 同步的本地根目录。
+#[tauri::command]
+async fn pick_sync_root(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
 /// 取 `[from, from + count)` 区间的块 HTML（虚拟滚动器按视口范围来取）。
 #[tauri::command]
 fn get_blocks_html(
@@ -229,6 +302,10 @@ fn footnote_block(
 /// 返回写到的路径（另存为后是新的路径）。
 #[tauri::command]
 fn save_document(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
+    let path = with_doc(&state, &tab, |s| Ok::<String, String>(s.path.clone()))??;
+    if !path.is_empty() {
+        let _ = history::snapshot_before_save(&path, "save");
+    }
     with_doc(&state, &tab, |s| {
         s.save()?;
         Ok(s.path.clone())
@@ -273,6 +350,9 @@ async fn save_document_as(
         if let Some((id, _)) = docs.iter().find(|(id, s)| s.path == key && *id != &tab) {
             return Err(format!("这个文件已经在标签 {id} 里打开"));
         }
+    }
+    if Path::new(&key).exists() {
+        let _ = history::snapshot_before_save(&key, "save-as");
     }
     let saved = with_doc(&state, &tab, |s| {
         s.save_as(&key)?;
@@ -635,6 +715,13 @@ pub fn run() {
             footnote_block,
             save_document,
             save_document_as,
+            history_list,
+            history_read,
+            history_delete,
+            history_capture,
+            s3_sync_test,
+            sync_document,
+            pick_sync_root,
             search_document,
             outline_document,
             export_html,

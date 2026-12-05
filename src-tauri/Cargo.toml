@@ -1,6 +1,6 @@
 [package]
 name = "md-editor"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 
 [lib]
@@ -22,6 +22,11 @@ tauri-plugin-opener = "2.7.3"
 # 计划第 17.4 节：Windows/Linux 双击 .md 的热启动唤醒（macOS 走 RunEvent::Opened）
 tauri-plugin-single-instance = "2.5.5"
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hmac = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 # 锁 1.1.0（计划第 2 章）。default-features=false 去掉 cli/syntect-onig/bon：
 # cli 拖进 clap，syntect-onig 需要 C 编译器（本机没有），只保留 syntect-fancy。
 comrak = { version = "=1.1.0", default-features = false, features = ["syntect-fancy"] }

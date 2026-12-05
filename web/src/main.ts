@@ -29,6 +29,7 @@ import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
   createContextMenu,
   createExportPanel,
+  createHistoryPanel,
   createOutlinePanel,
   createSearchPanel,
   createSettingsPanel,
@@ -65,6 +66,15 @@ type EditOut = {
   full: boolean
   /** 文档级定义（脚注/引用定义）这次变了 → 要把已挂载的块重渲染。 */
   defs_changed: boolean
+}
+
+/** Rust 侧 `app::s3_sync::SyncResult`。 */
+type SyncResult = {
+  action: string
+  message: string
+  remote_key: string
+  conflict_path: string | null
+  remote_text: string | null
 }
 
 /** Rust 侧 `app::search::SearchHit`。 */
@@ -232,6 +242,16 @@ let settings: Settings = {
   image_folder: '',
   autosave_secs: 0,
   s3: { endpoint: '', bucket: '', region: '', public_base: '' },
+  sync: {
+    enabled: false,
+    endpoint: '',
+    bucket: '',
+    region: '',
+    prefix: '',
+    root: '',
+    access_key: '',
+    secret_key: '',
+  },
   recent: [],
 }
 
@@ -447,6 +467,7 @@ async function main() {
   workarea.appendChild(settingsPanel.el)
   document.body.appendChild(searchPanel.el)
   document.body.appendChild(exportPanel.el)
+  document.body.appendChild(historyPanel.el)
   document.body.appendChild(uploadPanel.el)
   document.body.appendChild(ctxMenu.el)
   applyPrefs()
@@ -1201,6 +1222,7 @@ function wireInput() {
 
   // 新顶栏的图标入口。
   document.querySelector('#icon-search')!.addEventListener('click', () => void openSearch())
+  document.querySelector('#icon-history')!.addEventListener('click', () => void openHistory())
   document.querySelector('#icon-settings')!.addEventListener('click', () => void openSettings())
   document.querySelector('#icon-theme')!.addEventListener('click', () => void toggleTheme())
 
@@ -1249,6 +1271,12 @@ function wireInput() {
       case 'outline':
         void toggleOutline()
         break
+      case 'history':
+        void openHistory()
+        break
+      case 'sync':
+        void syncCurrent()
+        break
       case 'default':
         void setDefaultApp()
         break
@@ -1260,6 +1288,7 @@ function wireInput() {
     setMenu(false)
     if (exportPanel.visible) exportPanel.close()
     else if (searchPanel.visible) searchPanel.close()
+    else if (historyPanel.visible) historyPanel.close()
     else if (settingsPanel.visible) settingsPanel.close()
   })
 
@@ -2184,11 +2213,90 @@ const settingsPanel = createSettingsPanel({
     updateDocInfo()
   },
   onTestS3: (cfg) => testS3Config(cfg),
+  onTestSync: (cfg) => invoke<string>('s3_sync_test', { config: cfg }),
+  onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
+})
+
+const historyPanel = createHistoryPanel({
+  list: (path) => invoke('history_list', { path }),
+  read: (path, id) => invoke('history_read', { path, id }),
+  restore: (path, id) => restoreHistoryVersion(path, id),
+  remove: (path, id) => invoke('history_delete', { path, id }),
+  capture: (path) => invoke('history_capture', { path }).then(() => undefined),
 })
 
 async function openSettings() {
   settingsPanel.show(settings)
   requestAnimationFrame(() => v?.update())
+}
+
+function pathLabel(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path
+}
+
+async function openHistory(): Promise<void> {
+  const t = cur()
+  if (!t?.path) {
+    renderStats('先保存这个文档，再查看版本历史')
+    return
+  }
+  if (t.dirty && !(await saveTab(t))) return
+  historyPanel.show(t.path, pathLabel(t.path))
+}
+
+async function restoreHistoryVersion(path: string, id: string): Promise<void> {
+  const t = tabs.find((x) => x.path === path)
+  if (!t) throw new Error('这个文件已经不在标签里了')
+  const text = await invoke<string>('history_read', { path, id })
+  const before = await invoke<string>('get_document_text', { tab: t.id })
+  if (before === text) {
+    renderStats('当前内容就是这个版本')
+    return
+  }
+  if (t.id !== curId) await gotoTab(t.id)
+  await applyDocumentText(t, text)
+  renderStats('已恢复历史版本，尚未写盘；确认后按保存')
+  updateDocInfo()
+}
+
+/** 把整篇文本作为一次可撤销的编辑落进当前文档（不写盘）。 */
+async function applyDocumentText(t: Tab, text: string): Promise<void> {
+  const before = await invoke<string>('get_document_text', { tab: t.id })
+  if (before === text) return
+  const out = await invoke<EditOut>('edit', {
+    tab: t.id,
+    start: 0,
+    end: before.length,
+    text,
+  })
+  applyEdit(out, false, t.id)
+  t.fullRaw = text
+  t.whole = false
+  if (srcModeOn) await syncSourceView(t.id)
+}
+
+async function syncCurrent(): Promise<void> {
+  const t = cur()
+  if (!t?.path) {
+    renderStats('先保存这个文档，再同步')
+    return
+  }
+  if (t.dirty && !(await saveTab(t))) return
+  renderStats('正在同步到 S3…')
+  try {
+    const r = await invoke<SyncResult>('sync_document', { tab: t.id })
+    if (r.action === 'downloaded' && r.remote_text !== null) {
+      await applyDocumentText(t, r.remote_text)
+      if (!(await saveTab(t))) {
+        renderStats('远端版本已进入编辑器，但保存失败；内容未丢失')
+        return
+      }
+    }
+    const suffix = r.conflict_path ? ` · ${pathLabel(r.conflict_path)}` : ''
+    renderStats(`${r.message}${suffix}`)
+  } catch (e) {
+    renderStats(`同步失败：${String(e).replace(/^Error:\s*/, '')}`)
+  }
 }
 
 async function saveSettings(s: Settings) {

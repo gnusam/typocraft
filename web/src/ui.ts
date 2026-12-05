@@ -297,6 +297,16 @@ export type Settings = {
     region: string
     public_base: string
   }
+  sync: {
+    enabled: boolean
+    endpoint: string
+    bucket: string
+    region: string
+    prefix: string
+    root: string
+    access_key: string
+    secret_key: string
+  }
   recent: string[]
 }
 
@@ -343,6 +353,9 @@ export type SettingsPanelHandlers = {
   onReadingReset: () => void
   /** 测试 S3 预签名服务（不真正上传文件）。 */
   onTestS3: (cfg: Settings['s3']) => Promise<string>
+  /** 测试 S3 文件同步配置。 */
+  onTestSync: (cfg: Settings['sync']) => Promise<string>
+  onPickSyncRoot: () => Promise<string | null>
 }
 
 /** 设置面板：详细模式是右侧停靠栏，极简模式是浮层。 */
@@ -526,6 +539,79 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   s3TestRow.appendChild(s3Result)
   gS3.appendChild(s3TestRow)
   appPane.appendChild(gS3)
+
+  // ---- 应用设置 / S3 文件同步 ----
+  const syncDetails = document.createElement('details')
+  syncDetails.className = 'settings-advanced settings-sync'
+  const syncSummary = document.createElement('summary')
+  const syncSummaryText = document.createElement('span')
+  syncSummaryText.textContent = 'S3 文件同步'
+  const syncBadge = document.createElement('span')
+  syncBadge.className = 'settings-badge'
+  syncSummary.appendChild(syncSummaryText)
+  syncSummary.appendChild(syncBadge)
+  syncDetails.appendChild(syncSummary)
+  const syncBody = document.createElement('div')
+  syncBody.className = 'settings-sync-body'
+  syncDetails.appendChild(syncBody)
+
+  let syncEnabledOn = false
+  const syncEnable = switchEl(() => syncEnabledOn, (v) => {
+    syncEnabledOn = v
+    paintSyncState()
+  })
+  syncBody.appendChild(rowEl('启用文件同步', hintEl('手动同步；本地未改时取回远端'), syncEnable))
+
+  const syncRoot = syncField('本地同步根目录', '例如 /Users/me/Notes')
+  const syncRootBtn = document.createElement('button')
+  syncRootBtn.type = 'button'
+  syncRootBtn.className = 'settings-inline-action'
+  syncRootBtn.textContent = '选择文件夹…'
+  syncRootBtn.onclick = () => {
+    void h.onPickSyncRoot().then((p) => {
+      if (p) {
+        syncRoot.input.value = p
+        paintSyncState()
+      }
+    })
+  }
+  syncRoot.el.appendChild(syncRootBtn)
+  const syncEndpoint = syncField('S3 API 地址', 'https://s3.example.com')
+  const syncBucket = syncField('存储桶（Bucket）', 'my-notes')
+  const syncRegion = syncField('区域（Region）', 'us-east-1')
+  const syncPrefix = syncField('远端路径前缀', 'notes/（可空）')
+  const syncAccess = syncField('Access Key ID', '')
+  const syncSecret = syncField('Secret Access Key', '', 'password')
+  syncBody.appendChild(syncRoot.el)
+  syncBody.appendChild(syncEndpoint.el)
+  const syncGrid = document.createElement('div')
+  syncGrid.className = 'settings-field-grid'
+  syncGrid.appendChild(syncBucket.el)
+  syncGrid.appendChild(syncRegion.el)
+  syncBody.appendChild(syncGrid)
+  syncBody.appendChild(syncPrefix.el)
+  syncBody.appendChild(syncAccess.el)
+  syncBody.appendChild(syncSecret.el)
+
+  const syncNote = document.createElement('p')
+  syncNote.className = 'settings-note'
+  syncNote.textContent =
+    '只同步当前文件。S3 地址填服务端点（如 s3.us-east-1.amazonaws.com），不是 bucket 域名；对象按“前缀 + 文件相对同步根目录的路径”保存。密钥保存在本机设置文件；本地未改会取回远端，双方都改时另存 remote 副本，不覆盖本地。'
+  syncBody.appendChild(syncNote)
+
+  const syncTestRow = document.createElement('div')
+  syncTestRow.className = 'settings-test-row'
+  const syncTest = document.createElement('button')
+  syncTest.type = 'button'
+  syncTest.className = 'settings-test'
+  syncTest.textContent = '测试连接'
+  const syncResult = document.createElement('span')
+  syncResult.className = 'settings-test-result'
+  syncTestRow.appendChild(syncTest)
+  syncTestRow.appendChild(syncResult)
+  syncBody.appendChild(syncTestRow)
+  appPane.appendChild(syncDetails)
+
 
   // ---- 应用设置 / 导出 ----
   const gExport = group('导出')
@@ -719,6 +805,29 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     return { el: wrap, input }
   }
 
+  function syncField(
+    labelText: string,
+    placeholder: string,
+    type: 'text' | 'password' = 'text',
+  ): { el: HTMLElement; input: HTMLInputElement } {
+    const wrap = document.createElement('div')
+    wrap.className = 'settings-field'
+    const label = document.createElement('label')
+    const l = document.createElement('span')
+    l.textContent = labelText
+    const input = document.createElement('input')
+    input.type = type
+    input.className = 'settings-input settings-input-wide'
+    input.placeholder = placeholder
+    input.spellcheck = false
+    input.autocomplete = 'off'
+    label.appendChild(l)
+    label.appendChild(input)
+    wrap.appendChild(label)
+    input.addEventListener('input', paintSyncState)
+    return { el: wrap, input }
+  }
+
   function switchEl(get: () => boolean, set: (v: boolean) => void): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
@@ -776,6 +885,51 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     else paintSwitch(autoUpload, prefs.autoUpload)
   }
 
+  function readSync(): Settings['sync'] {
+    return {
+      enabled: syncEnabledOn,
+      endpoint: syncEndpoint.input.value.trim(),
+      bucket: syncBucket.input.value.trim(),
+      region: syncRegion.input.value.trim(),
+      prefix: syncPrefix.input.value.trim(),
+      root: syncRoot.input.value.trim(),
+      access_key: syncAccess.input.value.trim(),
+      secret_key: syncSecret.input.value,
+    }
+  }
+
+  function paintSyncState(): void {
+    const cfg = readSync()
+    const testable =
+      !!cfg.endpoint && !!cfg.bucket && !!cfg.region && !!cfg.access_key && !!cfg.secret_key
+    const configured = testable && !!cfg.root
+    syncBadge.textContent = cfg.enabled ? (configured ? '已启用' : '配置不完整') : '未启用'
+    syncBadge.classList.toggle('on', cfg.enabled && configured)
+    syncTest.disabled = !testable
+  }
+
+  syncTest.onclick = () => {
+    syncTest.disabled = true
+    syncTest.textContent = '测试中…'
+    syncResult.textContent = '测试中…'
+    syncResult.className = 'settings-test-result'
+    h.onTestSync(readSync())
+      .then((msg) => {
+        syncResult.textContent = msg
+        syncResult.className = 'settings-test-result ok'
+      })
+      .catch((e) => {
+        const msg = String(e?.message ?? e).replace(/^Error:\s*/, '')
+        syncResult.textContent = msg
+        syncResult.className = 'settings-test-result err'
+      })
+      .finally(() => {
+        syncTest.disabled = false
+        syncTest.textContent = '测试连接'
+        paintSyncState()
+      })
+  }
+
   function paintDoc(): void {
     docName.textContent = h.getDocLabel()
   }
@@ -810,9 +964,19 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     s3Bucket.input.value = ''
     s3Region.input.value = ''
     s3Public.input.value = ''
+    syncEnabledOn = false
+    syncRoot.input.value = ''
+    syncEndpoint.input.value = ''
+    syncBucket.input.value = ''
+    syncRegion.input.value = ''
+    syncPrefix.input.value = ''
+    syncAccess.input.value = ''
+    syncSecret.input.value = ''
+    syncResult.textContent = ''
     paintTheme()
     paintPrefs()
     paintS3State()
+    paintSyncState()
     h.onThemePreview(theme)
     h.onPrefsChange(prefs)
   }
@@ -831,6 +995,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       image_folder: imgFolder.value.trim(),
       autosave_secs: Number(autosave.value) || 0,
       s3: readS3(),
+      sync: readSync(),
       recent: [],
     }
   }
@@ -878,9 +1043,21 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       s3Public.input.value = s.s3?.public_base ?? ''
       s3Result.textContent = '未测试'
       s3Result.className = 'settings-test-result'
+      syncEnabledOn = !!s.sync?.enabled
+      syncRoot.input.value = s.sync?.root ?? ''
+      syncEndpoint.input.value = s.sync?.endpoint ?? ''
+      syncBucket.input.value = s.sync?.bucket ?? ''
+      syncRegion.input.value = s.sync?.region ?? ''
+      syncPrefix.input.value = s.sync?.prefix ?? ''
+      syncAccess.input.value = s.sync?.access_key ?? ''
+      syncSecret.input.value = s.sync?.secret_key ?? ''
+      syncResult.textContent = '未测试'
+      syncResult.className = 'settings-test-result'
+      syncDetails.open = !!s.sync?.enabled || !!s.sync?.endpoint
       paintTheme()
       paintPrefs()
       paintS3State()
+      paintSyncState()
       paintReading()
       paintDoc()
       setPane('app')
@@ -1054,6 +1231,284 @@ export function createUploadPanel() {
         row.appendChild(s)
         list.appendChild(row)
       }
+    },
+  }
+}
+
+/** 历史版本记录（Rust `HistoryVersion`）。 */
+export type HistoryVersionInfo = {
+  id: string
+  ts: number
+  size: number
+  source: string
+}
+
+export type HistoryPanelHandlers = {
+  list: (path: string) => Promise<HistoryVersionInfo[]>
+  read: (path: string, id: string) => Promise<string>
+  restore: (path: string, id: string) => Promise<void>
+  remove: (path: string, id: string) => Promise<void>
+  capture: (path: string) => Promise<void>
+}
+
+function historySize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function historySource(source: string): string {
+  if (source === 'manual') return '手动'
+  if (source === 'save-as') return '另存前'
+  return '保存前'
+}
+
+/** 版本历史弹窗：本地快照列表 + 源码预览 + 恢复。 */
+export function createHistoryPanel(h: HistoryPanelHandlers) {
+  const el = document.createElement('div')
+  el.id = 'history-panel'
+  el.hidden = true
+
+  const box = document.createElement('div')
+  box.className = 'history-box'
+  const head = document.createElement('div')
+  head.className = 'history-head'
+  const headText = document.createElement('div')
+  const title = document.createElement('h3')
+  title.textContent = '版本历史'
+  const sub = document.createElement('p')
+  sub.className = 'history-sub'
+  headText.appendChild(title)
+  headText.appendChild(sub)
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.className = 'settings-close'
+  close.textContent = '×'
+  close.title = '关闭'
+  close.onclick = () => hide()
+  head.appendChild(headText)
+  head.appendChild(close)
+
+  const toolbar = document.createElement('div')
+  toolbar.className = 'history-toolbar'
+  const capture = document.createElement('button')
+  capture.type = 'button'
+  capture.className = 'history-action'
+  capture.textContent = '保存当前版本'
+  const refresh = document.createElement('button')
+  refresh.type = 'button'
+  refresh.className = 'history-action ghost'
+  refresh.textContent = '刷新'
+  const count = document.createElement('span')
+  count.className = 'history-count'
+  toolbar.appendChild(capture)
+  toolbar.appendChild(refresh)
+  toolbar.appendChild(count)
+
+  const body = document.createElement('div')
+  body.className = 'history-body'
+  const list = document.createElement('div')
+  list.className = 'history-list'
+  const preview = document.createElement('div')
+  preview.className = 'history-preview'
+  preview.hidden = true
+  const previewHead = document.createElement('div')
+  previewHead.className = 'history-preview-head'
+  const previewTitle = document.createElement('span')
+  const previewRestore = document.createElement('button')
+  previewRestore.type = 'button'
+  previewRestore.className = 'history-action'
+  previewRestore.textContent = '恢复此版本'
+  const previewClose = document.createElement('button')
+  previewClose.type = 'button'
+  previewClose.className = 'history-action ghost'
+  previewClose.textContent = '关闭预览'
+  previewHead.appendChild(previewTitle)
+  previewHead.appendChild(previewRestore)
+  previewHead.appendChild(previewClose)
+  const previewText = document.createElement('pre')
+  previewText.className = 'history-preview-text'
+  preview.appendChild(previewHead)
+  preview.appendChild(previewText)
+  body.appendChild(list)
+  body.appendChild(preview)
+
+  const foot = document.createElement('div')
+  foot.className = 'history-foot'
+  const footNote = document.createElement('span')
+  footNote.textContent = '最多保留最近 100 个版本 · 只在本机'
+  foot.appendChild(footNote)
+
+  box.appendChild(head)
+  box.appendChild(toolbar)
+  box.appendChild(body)
+  box.appendChild(foot)
+  el.appendChild(box)
+
+  let path = ''
+  let versions: HistoryVersionInfo[] = []
+  let previewId = ''
+
+  function hide(): void {
+    el.hidden = true
+    preview.hidden = true
+    previewId = ''
+  }
+
+  function dateLabel(ts: number): string {
+    const d = new Date(ts)
+    return d.toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  }
+
+  function render(previewTextValue = ''): void {
+    list.textContent = ''
+    count.textContent = versions.length ? `${versions.length} 个版本` : ''
+    if (versions.length === 0) {
+      const empty = document.createElement('div')
+      empty.className = 'history-empty'
+      empty.textContent = '还没有版本。保存一次当前文件后，下一次保存前会自动留一版。'
+      list.appendChild(empty)
+      return
+    }
+    for (const v of versions) {
+      const row = document.createElement('div')
+      row.className = 'history-row'
+      if (v.id === previewId) row.classList.add('on')
+      const when = document.createElement('span')
+      when.className = 'history-time'
+      when.textContent = dateLabel(v.ts)
+      const meta = document.createElement('span')
+      meta.className = 'history-meta'
+      meta.textContent = `${historySource(v.source)} · ${historySize(v.size)}`
+      const actions = document.createElement('span')
+      actions.className = 'history-row-actions'
+      const view = document.createElement('button')
+      view.type = 'button'
+      view.textContent = '预览'
+      view.onclick = (e) => {
+        e.stopPropagation()
+        void openPreview(v.id)
+      }
+      const restore = document.createElement('button')
+      restore.type = 'button'
+      restore.textContent = '恢复'
+      restore.onclick = (e) => {
+        e.stopPropagation()
+        void restoreVersion(v.id)
+      }
+      const del = document.createElement('button')
+      del.type = 'button'
+      del.textContent = '删除'
+      del.className = 'danger'
+      del.onclick = (e) => {
+        e.stopPropagation()
+        void removeVersion(v.id)
+      }
+      actions.appendChild(view)
+      actions.appendChild(restore)
+      actions.appendChild(del)
+      row.appendChild(when)
+      row.appendChild(meta)
+      row.appendChild(actions)
+      row.onclick = () => void openPreview(v.id)
+      list.appendChild(row)
+    }
+    if (previewTextValue) previewText.textContent = previewTextValue
+  }
+
+  async function load(): Promise<void> {
+    if (!path) return
+    try {
+      versions = await h.list(path)
+      render()
+    } catch (e) {
+      versions = []
+      list.textContent = ''
+      const err = document.createElement('div')
+      err.className = 'history-empty'
+      err.textContent = `读取版本失败：${String(e)}`
+      list.appendChild(err)
+    }
+  }
+
+  async function openPreview(id: string): Promise<void> {
+    try {
+      const text = await h.read(path, id)
+      previewId = id
+      preview.hidden = false
+      previewTitle.textContent = '历史版本预览'
+      previewText.textContent = text
+      previewRestore.onclick = () => void restoreVersion(id)
+      render()
+    } catch (e) {
+      footNote.textContent = `读取版本失败：${String(e)}`
+    }
+  }
+
+  async function restoreVersion(id: string): Promise<void> {
+    if (!window.confirm('恢复这个版本？当前内容会变成未保存修改，可以撤销。')) return
+    try {
+      await h.restore(path, id)
+      footNote.textContent = '已恢复到编辑器，尚未写盘；确认后按保存'
+      preview.hidden = true
+      previewId = ''
+      await load()
+    } catch (e) {
+      footNote.textContent = `恢复失败：${String(e)}`
+    }
+  }
+
+  async function removeVersion(id: string): Promise<void> {
+    if (!window.confirm('删除这个历史版本？')) return
+    try {
+      await h.remove(path, id)
+      if (previewId === id) preview.hidden = true
+      await load()
+      footNote.textContent = '版本已删除'
+    } catch (e) {
+      footNote.textContent = `删除失败：${String(e)}`
+    }
+  }
+
+  capture.onclick = async () => {
+    if (!path) return
+    try {
+      await h.capture(path)
+      await load()
+      footNote.textContent = '已保存当前版本'
+    } catch (e) {
+      footNote.textContent = `保存版本失败：${String(e)}`
+    }
+  }
+  refresh.onclick = () => void load()
+  previewClose.onclick = () => {
+    preview.hidden = true
+    previewId = ''
+    render()
+  }
+  el.onclick = (e) => {
+    if (e.target === el) hide()
+  }
+
+  return {
+    el,
+    show(docPath: string, label: string): void {
+      path = docPath
+      sub.textContent = label
+      preview.hidden = true
+      previewId = ''
+      el.hidden = false
+      void load()
+    },
+    close: hide,
+    get visible(): boolean {
+      return !el.hidden
     },
   }
 }
