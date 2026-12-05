@@ -62,7 +62,7 @@ multi-megabyte documents open instantly — and your Markdown is written back by
 
 **文件与导出**
 
-- 拖放 `.md`、双击关联、设为默认打开程序
+- 拖放 `.md`、双击关联、设为默认打开程序；macOS Finder「打开方式」通过 Apple Event 接入
 - 导出：自包含 HTML / 整篇 PNG / **直接落盘 PDF**（Windows，无打印框）
 - 图片粘贴 / 拖入自动存到文档旁的 `.assets/`；可选 **S3 预签名 URL** 上传（密钥不落本地）
 

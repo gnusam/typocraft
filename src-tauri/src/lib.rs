@@ -586,7 +586,7 @@ pub fn run() {
         }
     }
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let files = app::files::paths_in_args(&argv);
@@ -674,6 +674,35 @@ pub fn run() {
                 let _ = window.emit("close-requested", ());
             }
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");
+
+    app.run(|app_handle, event| {
+        // macOS：Finder / 打开方式 / Dock 拖入传的是 Apple Event，不是命令行参数。
+        // 不接 RunEvent::Opened，冷启动和已运行状态都会"看起来什么都没发生"。
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = event {
+            let state = app_handle.state::<AppState>();
+            let mut files = Vec::new();
+            for url in urls {
+                if let Ok(path) = url.to_file_path() {
+                    let path = path.to_string_lossy().to_string();
+                    if let Ok(key) = grant(&state, &path) {
+                        files.push(key);
+                    }
+                }
+            }
+            if files.is_empty() {
+                return;
+            }
+            state.pending.lock().unwrap().extend(files.clone());
+            let _ = app_handle.emit("open-request", files[0].clone());
+            if let Some(window) = app_handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
 }
