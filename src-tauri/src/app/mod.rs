@@ -8,3 +8,4 @@ pub mod s3_sync;
 pub mod secrets;
 pub mod search;
 pub mod settings;
+pub mod trash;

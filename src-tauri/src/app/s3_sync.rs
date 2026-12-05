@@ -35,6 +35,10 @@ pub struct SyncResult {
 struct SyncState {
     #[serde(default)]
     files: HashMap<String, String>,
+    #[serde(default)]
+    root: String,
+    #[serde(default)]
+    prefix: String,
 }
 
 fn state_path() -> PathBuf {
@@ -260,40 +264,87 @@ impl S3Client {
     }
 
 
-    fn list_keys(&self, prefix: &str) -> Result<Vec<String>, String> {
-        let url = self.bucket_url()?;
-        let query = [
-            ("list-type", "2"),
-            ("prefix", prefix),
-            ("max-keys", "1000"),
-        ];
-        let res = self.request(Method::GET, url, &query, Vec::new())?;
-        if !res.status().is_success() {
-            return Err(format!(
-                "列取远端失败：HTTP {}（需要 ListBucket 权限）",
-                res.status().as_u16()
-            ));
+    fn delete(&self, key: &str) -> Result<(), String> {
+        let url = self.object_url(key)?;
+        let res = self.request(Method::DELETE, url, &[], Vec::new())?;
+        if res.status().is_success() || res.status() == reqwest::StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err(format!("删除远端失败：HTTP {}", res.status().as_u16()))
         }
-        let text = res.text().map_err(|e| e.to_string())?;
-        let mut reader = Reader::from_str(&text);
-        let mut buf = Vec::new();
-        let mut in_key = false;
-        let mut keys = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(e)) if e.name().as_ref() == b"Key" => in_key = true,
-                Ok(Event::Text(e)) if in_key => {
-                    keys.push(String::from_utf8_lossy(e.as_ref()).to_string())
-                }
-                Ok(Event::End(e)) if e.name().as_ref() == b"Key" => in_key = false,
-                Ok(Event::Eof) => break,
-                Err(e) => return Err(format!("解析远端列表失败：{e}")),
-                _ => {}
-            }
-            buf.clear();
-        }
-        Ok(keys)
     }
+
+    fn list_keys(&self, prefix: &str) -> Result<Vec<String>, String> {
+        let mut all = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..100 {
+            let mut query: Vec<(&str, &str)> = vec![
+                ("list-type", "2"),
+                ("prefix", prefix),
+                ("max-keys", "1000"),
+            ];
+            if let Some(t) = &token {
+                query.push(("continuation-token", t.as_str()));
+            }
+            let url = self.bucket_url()?;
+            let res = self.request(Method::GET, url, &query, Vec::new())?;
+            if !res.status().is_success() {
+                return Err(format!(
+                    "列取远端失败：HTTP {}（需要 ListBucket 权限）",
+                    res.status().as_u16()
+                ));
+            }
+            let text = res.text().map_err(|e| e.to_string())?;
+            let (keys, truncated, next) = parse_list_xml(&text)?;
+            all.extend(keys);
+            if !truncated {
+                return Ok(all);
+            }
+            let Some(next) = next else {
+                return Ok(all);
+            };
+            token = Some(next);
+        }
+        Err("远端对象超过单次同步上限（100,000 个）".to_string())
+    }
+}
+
+fn parse_list_xml(xml: &str) -> Result<(Vec<String>, bool, Option<String>), String> {
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut keys = Vec::new();
+    let mut truncated = false;
+    let mut next: Option<String> = None;
+    let mut current: Vec<u8> = Vec::new();
+    let mut text = String::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                current = e.name().as_ref().to_vec();
+                text.clear();
+            }
+            Ok(Event::Text(e)) => {
+                if matches!(current.as_slice(), b"Key" | b"IsTruncated" | b"NextContinuationToken") {
+                    text.push_str(&String::from_utf8_lossy(e.as_ref()));
+                }
+            }
+            Ok(Event::End(e)) => {
+                match e.name().as_ref() {
+                    b"Key" => keys.push(text.clone()),
+                    b"IsTruncated" => truncated = text.eq_ignore_ascii_case("true"),
+                    b"NextContinuationToken" => next = Some(text.clone()),
+                    _ => {}
+                }
+                current.clear();
+                text.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("解析远端列表失败：{e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok((keys, truncated, next))
 }
 
 fn relative_key(cfg: &SyncConfig, path: &str) -> Result<String, String> {
@@ -411,6 +462,8 @@ pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResul
 pub struct SyncRootResult {
     pub uploaded: usize,
     pub downloaded: usize,
+    pub deleted_remote: usize,
+    pub trashed_local: usize,
     pub conflicts: usize,
     pub in_sync: usize,
     pub skipped: usize,
@@ -457,7 +510,16 @@ fn conflict_copy(path: &Path, bytes: &[u8], stamp: &str) -> Result<String, Strin
     Ok(conflict.to_string_lossy().to_string())
 }
 
-/// 同步整个本地根目录（保守策略：不删除任何远端/本地文件）。
+/// 同步整个本地根目录。
+///
+/// 保守方向：
+/// - 本地新增/修改上传；
+/// - 远端新增下载；
+/// - 冲突生成 conflict 副本；
+/// - 删除传播只对“上次同步记录里存在”的路径生效：
+///   * 本地没了、远端还在 → 删除远端；
+///   * 远端没了、本地没改 → 把本地移入回收站；
+///   * 远端没了、本地改过 → 重新上传，避免误删。
 pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResult, String> {
     if !cfg.enabled {
         return Err("S3 同步未启用".to_string());
@@ -476,11 +538,105 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
     let mut local_files = Vec::new();
     collect_local_files(&root, &mut local_files);
     let mut result = SyncRootResult::default();
-    let mut known = HashSet::new();
+    let root_str = root.to_string_lossy().to_string();
+    {
+        let mut state = load_state();
+        if !state.root.is_empty() && (state.root != root_str || state.prefix != prefix) {
+            // 同步根或远端前缀变了：旧记录不能用来判断删除，清空重新建立基线。
+            state.files.clear();
+            state.root = root_str.clone();
+            state.prefix = prefix.to_string();
+            let _ = save_state(&state);
+        }
+    }
+
+    let (remote_keys, list_ok) = match client.list_keys(prefix) {
+        Ok(keys) => (keys, true),
+        Err(e) => {
+            result.errors.push(e);
+            (Vec::new(), false)
+        }
+    };
+    let mut remote: HashMap<String, String> = HashMap::new();
+    for key in &remote_keys {
+        let rel = if prefix.is_empty() {
+            key.as_str()
+        } else {
+            let Some(rest) = key.strip_prefix(&format!("{prefix}/")) else {
+                continue;
+            };
+            rest
+        };
+        if rel.is_empty() || rel.contains("..") {
+            continue;
+        }
+        remote.insert(rel.to_string(), key.clone());
+    }
+
+    if list_ok {
+    // 删除传播：只处理上次同步状态里记录过的路径。
+    let mut state = load_state();
+    let mut state_paths: Vec<String> = state.files.keys().cloned().collect();
+    state_paths.sort();
+    for path in state_paths {
+        let Some(rel) = relative_path(&root, Path::new(&path)) else {
+            continue;
+        };
+        let Some(last_hash) = state.files.get(&path).cloned() else {
+            continue;
+        };
+        let local_exists = Path::new(&path).is_file();
+        let remote_exists = remote.contains_key(&rel);
+        if !local_exists && remote_exists {
+            let key = format!("{prefix}/{rel}");
+            // 先移出本次下载集合：即使 DELETE 失败，也不要把用户刚删掉的文件
+            // 又从远端下载回来。
+            remote.remove(&rel);
+            match client.delete(key.trim_start_matches('/')) {
+                Ok(()) => {
+                    result.deleted_remote += 1;
+                    state.files.remove(&path);
+                }
+                Err(e) => result.errors.push(format!("{rel}：{e}")),
+            }
+            continue;
+        }
+        if local_exists && !remote_exists {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            let hash = sha256_hex(&bytes);
+            if hash != last_hash {
+                // 本地改过：复活远端，而不是把本地删掉。
+                let key = format!("{prefix}/{rel}");
+                match client.put(key.trim_start_matches('/'), &bytes) {
+                    Ok(()) => {
+                        result.uploaded += 1;
+                        state.files.insert(path.clone(), hash);
+                    }
+                    Err(e) => result.errors.push(format!("{rel}：{e}")),
+                }
+            } else if open.contains(&path) {
+                // 打开中的文件不静默移走。
+                result.skipped += 1;
+            } else {
+                match super::trash::trash_path(&path) {
+                    Ok(_) => {
+                        result.trashed_local += 1;
+                        state.files.remove(&path);
+                    }
+                    Err(e) => result.errors.push(format!("{rel}：{e}")),
+                }
+            }
+        } else if !local_exists && !remote_exists {
+            state.files.remove(&path);
+        }
+    }
+    }
 
     for path in &local_files {
         let path_str = path.to_string_lossy().to_string();
-        known.insert(path_str.clone());
+        if !path.is_file() {
+            continue;
+        }
         let Ok(bytes) = std::fs::read(path) else {
             result.errors.push(format!("{}：读取失败", path.display()));
             continue;
@@ -502,7 +658,17 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                         }
                     } else if let Some(text) = r.remote_text {
                         match super::atomic::atomic_write(path, text.as_bytes()) {
-                            Ok(()) => result.downloaded += 1,
+                            Ok(()) => {
+                                result.downloaded += 1;
+                                if let Some(rel) = relative_path(&root, path) {
+                                    let mut state = load_state();
+                                    state
+                                        .files
+                                        .insert(path_str.clone(), sha256_hex(text.as_bytes()));
+                                    let _ = save_state(&state);
+                                    let _ = rel;
+                                }
+                            }
                             Err(e) => result.errors.push(format!("{}：{e}", path.display())),
                         }
                     }
@@ -519,58 +685,62 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
         }
     }
 
-    // 远端有、本地没有的文件：下载；不删除本地缺失的远端对象。
-    match client.list_keys(prefix) {
-        Ok(keys) => {
-            for key in keys {
-                let rel = if prefix.is_empty() {
-                    key.as_str()
-                } else {
-                    let Some(rest) = key.strip_prefix(&format!("{prefix}/")) else {
-                        continue;
-                    };
-                    rest
-                };
-                if rel.is_empty() || rel.ends_with('/') || known.contains(rel) {
-                    continue;
-                }
-                if rel.contains("..") {
-                    continue;
-                }
-                let local = root.join(rel);
-                if local.exists() || !syncable(&local) {
-                    continue;
-                }
-                let Ok(remote) = client.get(&key) else {
-                    result.errors.push(format!("{key}：下载失败"));
-                    continue;
-                };
-                let Some(remote) = remote else {
-                    continue;
-                };
-                if open.contains(&local.to_string_lossy().to_string()) {
-                    match conflict_copy(&local, &remote, &stamp) {
-                        Ok(p) => {
-                            result.conflicts += 1;
-                            result.conflict_paths.push(p);
-                        }
-                        Err(e) => result.errors.push(e),
-                    }
-                    continue;
-                }
-                if let Some(dir) = local.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                match super::atomic::atomic_write(&local, &remote) {
-                    Ok(()) => result.downloaded += 1,
-                    Err(e) => result.errors.push(format!("{}：{e}", local.display())),
-                }
-            }
+    // 远端有、本地没有的文件：下载。
+    for (rel, key) in &remote {
+        let local = root.join(rel);
+        if local.exists() || !syncable(&local) {
+            continue;
         }
-        Err(e) => result.errors.push(e),
+        let Ok(remote_body) = client.get(key) else {
+            result.errors.push(format!("{key}：下载失败"));
+            continue;
+        };
+        let Some(bytes) = remote_body else {
+            continue;
+        };
+        if open.contains(&local.to_string_lossy().to_string()) {
+            match conflict_copy(&local, &bytes, &stamp) {
+                Ok(p) => {
+                    result.conflicts += 1;
+                    result.conflict_paths.push(p);
+                }
+                Err(e) => result.errors.push(e),
+            }
+            continue;
+        }
+        if let Some(dir) = local.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match super::atomic::atomic_write(&local, &bytes) {
+            Ok(()) => {
+                result.downloaded += 1;
+                let mut state = load_state();
+                state.files.insert(
+                    local.to_string_lossy().to_string(),
+                    sha256_hex(&bytes),
+                );
+                let _ = save_state(&state);
+            }
+            Err(e) => result.errors.push(format!("{}：{e}", local.display())),
+        }
     }
-    result.skipped = result.errors.len();
+
+    let mut state = load_state();
+    state.root = root_str;
+    state.prefix = prefix.to_string();
+    let _ = save_state(&state);
+    result.skipped += result.errors.len();
     Ok(result)
+}
+
+fn relative_path(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    Some(
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
 }
 
 pub fn test_connection(cfg: &SyncConfig) -> Result<String, String> {
@@ -599,5 +769,19 @@ mod tests {
         let u = c.object_url("folder/a b.md").unwrap();
         assert_eq!(u.path(), "/notes/folder/a%20b.md");
         assert_eq!(u.host_str(), Some("s3.example.com"));
+    }
+
+    #[test]
+    fn parse_list_page_reads_keys_and_token() {
+        let xml = r#"<?xml version="1.0"?><ListBucketResult>
+            <Contents><Key>notes/a.md</Key></Contents>
+            <Contents><Key>notes/b.md</Key></Contents>
+            <IsTruncated>true</IsTruncated>
+            <NextContinuationToken>tok+/=</NextContinuationToken>
+        </ListBucketResult>"#;
+        let (keys, truncated, next) = parse_list_xml(xml).unwrap();
+        assert_eq!(keys, vec!["notes/a.md", "notes/b.md"]);
+        assert!(truncated);
+        assert_eq!(next.as_deref(), Some("tok+/="));
     }
 }

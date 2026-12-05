@@ -1,6 +1,6 @@
 {
   "name": "markeditor",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Typora-style WYSIWYG Markdown editor with block-level virtualization, built with Tauri 2 + Rust + comrak.",
   "private": true,
   "type": "module",

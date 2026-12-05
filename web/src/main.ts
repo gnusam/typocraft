@@ -33,12 +33,14 @@ import {
   createOutlinePanel,
   createSearchPanel,
   createSettingsPanel,
+  createTrashPanel,
   createUploadPanel,
   renderTabs,
   type Settings,
   type SettingsPrefs,
   type ReadingView,
   type TabInfo,
+  type TrashEntryInfo,
   type WindowMode,
 } from './ui'
 
@@ -80,6 +82,8 @@ type SyncResult = {
 type SyncRootResult = {
   uploaded: number
   downloaded: number
+  deleted_remote: number
+  trashed_local: number
   conflicts: number
   in_sync: number
   skipped: number
@@ -484,6 +488,7 @@ async function main() {
   document.body.appendChild(searchPanel.el)
   document.body.appendChild(exportPanel.el)
   document.body.appendChild(historyPanel.el)
+  document.body.appendChild(trashPanel.el)
   document.body.appendChild(uploadPanel.el)
   document.body.appendChild(ctxMenu.el)
   applyPrefs()
@@ -1304,6 +1309,12 @@ function wireInput() {
       case 'sync-root':
         void syncRoot()
         break
+      case 'trash':
+        trashPanel.show()
+        break
+      case 'trash-file':
+        void trashCurrentFile()
+        break
       case 'default':
         void setDefaultApp()
         break
@@ -1316,6 +1327,7 @@ function wireInput() {
     if (exportPanel.visible) exportPanel.close()
     else if (searchPanel.visible) searchPanel.close()
     else if (historyPanel.visible) historyPanel.close()
+    else if (trashPanel.visible) trashPanel.close()
     else if (settingsPanel.visible) settingsPanel.close()
   })
 
@@ -2258,6 +2270,13 @@ const historyPanel = createHistoryPanel({
   },
 })
 
+const trashPanel = createTrashPanel({
+  list: () => invoke<TrashEntryInfo[]>('trash_list'),
+  restore: (id) => invoke<string>('trash_restore', { id }),
+  purge: (id) => invoke('trash_purge', { id }),
+  open: (path) => openDoc(path, true).then(() => undefined),
+})
+
 async function openSettings() {
   settingsPanel.show(settings)
   requestAnimationFrame(() => v?.update())
@@ -2275,6 +2294,23 @@ async function openHistory(): Promise<void> {
   }
   if (t.dirty && !(await saveTab(t))) return
   historyPanel.show(t.path, pathLabel(t.path))
+}
+
+async function trashCurrentFile(): Promise<void> {
+  const t = cur()
+  if (!t?.path) {
+    renderStats('当前文档还没有保存路径')
+    return
+  }
+  if (!window.confirm(`把「${pathLabel(t.path)}」移入回收站？`)) return
+  if (t.dirty && !(await saveTab(t))) return
+  try {
+    await invoke('trash_file', { path: t.path })
+    await closeTab(t.id)
+    renderStats('已移入回收站')
+  } catch (e) {
+    renderStats(`移入回收站失败：${String(e).replace(/^Error:\s*/, '')}`)
+  }
 }
 
 async function restoreHistoryVersion(path: string, id: string): Promise<void> {
@@ -2341,6 +2377,8 @@ async function syncRoot(): Promise<void> {
     const bits = [
       `上传 ${r.uploaded}`,
       `下载 ${r.downloaded}`,
+      `删除远端 ${r.deleted_remote}`,
+      `移入回收站 ${r.trashed_local}`,
       `冲突 ${r.conflicts}`,
       `一致 ${r.in_sync}`,
     ]

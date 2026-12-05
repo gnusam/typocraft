@@ -232,6 +232,34 @@ async fn sync_root(open_paths: Vec<String>) -> Result<app::s3_sync::SyncRootResu
         .map_err(|e| format!("同步任务失败：{e}"))?
 }
 
+/// 把文件移入应用回收站（软删除）。
+#[tauri::command]
+fn trash_file(
+    path: String,
+    state: tauri::State<AppState>,
+) -> Result<app::trash::TrashEntry, String> {
+    let key = require_grant(&state, &path)?;
+    app::trash::trash_path(&key)
+}
+
+#[tauri::command]
+fn trash_list() -> Vec<app::trash::TrashEntry> {
+    app::trash::list()
+}
+
+/// 从回收站恢复，并授权恢复后的路径以便前端直接打开。
+#[tauri::command]
+fn trash_restore(id: String, state: tauri::State<AppState>) -> Result<String, String> {
+    let path = app::trash::restore(&id)?;
+    grant(&state, &path)?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn trash_purge(id: String) -> Result<(), String> {
+    app::trash::purge(&id)
+}
+
 /// 取 `[from, from + count)` 区间的块 HTML（虚拟滚动器按视口范围来取）。
 #[tauri::command]
 fn get_blocks_html(
@@ -732,6 +760,10 @@ pub fn run() {
             sync_document,
             sync_root,
             pick_sync_root,
+            trash_file,
+            trash_list,
+            trash_restore,
+            trash_purge,
             search_document,
             outline_document,
             export_html,
