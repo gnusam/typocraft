@@ -1286,11 +1286,9 @@ function wireInput() {
     e.stopPropagation()
     setMenu(moreMenu.hasAttribute('hidden'))
   })
-  moreMenu.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd]')
-    if (!btn) return
-    setMenu(false)
-    switch (btn.dataset.cmd) {
+  // 更多菜单与原生菜单栏共用一套分发：Rust 侧菜单条目的 id 就是这里的 case 值。
+  const runCmd = (cmd: string | undefined): void => {
+    switch (cmd) {
       case 'new':
         void newDoc()
         break
@@ -1305,6 +1303,33 @@ function wireInput() {
         break
       case 'save-all':
         void saveAll()
+        break
+      case 'close-tab':
+        if (curId) await_closeTab(curId)
+        break
+      case 'undo':
+        void doUndo()
+        break
+      case 'redo':
+        void doRedo()
+        break
+      case 'copy':
+        void copySource()
+        break
+      case 'select-all':
+        void selectAll()
+        break
+      case 'find':
+        void openSearch()
+        break
+      case 'p':
+      case 'h1':
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+        void runBlockCommand(cmd as BlockCommand)
         break
       case 'copy-plain':
         void copyPlainText()
@@ -1370,6 +1395,16 @@ function wireInput() {
         void setDefaultApp()
         break
     }
+  }
+  moreMenu.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd]')
+    if (!btn) return
+    setMenu(false)
+    runCmd(btn.dataset.cmd)
+  })
+  // 原生菜单栏（Rust 侧）：点条目或按加速键 → 发事件 → 走同一套分发。
+  void import('@tauri-apps/api/event').then(({ listen }) => {
+    void listen<string>('menu-cmd', (event) => runCmd(event.payload))
   })
   document.addEventListener('click', () => setMenu(false))
   document.addEventListener('click', (e) => {

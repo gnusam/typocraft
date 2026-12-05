@@ -737,6 +737,125 @@ fn close_main_window(app: tauri::AppHandle) {
     }
 }
 
+/// 原生菜单栏：`(分组名, [(id, 文案, 快捷键)])`。
+///
+/// id 必须能在前端找到对应的命令（`web/index.html` 的 `data-cmd` 或 `web/src/main.ts`
+/// 里 `runCmd` 的 case）：点击后 Rust 只把 id 发给前端，由前端统一分发，所以这里不重复
+/// 任何业务逻辑。空 id = 分隔线；`cut` / `paste` 走系统预置项（见 `build_menu`）。
+/// 快捷键沿用前端已有的键位（见 index.html 的 `<kbd>`）。注册成原生加速键后，
+/// Tauri 在 Windows 上会用 `TranslateAcceleratorW` 先吃掉按键（tauri/src/app.rs 的 msg_hook，
+/// tao 命中就不再 DispatchMessage），webview 收不到 keydown —— 前端那套监听只是兜底。
+type MenuGroup = (
+    &'static str,
+    &'static [(&'static str, &'static str, Option<&'static str>)],
+);
+const MENU: &[MenuGroup] = &[
+    (
+        "文件",
+        &[
+            ("new", "新建文档", Some("CmdOrCtrl+N")),
+            ("open", "打开…", Some("CmdOrCtrl+O")),
+            ("", "", None),
+            ("save", "保存", Some("CmdOrCtrl+S")),
+            ("save-as", "另存为…", Some("CmdOrCtrl+Shift+S")),
+            ("save-all", "保存所有", Some("CmdOrCtrl+Alt+S")),
+            ("close-tab", "关闭标签", None),
+            ("", "", None),
+            ("quick-export", "按默认格式导出", None),
+            ("export", "导出…", None),
+        ],
+    ),
+    (
+        "编辑",
+        &[
+            ("undo", "撤销", None),
+            ("redo", "重做", None),
+            ("", "", None),
+            ("cut", "剪切", None),
+            ("copy", "复制", None),
+            ("paste", "粘贴", None),
+            ("select-all", "全选", None),
+            ("", "", None),
+            ("copy-plain", "复制为纯文本", None),
+            ("copy-html", "复制为 HTML", None),
+            ("", "", None),
+            ("find", "查找…", None),
+        ],
+    ),
+    (
+        "段落",
+        &[
+            ("p", "正文", None),
+            ("h1", "标题 1", None),
+            ("h2", "标题 2", None),
+            ("h3", "标题 3", None),
+            ("h4", "标题 4", None),
+            ("h5", "标题 5", None),
+            ("h6", "标题 6", None),
+        ],
+    ),
+    (
+        "视图",
+        &[
+            ("source", "源码模式", None),
+            ("outline", "大纲", Some("CmdOrCtrl+Shift+O")),
+            ("reading-settings", "阅读设置…", None),
+            ("focus", "专注模式", Some("F8")),
+            ("read-only", "只读模式", None),
+            ("fullscreen", "全屏", Some("F11")),
+            ("zoom-in", "放大", Some("CmdOrCtrl+=")),
+            ("zoom-out", "缩小", Some("CmdOrCtrl+-")),
+            ("zoom-reset", "实际大小", Some("CmdOrCtrl+Alt+0")),
+        ],
+    ),
+    (
+        "同步与历史",
+        &[
+            ("history", "版本历史…", None),
+            ("sync", "同步当前文档", None),
+            ("sync-root", "同步整个笔记目录", None),
+            ("trash", "回收站…", None),
+            ("trash-file", "当前文件移入回收站", None),
+        ],
+    ),
+    (
+        "系统",
+        &[
+            ("command-palette", "命令面板…", Some("CmdOrCtrl+K")),
+            ("app-settings", "应用设置…", Some("CmdOrCtrl+,")),
+            ("default", "设为默认 Markdown 编辑器", None),
+        ],
+    ),
+];
+
+fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let mut bar = MenuBuilder::new(app);
+    for (title, items) in MENU {
+        let mut group = SubmenuBuilder::new(app, *title);
+        for (id, label, accel) in *items {
+            group = match *id {
+                "" => group.separator(),
+                // 剪切/粘贴前端没有实现，交给系统预置项：点它 = 给当前焦点发 Ctrl+X / Ctrl+V。
+                // 预置项只把快捷键写进文字，不进加速键表（muda 只有 set_accelerator 才入表），
+                // 所以 Ctrl+X / Ctrl+V 不会被菜单抢走，输入框里照常可用。
+                "cut" => group.item(&PredefinedMenuItem::cut(app, Some(*label))?),
+                "paste" => group.item(&PredefinedMenuItem::paste(app, Some(*label))?),
+                _ => {
+                    let mut item = MenuItemBuilder::with_id(*id, *label);
+                    if let Some(accel) = accel {
+                        item = item.accelerator(*accel);
+                    }
+                    group.item(&item.build(app)?)
+                }
+            };
+        }
+        bar = bar.item(&group.build()?);
+    }
+    bar.build()
+}
+
 pub fn run() {
     let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>());
     let mut granted = HashSet::new();
@@ -776,6 +895,11 @@ pub fn run() {
             granted: Mutex::new(granted),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
+        })
+        .menu(build_menu)
+        // 菜单条目不做任何事：把 id 发给前端，由前端的命令分发统一处理。
+        .on_menu_event(|app, event| {
+            let _ = app.emit("menu-cmd", event.id().as_ref());
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_paths,
@@ -906,5 +1030,39 @@ mod tests {
         assert!(ensure_writable(&st).is_err(), "只读时必须拒绝");
         st.read_only.store(false, Ordering::Relaxed);
         assert!(ensure_writable(&st).is_ok(), "关掉只读后恢复");
+    }
+
+    /// 原生菜单的 id 必须都能在前端找到对应的命令。
+    ///
+    /// 对不上就是"点了没反应"，而这种错在界面上很难看出来。三个方向都查：
+    /// id 不重复、更多菜单的按钮都在原生菜单里、菜单里每个会发事件的条目都有 `case`。
+    #[test]
+    fn 菜单_id_与前端命令一致() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let html = std::fs::read_to_string(format!("{root}/web/index.html")).expect("读 index.html");
+        let ts = std::fs::read_to_string(format!("{root}/web/src/main.ts")).expect("读 main.ts");
+
+        let mut menu: HashSet<&str> = HashSet::new();
+        for (_, items) in MENU {
+            for (id, _, _) in *items {
+                if !id.is_empty() {
+                    assert!(menu.insert(id), "菜单 id 重复：{id}");
+                }
+            }
+        }
+        for part in html.split("data-cmd=\"").skip(1) {
+            let cmd = part.split('"').next().unwrap();
+            assert!(menu.contains(cmd), "更多菜单的 {cmd} 不在原生菜单里");
+        }
+        // 剪切/粘贴是预置项，不发事件；其余每个 id 都得有 case。
+        for id in &menu {
+            if matches!(*id, "cut" | "paste") {
+                continue;
+            }
+            assert!(
+                ts.contains(&format!("case '{id}':")),
+                "菜单条目 {id} 在前端没有对应的 case"
+            );
+        }
     }
 }
