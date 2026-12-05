@@ -27,6 +27,7 @@ import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
 import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
+  createCommandPalette,
   createContextMenu,
   createExportPanel,
   createHistoryPanel,
@@ -331,6 +332,7 @@ document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
 // --- 当前文档的阅读排版 --------------------------------------------------
 // 阅读字号/版心不是全局设置：按文件路径记住，切换标签时各自恢复。
 const READING_KEY = 'md-reading-views'
+const READING_DOCK_KEY = 'md-reading-dock'
 let readingViews: Record<string, ReadingView> = loadReadingViews()
 
 function loadReadingViews(): Record<string, ReadingView> {
@@ -487,11 +489,13 @@ async function main() {
   workarea.insertBefore(outlinePanel.el, scroller)
   document.body.appendChild(settingsPanel.el)
   document.body.appendChild(readingPanel.el)
+  if (readingDocked) applyReadingDock(true, false)
   document.body.appendChild(searchPanel.el)
   document.body.appendChild(exportPanel.el)
   document.body.appendChild(historyPanel.el)
   document.body.appendChild(trashPanel.el)
   document.body.appendChild(uploadPanel.el)
+  document.body.appendChild(commandPalette.el)
   document.body.appendChild(ctxMenu.el)
   applyPrefs()
   syncSrcButtons()
@@ -1317,6 +1321,9 @@ function wireInput() {
       case 'app-settings':
         void openSettings()
         break
+      case 'command-palette':
+        commandPalette.open()
+        break
       case 'history':
         void openHistory()
         break
@@ -1339,7 +1346,7 @@ function wireInput() {
   })
   document.addEventListener('click', () => setMenu(false))
   document.addEventListener('click', (e) => {
-    if (!readingPanel.visible) return
+    if (!readingPanel.visible || readingDocked) return
     const target = e.target as Node
     if (readingPanel.el.contains(target)) return
     const elTarget = e.target as HTMLElement
@@ -1349,7 +1356,8 @@ function wireInput() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     setMenu(false)
-    if (exportPanel.visible) exportPanel.close()
+    if (commandPalette.visible) commandPalette.close()
+    else if (exportPanel.visible) exportPanel.close()
     else if (searchPanel.visible) searchPanel.close()
     else if (historyPanel.visible) historyPanel.close()
     else if (trashPanel.visible) trashPanel.close()
@@ -1362,6 +1370,11 @@ function wireInput() {
   document.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey)) return
     const k = e.key.toLowerCase()
+    if (k === 'k' && !e.shiftKey) {
+      e.preventDefault()
+      commandPalette.open()
+      return
+    }
     if (k === 's') {
       e.preventDefault()
       void (e.shiftKey ? doSaveAs() : doSave())
@@ -2264,6 +2277,8 @@ const settingsPanel = createSettingsPage({
   onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
 })
 
+let readingDocked = localStorage.getItem(READING_DOCK_KEY) === '1'
+
 const readingPanel = createReadingPopover({
   getReading: () => cur()?.reading ?? readingDefaults(),
   getDefaults: readingDefaults,
@@ -2284,6 +2299,9 @@ const readingPanel = createReadingPopover({
     applyReading(t.reading)
     updateDocInfo()
   },
+  isDocked: () => readingDocked,
+  onToggleDock: () => toggleReadingDock(),
+  onClose: () => closeReadingPanel(),
 })
 
 const historyPanel = createHistoryPanel({
@@ -2307,11 +2325,32 @@ const trashPanel = createTrashPanel({
   open: (path) => openDoc(path, true).then(() => undefined),
 })
 
+const commandPalette = createCommandPalette([
+  { id: 'settings', group: '应用', label: '应用设置', hint: 'Ctrl+,', run: () => void openSettings() },
+  { id: 'reading', group: '应用', label: '阅读设置（当前文档）', run: openReadingPanel },
+  { id: 'theme', group: '应用', label: '切换明暗主题', run: () => void toggleTheme() },
+  { id: 'mode', group: '应用', label: '切换极简/详细模式', hint: 'Ctrl+Shift+M', run: toggleMode },
+  { id: 'new', group: '文件', label: '新建文档', hint: 'Ctrl+N', run: () => void newDoc() },
+  { id: 'open', group: '文件', label: '打开文档', hint: 'Ctrl+O', run: () => void doOpen() },
+  { id: 'save', group: '文件', label: '保存', hint: 'Ctrl+S', run: () => void doSave() },
+  { id: 'save-as', group: '文件', label: '另存为', hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
+  { id: 'search', group: '编辑', label: '查找 / 替换', hint: 'Ctrl+F', run: () => void openSearch() },
+  { id: 'source', group: '编辑', label: '切换源码模式', hint: 'Ctrl+E', run: () => void toggleSourceMode() },
+  { id: 'outline', group: '编辑', label: '大纲', hint: 'Ctrl+Shift+O', run: () => void toggleOutline() },
+  { id: 'history', group: '同步与历史', label: '版本历史', run: () => void openHistory() },
+  { id: 'trash', group: '同步与历史', label: '回收站', run: () => trashPanel.show() },
+  { id: 'sync', group: '同步与历史', label: '同步当前文档', run: () => void syncCurrent() },
+  { id: 'sync-root', group: '同步与历史', label: '同步整个笔记目录', run: () => void syncRoot() },
+  { id: 'trash-file', group: '同步与历史', label: '当前文件移入回收站', run: () => void trashCurrentFile() },
+  { id: 'default', group: '系统', label: '设为默认 Markdown 编辑器', run: () => void setDefaultApp() },
+])
+
 function readingButton(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>('#icon-reading')
 }
 
 function positionReadingPanel(): void {
+  if (readingDocked) return
   const btn = readingButton()
   if (!btn) return
   const rect = btn.getBoundingClientRect()
@@ -2319,6 +2358,33 @@ function positionReadingPanel(): void {
   const top = context && !context.hidden ? context.getBoundingClientRect().bottom + 10 : rect.bottom + 8
   readingPanel.el.style.top = `${Math.round(top)}px`
   readingPanel.el.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`
+}
+
+function applyReadingDock(docked: boolean, persist = true): void {
+  readingDocked = docked
+  document.documentElement.dataset.readingDock = docked ? '1' : '0'
+  if (persist) localStorage.setItem(READING_DOCK_KEY, docked ? '1' : '0')
+  const el = readingPanel.el
+  el.style.top = ''
+  el.style.right = ''
+  const area = document.querySelector<HTMLElement>('#workarea')
+  if (docked && area) {
+    el.classList.add('docked')
+    area.appendChild(el)
+  } else {
+    el.classList.remove('docked')
+    document.body.appendChild(el)
+  }
+  readingPanel.refresh()
+  requestAnimationFrame(() => {
+    v?.relayout()
+    v?.update()
+  })
+}
+
+function toggleReadingDock(): boolean {
+  applyReadingDock(!readingDocked)
+  return readingDocked
 }
 
 function closeReadingPanel(): void {
@@ -2331,7 +2397,7 @@ function closeReadingPanel(): void {
 function openReadingPanel(): void {
   settingsPanel.close()
   readingPanel.show()
-  positionReadingPanel()
+  if (!readingDocked) positionReadingPanel()
   const btn = readingButton()
   btn?.classList.add('active')
   btn?.setAttribute('aria-expanded', 'true')

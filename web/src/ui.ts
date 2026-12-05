@@ -360,6 +360,9 @@ export type ReadingPopoverHandlers = {
   getLabel: () => string
   onChange: (r: ReadingView) => void
   onReset: () => void
+  isDocked: () => boolean
+  onToggleDock: () => boolean
+  onClose: () => void
 }
 
 /** 应用设置：完整设置页，左侧分区，不再和当前文档的阅读排版混在一起。 */
@@ -760,7 +763,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   resetBtn.textContent = '重置应用设置'
   resetBtn.id = 'settings-reset'
   resetBtn.onclick = () => {
-    if (window.confirm('把应用设置恢复为默认值？阅读排版不会被重置。')) resetApp()
+    if (window.confirm('把应用设置恢复为默认值？阅读排版不会被重置。')) {
+      resetApp()
+      markDirty()
+    }
   }
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
@@ -776,6 +782,26 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   let prefs: SettingsPrefs = { ...h.getPrefs() }
   let defaultFontSize = 16.5
   let s3TestSeq = 0
+  let settingsDirty = false
+
+  function updateDirty(): void {
+    note.textContent = settingsDirty ? '有未保存更改 · 完成或 Esc 保存' : '设置保存在本机'
+    note.classList.toggle('has-unsaved', settingsDirty)
+    saveBtn.classList.toggle('has-unsaved', settingsDirty)
+  }
+
+  function markDirty(): void {
+    if (settingsDirty) return
+    settingsDirty = true
+    updateDirty()
+  }
+
+  el.addEventListener('input', markDirty)
+  el.addEventListener('change', markDirty)
+  el.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement
+    if (target.closest('.switch, .theme-card')) markDirty()
+  })
 
   function group(labelText: string): HTMLElement {
     const g = document.createElement('section')
@@ -1027,6 +1053,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   }
 
   function finish(): void {
+    settingsDirty = false
+    updateDirty()
     h.onSave(collect())
   }
 
@@ -1064,7 +1092,12 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       paintS3State()
       paintSyncState()
       setCategory(activeCategory)
+      settingsDirty = false
+      updateDirty()
       el.hidden = false
+      requestAnimationFrame(() => {
+        navButtons.find((b) => b.dataset.category === activeCategory)?.focus({ preventScroll: true })
+      })
     },
     close(): void {
       el.hidden = true
@@ -1100,14 +1133,25 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   name.className = 'reading-doc-name'
   headText.appendChild(kicker)
   headText.appendChild(name)
+  const pin = document.createElement('button')
+  pin.type = 'button'
+  pin.className = 'reading-pin'
+  pin.onclick = () => {
+    docked = h.onToggleDock()
+    paintDock()
+  }
   const close = document.createElement('button')
   close.type = 'button'
   close.className = 'settings-page-close'
   close.textContent = '×'
   close.title = '关闭阅读设置'
-  close.onclick = () => (el.hidden = true)
+  close.onclick = () => h.onClose()
+  const headActions = document.createElement('span')
+  headActions.className = 'reading-head-actions'
+  headActions.appendChild(pin)
+  headActions.appendChild(close)
   head.appendChild(headText)
-  head.appendChild(close)
+  head.appendChild(headActions)
 
   const body = document.createElement('div')
   body.className = 'reading-popover-body'
@@ -1196,8 +1240,16 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   el.appendChild(box)
 
   let reading = h.getReading()
+  let docked = h.isDocked()
+
+  function paintDock(): void {
+    pin.textContent = docked ? '浮动' : '停靠'
+    pin.title = docked ? '改为浮动面板' : '停靠到编辑区右侧'
+  }
 
   function paint(): void {
+    docked = h.isDocked()
+    paintDock()
     for (const b of buttons) b.el.classList.toggle('on', b.value === reading.fontSize)
     widthSel.value = String(reading.colWidth)
     previewText.style.fontSize = `${reading.fontSize}px`
@@ -1418,6 +1470,140 @@ function historySource(source: string): string {
   if (source === 'manual') return '手动'
   if (source === 'save-as') return '另存前'
   return '保存前'
+}
+
+export type CommandItem = {
+  id: string
+  label: string
+  hint?: string
+  group: string
+  run: () => void
+}
+
+/** 可搜索命令面板：Ctrl/Cmd+K。 */
+export function createCommandPalette(commands: CommandItem[]) {
+  const el = document.createElement('div')
+  el.id = 'command-palette'
+  el.hidden = true
+  el.setAttribute('role', 'dialog')
+  el.setAttribute('aria-label', '命令面板')
+
+  const box = document.createElement('div')
+  box.className = 'command-box'
+  const input = document.createElement('input')
+  input.type = 'text'
+  input.className = 'command-input'
+  input.placeholder = '搜索命令：设置、阅读、同步、历史…'
+  input.spellcheck = false
+  input.setAttribute('aria-label', '搜索命令')
+  const list = document.createElement('div')
+  list.className = 'command-list'
+  list.setAttribute('role', 'listbox')
+  const foot = document.createElement('div')
+  foot.className = 'command-foot'
+  foot.textContent = '↑↓ 选择 · Enter 执行 · Esc 关闭'
+  box.appendChild(input)
+  box.appendChild(list)
+  box.appendChild(foot)
+  el.appendChild(box)
+
+  let filtered: CommandItem[] = []
+  let active = 0
+
+  function close(): void {
+    el.hidden = true
+  }
+
+  function run(item: CommandItem): void {
+    close()
+    item.run()
+  }
+
+  function render(): void {
+    list.textContent = ''
+    if (filtered.length === 0) {
+      const empty = document.createElement('div')
+      empty.className = 'command-empty'
+      empty.textContent = '没有匹配的命令'
+      list.appendChild(empty)
+      return
+    }
+    let lastGroup = ''
+    filtered.forEach((item, i) => {
+      if (item.group !== lastGroup) {
+        lastGroup = item.group
+        const g = document.createElement('p')
+        g.className = 'command-group'
+        g.textContent = item.group
+        list.appendChild(g)
+      }
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'command-row'
+      row.setAttribute('role', 'option')
+      row.setAttribute('aria-selected', i === active ? 'true' : 'false')
+      if (i === active) row.classList.add('active')
+      const label = document.createElement('span')
+      label.textContent = item.label
+      row.appendChild(label)
+      if (item.hint) {
+        const hint = document.createElement('kbd')
+        hint.textContent = item.hint
+        row.appendChild(hint)
+      }
+      row.onclick = () => run(item)
+      list.appendChild(row)
+    })
+    const selected = list.querySelectorAll('.command-row')[active] as HTMLElement | undefined
+    selected?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function filter(): void {
+    const q = input.value.trim().toLowerCase()
+    filtered = commands.filter((c) => {
+      if (!q) return true
+      return `${c.group} ${c.label} ${c.hint ?? ''}`.toLowerCase().includes(q)
+    })
+    active = 0
+    render()
+  }
+
+  input.addEventListener('input', filter)
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      active = Math.min(filtered.length - 1, active + 1)
+      render()
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      active = Math.max(0, active - 1)
+      render()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      const item = filtered[active]
+      if (item) run(item)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    }
+  })
+  el.addEventListener('mousedown', (e) => {
+    if (e.target === el) close()
+  })
+
+  return {
+    el,
+    open(): void {
+      el.hidden = false
+      input.value = ''
+      filter()
+      requestAnimationFrame(() => input.focus())
+    },
+    close,
+    get visible(): boolean {
+      return !el.hidden
+    },
+  }
 }
 
 /** 版本历史弹窗：本地快照列表 + 源码预览 + 恢复。 */
