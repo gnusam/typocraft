@@ -5,5 +5,6 @@ pub mod files;
 pub mod media;
 pub mod outline;
 pub mod s3_sync;
+pub mod secrets;
 pub mod search;
 pub mod settings;

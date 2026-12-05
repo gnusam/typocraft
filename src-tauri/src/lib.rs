@@ -223,6 +223,15 @@ async fn pick_sync_root(app: tauri::AppHandle) -> Result<Option<String>, String>
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
+/// 手动同步配置的整个笔记根目录（不删除文件）。
+#[tauri::command]
+async fn sync_root(open_paths: Vec<String>) -> Result<app::s3_sync::SyncRootResult, String> {
+    let cfg = app::settings::load_settings().sync;
+    tauri::async_runtime::spawn_blocking(move || app::s3_sync::sync_root(&cfg, &open_paths))
+        .await
+        .map_err(|e| format!("同步任务失败：{e}"))?
+}
+
 /// 取 `[from, from + count)` 区间的块 HTML（虚拟滚动器按视口范围来取）。
 #[tauri::command]
 fn get_blocks_html(
@@ -721,6 +730,7 @@ pub fn run() {
             history_capture,
             s3_sync_test,
             sync_document,
+            sync_root,
             pick_sync_root,
             search_document,
             outline_document,

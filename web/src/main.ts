@@ -77,6 +77,16 @@ type SyncResult = {
   remote_text: string | null
 }
 
+type SyncRootResult = {
+  uploaded: number
+  downloaded: number
+  conflicts: number
+  in_sync: number
+  skipped: number
+  errors: string[]
+  conflict_paths: string[]
+}
+
 /** Rust 侧 `app::search::SearchHit`。 */
 type SearchHit = {
   block: number
@@ -177,6 +187,8 @@ function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<void> {
 let docPath = ''
 /** 有未保存的改动（标题上显示 ●）。 */
 let dirty = false
+/** 自动同步进行中：防止同步触发保存、保存又触发同步。 */
+let autoSyncing = false
 /** 标题里的块数等信息（换文档后要重算）。 */
 let titleBase = 'MarkEditor'
 /** 自检要的全量样本。日常按键不往这里堆。 */
@@ -241,9 +253,12 @@ let settings: Settings = {
   font_size: 0,
   image_folder: '',
   autosave_secs: 0,
+  history_limit: 100,
+  history_days: 90,
   s3: { endpoint: '', bucket: '', region: '', public_base: '' },
   sync: {
     enabled: false,
+    auto: false,
     endpoint: '',
     bucket: '',
     region: '',
@@ -251,6 +266,7 @@ let settings: Settings = {
     root: '',
     access_key: '',
     secret_key: '',
+    has_secret: false,
   },
   recent: [],
 }
@@ -796,6 +812,14 @@ async function saveTab(t: Tab): Promise<boolean> {
       updateTitle()
     }
     renderTabBar()
+    if (!autoSyncing && settings.sync.enabled && settings.sync.auto) {
+      autoSyncing = true
+      queueMicrotask(() => {
+        void syncCurrent().finally(() => {
+          autoSyncing = false
+        })
+      })
+    }
     return true
   } catch (e) {
     renderStats(`保存失败：${String(e)}`)
@@ -1276,6 +1300,9 @@ function wireInput() {
         break
       case 'sync':
         void syncCurrent()
+        break
+      case 'sync-root':
+        void syncRoot()
         break
       case 'default':
         void setDefaultApp()
@@ -2223,6 +2250,12 @@ const historyPanel = createHistoryPanel({
   restore: (path, id) => restoreHistoryVersion(path, id),
   remove: (path, id) => invoke('history_delete', { path, id }),
   capture: (path) => invoke('history_capture', { path }).then(() => undefined),
+  current: async (path) => {
+    const t = tabs.find((x) => x.path === path)
+    if (!t) throw new Error('这个文件已经不在标签里了')
+    if (t.id !== curId) await gotoTab(t.id)
+    return invoke<string>('get_document_text', { tab: t.id })
+  },
 })
 
 async function openSettings() {
@@ -2296,6 +2329,28 @@ async function syncCurrent(): Promise<void> {
     renderStats(`${r.message}${suffix}`)
   } catch (e) {
     renderStats(`同步失败：${String(e).replace(/^Error:\s*/, '')}`)
+  }
+}
+
+async function syncRoot(): Promise<void> {
+  renderStats('正在同步整个笔记目录…')
+  try {
+    const r = await invoke<SyncRootResult>('sync_root', {
+      openPaths: tabs.filter((t) => t.path).map((t) => t.path),
+    })
+    const bits = [
+      `上传 ${r.uploaded}`,
+      `下载 ${r.downloaded}`,
+      `冲突 ${r.conflicts}`,
+      `一致 ${r.in_sync}`,
+    ]
+    if (r.errors.length) bits.push(`错误 ${r.errors.length}`)
+    renderStats(`目录同步完成：${bits.join(' · ')}`)
+    if (r.conflict_paths.length) {
+      renderStats(`目录同步完成：${bits.join(' · ')} · 冲突副本 ${r.conflict_paths.length} 个`)
+    }
+  } catch (e) {
+    renderStats(`目录同步失败：${String(e).replace(/^Error:\s*/, '')}`)
   }
 }
 

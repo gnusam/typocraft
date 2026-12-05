@@ -2477,3 +2477,38 @@ html[data-mode='minimal'] #srcmode {
   color: var(--accent);
   border-color: var(--accent);
 }
+.history-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  min-height: 0;
+  overflow: auto;
+  background: var(--border-soft);
+}
+
+.history-compare[hidden] {
+  display: none;
+}
+
+.history-compare pre {
+  margin: 0;
+  padding: 12px 14px;
+  min-height: 180px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--bg-panel);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+  white-space: pre;
+}
+
+.history-compare .same {
+  color: var(--fg-faint);
+}
+
+.history-compare .changed {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}

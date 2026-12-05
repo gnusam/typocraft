@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::atomic::atomic_write;
+use super::secrets;
 
 use serde::Serialize;
 use tauri::ipc::{IpcResponse, InvokeResponseBody};
@@ -32,6 +33,12 @@ pub struct Settings {
     /// 本地版本历史 / S3 同步配置
     #[serde(default)]
     pub sync: SyncConfig,
+    /// 每个文件保留的历史版本数（1..=1000）
+    #[serde(default)]
+    pub history_limit: u32,
+    /// 历史版本保留天数；0 = 不限
+    #[serde(default)]
+    pub history_days: u32,
     /// 最近打开的文件（最多 20 条，新的在前）
     #[serde(default)]
     pub recent: Vec<String>,
@@ -48,6 +55,8 @@ impl Default for Settings {
             autosave_secs: 0,
             s3: S3Config::default(),
             sync: SyncConfig::default(),
+            history_limit: 100,
+            history_days: 90,
             recent: Vec::new(),
         }
     }
@@ -76,6 +85,9 @@ pub struct S3Config {
 pub struct SyncConfig {
     #[serde(default)]
     pub enabled: bool,
+    /// 保存成功后自动同步当前文件
+    #[serde(default)]
+    pub auto: bool,
     /// S3 API 地址，如 https://s3.us-east-1.amazonaws.com 或 MinIO 地址
     #[serde(default)]
     pub endpoint: String,
@@ -93,6 +105,9 @@ pub struct SyncConfig {
     pub access_key: String,
     #[serde(default)]
     pub secret_key: String,
+    /// 是否已有密钥（可能已在系统钥匙串里，前端只看到这个标记）
+    #[serde(default)]
+    pub has_secret: bool,
 }
 
 /// 设置文件的存放位置（Windows: %APPDATA%/MarkEditor/settings.json；
@@ -113,7 +128,28 @@ pub fn settings_path() -> PathBuf {
 
 /// 读设置；文件不存在 / 读失败 / JSON 损坏 → 返回**默认值**（不能崩）。
 pub fn load_settings() -> Settings {
-    load_settings_from(&settings_path())
+    let mut s = load_settings_from(&settings_path());
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        // 老版本把 secret 写在文件里：读到时迁移到系统钥匙串。
+        if !s.sync.secret_key.is_empty() {
+            let secret = s.sync.secret_key.clone();
+            if secrets::set_secret(&secret).is_ok() {
+                s.sync.secret_key.clear();
+            }
+        }
+        if let Ok(Some(_)) = secrets::get_secret() {
+            s.sync.secret_key.clear();
+            s.sync.has_secret = true;
+        } else {
+            s.sync.has_secret = !s.sync.secret_key.is_empty();
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        s.sync.has_secret = !s.sync.secret_key.is_empty();
+    }
+    s
 }
 
 /// 读设置（指定路径版，测试和"读另一个文件"用）。
@@ -128,7 +164,27 @@ pub(crate) fn load_settings_from(path: &Path) -> Settings {
 
 /// 写设置（原子写：先写临时文件再改名，避免写一半断电损坏文件）。
 pub fn save_settings(s: &Settings) -> Result<(), String> {
-    save_settings_to(&settings_path(), s)
+    let mut clean = s.clone();
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        let mut stored = false;
+        if !s.sync.secret_key.is_empty() {
+            if secrets::set_secret(&s.sync.secret_key).is_ok() {
+                stored = true;
+            }
+        }
+        if stored || secrets::has_secret() {
+            clean.sync.secret_key.clear();
+            clean.sync.has_secret = true;
+        } else {
+            clean.sync.has_secret = !clean.sync.secret_key.is_empty();
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        clean.sync.has_secret = !clean.sync.secret_key.is_empty();
+    }
+    save_settings_to(&settings_path(), &clean)
 }
 
 /// 写设置（指定路径版，测试用）。
@@ -168,6 +224,12 @@ impl Settings {
         self.sync.prefix = self.sync.prefix.trim().trim_matches('/').to_string();
         self.sync.root = self.sync.root.trim().to_string();
         self.sync.access_key = self.sync.access_key.trim().to_string();
+        if self.history_limit == 0 || self.history_limit > 1000 {
+            self.history_limit = 100;
+        }
+        if self.history_days > 3650 {
+            self.history_days = 3650;
+        }
         self.recent.truncate(20);
     }
 }

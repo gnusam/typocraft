@@ -1,6 +1,6 @@
 [package]
 name = "md-editor"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 
 [lib]
@@ -27,6 +27,7 @@ sha2 = "0.10"
 hmac = "0.12"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+quick-xml = "0.41"
 # 锁 1.1.0（计划第 2 章）。default-features=false 去掉 cli/syntect-onig/bon：
 # cli 拖进 clap，syntect-onig 需要 C 编译器（本机没有），只保留 syntect-fancy。
 comrak = { version = "=1.1.0", default-features = false, features = ["syntect-fancy"] }
@@ -36,5 +37,9 @@ syntect = { version = "5.3.0", default-features = false, features = ["default-fa
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation"] }
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 
 [workspace]

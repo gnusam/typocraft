@@ -101,8 +101,16 @@ fn safe_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn prune(dir: &Path, idx: &mut Index, keep: usize) -> Result<(), String> {
+fn prune(dir: &Path, idx: &mut Index, keep: usize, days: u32) -> Result<(), String> {
     idx.versions.sort_by(|a, b| b.ts.cmp(&a.ts));
+    if days > 0 {
+        let cutoff = now_ms().saturating_sub(days as u64 * 86_400_000);
+        while idx.versions.len() > 1 && idx.versions.last().map(|v| v.ts < cutoff).unwrap_or(false) {
+            if let Some(old) = idx.versions.pop() {
+                let _ = fs::remove_file(version_file(dir, &old.id));
+            }
+        }
+    }
     while idx.versions.len() > keep {
         if let Some(old) = idx.versions.pop() {
             let _ = fs::remove_file(version_file(dir, &old.id));
@@ -113,14 +121,28 @@ fn prune(dir: &Path, idx: &mut Index, keep: usize) -> Result<(), String> {
 
 /// 保存一份快照；内容与最新版本相同则不重复写。
 pub fn snapshot(path: &str, bytes: &[u8], source: &str) -> Result<HistoryVersion, String> {
-    snapshot_in(&history_root(), path, bytes, source)
+    let settings = super::settings::load_settings();
+    snapshot_in_with(
+        &history_root(),
+        path,
+        bytes,
+        source,
+        settings.history_limit as usize,
+        settings.history_days,
+    )
 }
 
-fn snapshot_in(
+fn snapshot_in(root: &Path, path: &str, bytes: &[u8], source: &str) -> Result<HistoryVersion, String> {
+    snapshot_in_with(root, path, bytes, source, MAX_VERSIONS, 0)
+}
+
+fn snapshot_in_with(
     root: &Path,
     path: &str,
     bytes: &[u8],
     source: &str,
+    keep: usize,
+    days: u32,
 ) -> Result<HistoryVersion, String> {
     let dir = doc_dir(root, path);
     fs::create_dir_all(&dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
@@ -147,7 +169,7 @@ fn snapshot_in(
         hash,
     };
     idx.versions.insert(0, entry.clone());
-    prune(&dir, &mut idx, MAX_VERSIONS)?;
+    prune(&dir, &mut idx, keep, days)?;
     save_index(&dir, &idx)?;
     Ok(HistoryVersion {
         id: entry.id,

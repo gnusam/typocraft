@@ -291,6 +291,8 @@ export type Settings = {
   font_size: number
   image_folder: string
   autosave_secs: number
+  history_limit: number
+  history_days: number
   s3: {
     endpoint: string
     bucket: string
@@ -299,6 +301,7 @@ export type Settings = {
   }
   sync: {
     enabled: boolean
+    auto: boolean
     endpoint: string
     bucket: string
     region: string
@@ -306,6 +309,7 @@ export type Settings = {
     root: string
     access_key: string
     secret_key: string
+    has_secret: boolean
   }
   recent: string[]
 }
@@ -482,6 +486,31 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   gEditor.appendChild(rowEl('拼写检查', hintEl('代理输入框的浏览器拼写检查'), spell))
   appPane.appendChild(gEditor)
 
+  // ---- 应用设置 / 版本历史 ----
+  const gHistory = group('版本历史')
+  const historyLimit = document.createElement('select')
+  for (const n of [50, 100, 200, 500]) {
+    const o = document.createElement('option')
+    o.value = String(n)
+    o.textContent = `${n} 版`
+    historyLimit.appendChild(o)
+  }
+  const historyDays = document.createElement('select')
+  for (const [value, label] of [
+    ['0', '永久'],
+    ['30', '30 天'],
+    ['90', '90 天'],
+    ['365', '365 天'],
+  ]) {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = label
+    historyDays.appendChild(o)
+  }
+  gHistory.appendChild(rowEl('每个文件保留', hintEl('超出后删最旧的'), historyLimit))
+  gHistory.appendChild(rowEl('保留时长', hintEl('超过天数的旧版本清理'), historyDays))
+  appPane.appendChild(gHistory)
+
   // ---- 应用设置 / 图片与文件 ----
   const gFiles = group('图片与文件')
   const imgFolder = document.createElement('input')
@@ -556,11 +585,17 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   syncDetails.appendChild(syncBody)
 
   let syncEnabledOn = false
+  let syncAutoOn = false
+  let syncHasSecret = false
   const syncEnable = switchEl(() => syncEnabledOn, (v) => {
     syncEnabledOn = v
     paintSyncState()
   })
-  syncBody.appendChild(rowEl('启用文件同步', hintEl('手动同步；本地未改时取回远端'), syncEnable))
+  syncBody.appendChild(rowEl('启用文件同步', hintEl('手动或自动同步当前文件'), syncEnable))
+  const syncAuto = switchEl(() => syncAutoOn, (v) => {
+    syncAutoOn = v
+  })
+  syncBody.appendChild(rowEl('保存后自动同步', hintEl('只同步当前文档；失败不阻塞保存'), syncAuto))
 
   const syncRoot = syncField('本地同步根目录', '例如 /Users/me/Notes')
   const syncRootBtn = document.createElement('button')
@@ -581,7 +616,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   const syncRegion = syncField('区域（Region）', 'us-east-1')
   const syncPrefix = syncField('远端路径前缀', 'notes/（可空）')
   const syncAccess = syncField('Access Key ID', '')
-  const syncSecret = syncField('Secret Access Key', '', 'password')
+  const syncSecret = syncField('Secret Access Key', '已保存在系统钥匙串时留空', 'password')
   syncBody.appendChild(syncRoot.el)
   syncBody.appendChild(syncEndpoint.el)
   const syncGrid = document.createElement('div')
@@ -888,6 +923,7 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
   function readSync(): Settings['sync'] {
     return {
       enabled: syncEnabledOn,
+      auto: syncAutoOn,
       endpoint: syncEndpoint.input.value.trim(),
       bucket: syncBucket.input.value.trim(),
       region: syncRegion.input.value.trim(),
@@ -895,17 +931,21 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       root: syncRoot.input.value.trim(),
       access_key: syncAccess.input.value.trim(),
       secret_key: syncSecret.input.value,
+      has_secret: syncHasSecret || !!syncSecret.input.value,
     }
   }
 
   function paintSyncState(): void {
     const cfg = readSync()
     const testable =
-      !!cfg.endpoint && !!cfg.bucket && !!cfg.region && !!cfg.access_key && !!cfg.secret_key
+      !!cfg.endpoint && !!cfg.bucket && !!cfg.region && !!cfg.access_key && (!!cfg.secret_key || cfg.has_secret)
     const configured = testable && !!cfg.root
     syncBadge.textContent = cfg.enabled ? (configured ? '已启用' : '配置不完整') : '未启用'
     syncBadge.classList.toggle('on', cfg.enabled && configured)
+    paintSwitch(syncEnable, syncEnabledOn)
+    paintSwitch(syncAuto, syncAutoOn)
     syncTest.disabled = !testable
+    syncAuto.disabled = !cfg.enabled
   }
 
   syncTest.onclick = () => {
@@ -960,11 +1000,15 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
     }
     imgFolder.value = ''
     autosave.value = '0'
+    historyLimit.value = '100'
+    historyDays.value = '90'
     s3Endpoint.input.value = ''
     s3Bucket.input.value = ''
     s3Region.input.value = ''
     s3Public.input.value = ''
     syncEnabledOn = false
+    syncAutoOn = false
+    syncHasSecret = false
     syncRoot.input.value = ''
     syncEndpoint.input.value = ''
     syncBucket.input.value = ''
@@ -994,6 +1038,8 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       font_size: defaultFontSize,
       image_folder: imgFolder.value.trim(),
       autosave_secs: Number(autosave.value) || 0,
+      history_limit: Number(historyLimit.value) || 100,
+      history_days: Number(historyDays.value) || 0,
       s3: readS3(),
       sync: readSync(),
       recent: [],
@@ -1037,6 +1083,8 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       reading = { ...h.getReading() }
       imgFolder.value = s.image_folder ?? ''
       autosave.value = String(s.autosave_secs ?? 0)
+      historyLimit.value = String(s.history_limit || 100)
+      historyDays.value = String(s.history_days ?? 90)
       s3Endpoint.input.value = s.s3?.endpoint ?? ''
       s3Bucket.input.value = s.s3?.bucket ?? ''
       s3Region.input.value = s.s3?.region ?? ''
@@ -1044,6 +1092,8 @@ export function createSettingsPanel(h: SettingsPanelHandlers) {
       s3Result.textContent = '未测试'
       s3Result.className = 'settings-test-result'
       syncEnabledOn = !!s.sync?.enabled
+      syncAutoOn = !!s.sync?.auto
+      syncHasSecret = !!s.sync?.has_secret || !!s.sync?.secret_key
       syncRoot.input.value = s.sync?.root ?? ''
       syncEndpoint.input.value = s.sync?.endpoint ?? ''
       syncBucket.input.value = s.sync?.bucket ?? ''
@@ -1249,6 +1299,7 @@ export type HistoryPanelHandlers = {
   restore: (path: string, id: string) => Promise<void>
   remove: (path: string, id: string) => Promise<void>
   capture: (path: string) => Promise<void>
+  current: (path: string) => Promise<string>
 }
 
 function historySize(bytes: number): string {
@@ -1319,24 +1370,37 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   previewRestore.type = 'button'
   previewRestore.className = 'history-action'
   previewRestore.textContent = '恢复此版本'
+  const previewCompare = document.createElement('button')
+  previewCompare.type = 'button'
+  previewCompare.className = 'history-action ghost'
+  previewCompare.textContent = '对比当前'
   const previewClose = document.createElement('button')
   previewClose.type = 'button'
   previewClose.className = 'history-action ghost'
   previewClose.textContent = '关闭预览'
   previewHead.appendChild(previewTitle)
+  previewHead.appendChild(previewCompare)
   previewHead.appendChild(previewRestore)
   previewHead.appendChild(previewClose)
   const previewText = document.createElement('pre')
   previewText.className = 'history-preview-text'
+  const compare = document.createElement('div')
+  compare.className = 'history-compare'
+  compare.hidden = true
+  const compareLeft = document.createElement('pre')
+  const compareRight = document.createElement('pre')
+  compare.appendChild(compareLeft)
+  compare.appendChild(compareRight)
   preview.appendChild(previewHead)
   preview.appendChild(previewText)
+  preview.appendChild(compare)
   body.appendChild(list)
   body.appendChild(preview)
 
   const foot = document.createElement('div')
   foot.className = 'history-foot'
   const footNote = document.createElement('span')
-  footNote.textContent = '最多保留最近 100 个版本 · 只在本机'
+  footNote.textContent = '版本只在本机 · 保留策略见设置'
   foot.appendChild(footNote)
 
   box.appendChild(head)
@@ -1352,6 +1416,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   function hide(): void {
     el.hidden = true
     preview.hidden = true
+    compare.hidden = true
     previewId = ''
   }
 
@@ -1439,15 +1504,42 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
 
   async function openPreview(id: string): Promise<void> {
     try {
-      const text = await h.read(path, id)
       previewId = id
       preview.hidden = false
+      previewText.hidden = false
+      compare.hidden = true
       previewTitle.textContent = '历史版本预览'
+      const text = await h.read(path, id)
+      if (previewId !== id) return
       previewText.textContent = text
       previewRestore.onclick = () => void restoreVersion(id)
       render()
     } catch (e) {
       footNote.textContent = `读取版本失败：${String(e)}`
+    }
+  }
+
+  async function compareVersion(id: string): Promise<void> {
+    try {
+      const [oldText, nowText] = await Promise.all([h.read(path, id), h.current(path)])
+      const left = oldText.split(/\r?\n/)
+      const right = nowText.split(/\r?\n/)
+      const renderSide = (target: HTMLElement, lines: string[], other: string[]) => {
+        target.textContent = ''
+        lines.forEach((line, i) => {
+          const row = document.createElement('span')
+          row.className = i < other.length && other[i] === line ? 'same' : 'changed'
+          row.textContent = `${String(i + 1).padStart(4, ' ')}  ${line}\n`
+          target.appendChild(row)
+        })
+      }
+      renderSide(compareLeft, left, right)
+      renderSide(compareRight, right, left)
+      previewText.hidden = true
+      compare.hidden = false
+      previewTitle.textContent = '历史版本 ↔ 当前（左侧历史，右侧当前）'
+    } catch (e) {
+      footNote.textContent = `对比失败：${String(e)}`
     }
   }
 
@@ -1487,8 +1579,12 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     }
   }
   refresh.onclick = () => void load()
+  previewCompare.onclick = () => {
+    if (previewId) void compareVersion(previewId)
+  }
   previewClose.onclick = () => {
     preview.hidden = true
+    compare.hidden = true
     previewId = ''
     render()
   }
