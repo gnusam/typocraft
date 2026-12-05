@@ -1303,6 +1303,33 @@ function wireInput() {
       case 'save-as':
         void doSaveAs()
         break
+      case 'save-all':
+        void saveAll()
+        break
+      case 'copy-plain':
+        void copyPlainText()
+        break
+      case 'copy-html':
+        void copyHtml()
+        break
+      case 'focus':
+        toggleFocusMode()
+        break
+      case 'read-only':
+        void setReadOnly(!readOnly)
+        break
+      case 'fullscreen':
+        void toggleFullscreen()
+        break
+      case 'zoom-in':
+        void applyZoom(viewZoom + 0.1)
+        break
+      case 'zoom-out':
+        void applyZoom(viewZoom - 0.1)
+        break
+      case 'zoom-reset':
+        void applyZoom(1)
+        break
       case 'export':
         void openExport()
         break
@@ -1363,7 +1390,24 @@ function wireInput() {
     else if (trashPanel.visible) trashPanel.close()
     else if (readingPanel.visible) closeReadingPanel()
     else if (settingsPanel.visible) settingsPanel.requestClose()
+    else if (fullscreen) void toggleFullscreen()
   })
+
+  // F8 = 专注模式（Typora 的键位）、F11 = 全屏。这两个键不带 Ctrl。
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F8') {
+      e.preventDefault()
+      toggleFocusMode()
+    } else if (e.key === 'F11') {
+      e.preventDefault()
+      void toggleFullscreen()
+    }
+  })
+
+  // 虚拟滚动会重挂块 → 新挂的块也得标一次专注；启动时的缩放也在这里恢复。
+  const contentEl = document.getElementById('content')
+  if (contentEl) new MutationObserver(() => applyFocusMark()).observe(contentEl, { childList: true })
+  if (viewZoom !== 1) void applyZoom(viewZoom)
 
   // 保存/打开的快捷键放**文档级**：代理 textarea 未必有焦点（刚打开文件时），
   // 而这两个键又不需要光标位置。Ctrl+Z/Y 仍然只在 textarea 上（要作用于编辑历史）。
@@ -1377,7 +1421,8 @@ function wireInput() {
     }
     if (k === 's') {
       e.preventDefault()
-      void (e.shiftKey ? doSaveAs() : doSave())
+      if (e.altKey) void saveAll()
+      else void (e.shiftKey ? doSaveAs() : doSave())
       return
     }
     if (k === 'o') {
@@ -1435,6 +1480,22 @@ function wireInput() {
     if (k === ',') {
       e.preventDefault()
       void openSettings()
+      return
+    }
+    // 视图缩放：Ctrl+= / Ctrl+- 调，Ctrl+Alt+0 回 100%（Ctrl+0..6 已经是段落命令）。
+    if (k === '=' || k === '+') {
+      e.preventDefault()
+      void applyZoom(viewZoom + 0.1)
+      return
+    }
+    if (k === '-') {
+      e.preventDefault()
+      void applyZoom(viewZoom - 0.1)
+      return
+    }
+    if (k === '0' && e.altKey) {
+      e.preventDefault()
+      void applyZoom(1)
       return
     }
     // Ctrl+0..6 = 段落命令（Typora 的习惯）：0 → 正文，1..6 → 标题
@@ -1779,6 +1840,7 @@ async function doRedo() {
 
 /** 画光标，并把代理 textarea 挪到光标处（IME 候选窗的锚点）。 */
 function drawCaret() {
+  applyFocusMark()
   const blk = v?.nodeAt(activeBlock)
   if (!blk || wholeDoc) {
     caretEl.style.display = 'none'
@@ -2334,6 +2396,15 @@ const commandPalette = createCommandPalette([
   { id: 'open', group: '文件', label: '打开文档', hint: 'Ctrl+O', run: () => void doOpen() },
   { id: 'save', group: '文件', label: '保存', hint: 'Ctrl+S', run: () => void doSave() },
   { id: 'save-as', group: '文件', label: '另存为', hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
+  { id: 'save-all', group: '文件', label: '保存所有', hint: 'Ctrl+Alt+S', run: () => void saveAll() },
+  { id: 'copy-plain', group: '编辑', label: '复制为纯文本', run: () => void copyPlainText() },
+  { id: 'copy-html', group: '编辑', label: '复制为 HTML', run: () => void copyHtml() },
+  { id: 'focus', group: '视图', label: '专注模式', hint: 'F8', run: toggleFocusMode },
+  { id: 'read-only', group: '视图', label: '只读模式', run: () => void setReadOnly(!readOnly) },
+  { id: 'fullscreen', group: '视图', label: '全屏', hint: 'F11', run: () => void toggleFullscreen() },
+  { id: 'zoom-in', group: '视图', label: '放大', hint: 'Ctrl+=', run: () => void applyZoom(viewZoom + 0.1) },
+  { id: 'zoom-out', group: '视图', label: '缩小', hint: 'Ctrl+-', run: () => void applyZoom(viewZoom - 0.1) },
+  { id: 'zoom-reset', group: '视图', label: '实际大小（100%）', hint: 'Ctrl+Alt+0', run: () => void applyZoom(1) },
   { id: 'search', group: '编辑', label: '查找 / 替换', hint: 'Ctrl+F', run: () => void openSearch() },
   { id: 'source', group: '编辑', label: '切换源码模式', hint: 'Ctrl+E', run: () => void toggleSourceMode() },
   { id: 'outline', group: '编辑', label: '大纲', hint: 'Ctrl+Shift+O', run: () => void toggleOutline() },
@@ -2559,18 +2630,21 @@ async function selectAll() {
   renderStats('已选中全文（直接输入将替换整个文档）')
 }
 
-/** Ctrl+C：复制当前块（整篇选中模式下复制全文）的**源码**。 */
-async function copySource() {
-  const text = activeRaw
-  const done = `已复制 ${text.length} 字符${wholeDoc ? '（全文）' : '（当前块）'}`
+/** 写剪贴板：剪贴板 API 在窗口失焦 / 没授权时会失败 → 退回老办法。 */
+async function writeClipboardText(text: string, done: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
     renderStats(done)
   } catch (e) {
-    // 剪贴板 API 在窗口失焦 / 没授权时会失败 → 退回老办法。
     if (legacyCopy(text)) renderStats(done)
     else renderStats(`复制失败：${String(e)}`)
   }
+}
+
+/** Ctrl+C：复制当前块（整篇选中模式下复制全文）的**源码**。 */
+async function copySource() {
+  const text = activeRaw
+  await writeClipboardText(text, `已复制 ${text.length} 字符${wholeDoc ? '（全文）' : '（当前块）'}`)
 }
 
 /** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
@@ -2589,6 +2663,152 @@ function legacyCopy(text: string): boolean {
   }
   ta.remove()
   return ok
+}
+
+// --- Typora 对齐：专注 / 只读 / 缩放 / 全屏 / 保存所有 / 复制为 -----------
+
+const FOCUS_KEY = 'md-focus-mode'
+const ZOOM_KEY = 'md-view-zoom'
+let focusMode = localStorage.getItem(FOCUS_KEY) === '1'
+/** 视图缩放倍数（缩的是 WebView，不是字号）。 */
+let viewZoom = Number(localStorage.getItem(ZOOM_KEY)) || 1
+let fullscreen = false
+let readOnly = false
+
+/**
+ * 专注模式：只亮当前块，其余压暗。
+ *
+ * 挂在 `drawCaret`（光标一动就重画）和块容器的 MutationObserver 上
+ * （虚拟滚动会重挂块，新挂的块也得标一次）。
+ */
+function applyFocusMark(): void {
+  const root = document.getElementById('content')
+  if (!root) return
+  root.classList.toggle('focus-mode', focusMode)
+  for (const el of root.querySelectorAll<HTMLElement>('.blk.focus')) el.classList.remove('focus')
+  if (focusMode && !wholeDoc) v?.nodeAt(activeBlock)?.classList.add('focus')
+}
+
+function toggleFocusMode(): void {
+  focusMode = !focusMode
+  localStorage.setItem(FOCUS_KEY, focusMode ? '1' : '0')
+  applyFocusMark()
+  renderStats(focusMode ? '专注模式：开' : '专注模式：关')
+}
+
+async function applyZoom(z: number): Promise<void> {
+  viewZoom = Math.min(2, Math.max(0.5, Math.round(z * 100) / 100))
+  localStorage.setItem(ZOOM_KEY, String(viewZoom))
+  try {
+    await invoke('set_view_zoom', { factor: viewZoom })
+    renderStats(`缩放 ${Math.round(viewZoom * 100)}%`)
+  } catch (e) {
+    renderStats(`缩放失败：${String(e)}`)
+  }
+}
+
+async function toggleFullscreen(): Promise<void> {
+  fullscreen = !fullscreen
+  try {
+    await invoke('set_fullscreen', { on: fullscreen })
+    renderStats(fullscreen ? '全屏' : '已退出全屏')
+  } catch (e) {
+    fullscreen = !fullscreen
+    renderStats(`全屏切换失败：${String(e)}`)
+  }
+}
+
+/** 只读：Rust 侧拦所有改文档的调用；前端只负责让 textarea 收不到输入。 */
+async function setReadOnly(on: boolean): Promise<void> {
+  try {
+    await invoke('set_read_only', { on })
+  } catch (e) {
+    // Rust 侧没切成功就别改前端状态，否则两边不一致（看起来只读、其实能改）。
+    renderStats(`只读切换失败：${String(e)}`)
+    return
+  }
+  readOnly = on
+  proxy.ta.readOnly = on
+  srcMode.readOnly = on
+  renderStats(on ? '只读模式：开（不能编辑）' : '只读模式：关')
+}
+
+/** 保存所有脏标签（没有路径的会切过去走另存为）。 */
+async function saveAll(): Promise<void> {
+  const dirty = tabs.filter((t) => t.dirty)
+  if (!dirty.length) {
+    renderStats('没有需要保存的文档')
+    return
+  }
+  let ok = 0
+  for (const t of dirty) if (await saveTab(t)) ok++
+  renderStats(`已保存 ${ok}/${dirty.length} 个文档`)
+}
+
+/**
+ * HTML → 纯文本（块级元素补换行）。
+ *
+ * `DOMParser` 出来的文档没有布局，`innerText` 不可用，只能自己走一遍。
+ */
+function htmlToText(html: string): string {
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  const out: string[] = []
+  const walk = (n: Node): void => {
+    if (n.nodeType === Node.TEXT_NODE) {
+      out.push(n.nodeValue ?? '')
+      return
+    }
+    if (n.nodeType !== Node.ELEMENT_NODE) return
+    const tag = (n as HTMLElement).tagName
+    const block = /^(P|DIV|H[1-6]|LI|UL|OL|BLOCKQUOTE|PRE|TR|TABLE|HR|SECTION|ARTICLE)$/.test(tag)
+    if (block) out.push('\n')
+    n.childNodes.forEach(walk)
+    if (block || tag === 'BR') out.push('\n')
+  }
+  walk(body)
+  return out.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/** 复制为纯文本：选区 → 渲染后的文字；没选区 → 当前块；整篇选中 → 整篇。 */
+async function copyPlainText(): Promise<void> {
+  const sel = window.getSelection()
+  let text: string
+  if (sel && !sel.isCollapsed) {
+    text = sel.toString()
+  } else if (wholeDoc) {
+    text = htmlToText(await invoke<string>('doc_html', { tab: tid() }))
+  } else {
+    text = v?.nodeAt(activeBlock)?.innerText ?? ''
+  }
+  await writeClipboardText(text, `已复制纯文本 ${text.length} 字符`)
+}
+
+/** 复制为 HTML：剪贴板里带 `text/html`，粘到 Word / 邮件里是排好版的。 */
+async function copyHtml(): Promise<void> {
+  const sel = window.getSelection()
+  let html: string
+  if (sel && !sel.isCollapsed) {
+    const box = document.createElement('div')
+    box.appendChild(sel.getRangeAt(0).cloneContents())
+    html = box.innerHTML
+  } else if (wholeDoc) {
+    html = await invoke<string>('doc_html', { tab: tid() })
+  } else {
+    html = v?.nodeAt(activeBlock)?.outerHTML ?? ''
+  }
+  const done = `已复制 HTML ${html.length} 字符`
+  try {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([htmlToText(html)], { type: 'text/plain' }),
+      }),
+    ])
+    renderStats(done)
+  } catch (e) {
+    if (legacyCopy(html)) renderStats(done)
+    else renderStats(`复制失败：${String(e)}`)
+  }
 }
 
 // --- 段落命令 + 右键菜单 -----------------------------------------------

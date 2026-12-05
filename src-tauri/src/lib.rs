@@ -33,6 +33,46 @@ pub struct AppState {
     /// （白屏 / JS 报错 / 启动没完成）时如果照样拦，用户点 X 就**毫无反应**，
     /// 只能去任务管理器杀进程 —— 所以只在前端就绪后才拦。
     close_ready: AtomicBool,
+    /// 只读模式：拦掉所有会改文档的调用。
+    ///
+    /// 拦在 Rust 侧而不是前端，是因为前端有十几处 `invoke('edit')` 调用点
+    /// （打字、粘贴、段落命令、任务勾选、查找替换、源码模式…）——只读要真管用，
+    /// 就得在**一处**拦住，而不是每处都记得判一下。
+    read_only: AtomicBool,
+}
+
+/// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
+fn ensure_writable(state: &AppState) -> Result<(), String> {
+    if state.read_only.load(Ordering::Relaxed) {
+        Err("只读模式：先关掉只读再编辑".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// 只读模式开关（视图层的事，状态存在 Rust 侧）。
+#[tauri::command]
+fn set_read_only(on: bool, state: tauri::State<AppState>) {
+    state.read_only.store(on, Ordering::Relaxed);
+}
+
+/// 整篇 HTML（"复制为 HTML"用）。跟导出走同一个 `export_html`。
+#[tauri::command]
+fn doc_html(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
+    with_doc(&state, &tab, |s| app::export::export_html(&s.editor, &s.title()))
+}
+
+/// 视图缩放：缩的是 WebView（`getBoundingClientRect` 仍是 CSS px，
+/// 虚拟滚动的估算与锚点补偿不受影响），不动布局数学。
+#[tauri::command]
+fn set_view_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String> {
+    window.set_zoom(factor.clamp(0.5, 3.0)).map_err(|e| e.to_string())
+}
+
+/// 全屏开关。
+#[tauri::command]
+fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
 fn grant(state: &AppState, path: &str) -> Result<String, String> {
@@ -283,18 +323,21 @@ fn edit(
     text: String,
     state: tauri::State<AppState>,
 ) -> Result<EditOut, String> {
+    ensure_writable(&state)?;
     Ok(with_doc(&state, &tab, |s| s.editor.edit(start, end, &text))?)
 }
 
 /// 撤销一步。返回 None 表示没有可撤销的步骤。
 #[tauri::command]
 fn undo(tab: String, state: tauri::State<AppState>) -> Result<Option<EditOut>, String> {
+    ensure_writable(&state)?;
     Ok(with_doc(&state, &tab, |s| s.editor.undo())?)
 }
 
 /// 重做一步。返回 None 表示没有可重做的步骤。
 #[tauri::command]
 fn redo(tab: String, state: tauri::State<AppState>) -> Result<Option<EditOut>, String> {
+    ensure_writable(&state)?;
     Ok(with_doc(&state, &tab, |s| s.editor.redo())?)
 }
 
@@ -732,6 +775,7 @@ pub fn run() {
             docs: Mutex::new(HashMap::new()),
             granted: Mutex::new(granted),
             close_ready: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_paths,
@@ -776,7 +820,11 @@ pub fn run() {
             save_settings,
             app_platform,
             set_close_ready,
-            close_main_window
+            close_main_window,
+            set_read_only,
+            doc_html,
+            set_view_zoom,
+            set_fullscreen
         ])
         .on_webview_event(|webview, event| {
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
@@ -834,4 +882,29 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (app_handle, event);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 只读模式必须真的拦住改动。
+    ///
+    /// 这是信任边界：前端有十几处 `invoke('edit')` 调用点（打字、粘贴、段落命令、
+    /// 任务勾选、查找替换、源码模式…），只读要管用就得在 Rust 侧这一处拦住。
+    #[test]
+    fn 只读时拒绝改动() {
+        let st = AppState {
+            pending: Mutex::new(Vec::new()),
+            docs: Mutex::new(HashMap::new()),
+            granted: Mutex::new(HashSet::new()),
+            close_ready: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
+        };
+        assert!(ensure_writable(&st).is_ok(), "默认不是只读");
+        st.read_only.store(true, Ordering::Relaxed);
+        assert!(ensure_writable(&st).is_err(), "只读时必须拒绝");
+        st.read_only.store(false, Ordering::Relaxed);
+        assert!(ensure_writable(&st).is_ok(), "关掉只读后恢复");
+    }
 }

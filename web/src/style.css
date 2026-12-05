@@ -3272,3 +3272,12 @@ textarea:focus-visible,
     max-width: 248px;
   }
 }
+
+/* ---- 专注模式：只亮当前块，其余压暗 ---- */
+#content.focus-mode .blk {
+  opacity: 0.3;
+  transition: opacity 0.12s ease;
+}
+#content.focus-mode .blk.focus {
+  opacity: 1;
+}
