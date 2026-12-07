@@ -231,6 +231,27 @@ export function pointToSource(
   return domToSource(root, src, node, off)
 }
 
+/** 源码区间在屏幕上的矩形（跨块选择的高亮用）。 */
+export function sourceRangeRects(
+  root: HTMLElement,
+  src: string,
+  start: number,
+  end: number,
+): DOMRect[] {
+  if (end < start) [start, end] = [end, start]
+  const a = sourceToDom(root, src, start)
+  const b = sourceToDom(root, src, end)
+  if (!a || !b) return []
+  const range = document.createRange()
+  try {
+    range.setStart(a.node, a.off)
+    range.setEnd(b.node, b.off)
+  } catch {
+    return []
+  }
+  return [...range.getClientRects()]
+}
+
 /** 源码偏移处的光标屏幕矩形。 */
 export function caretRect(
   root: HTMLElement,

@@ -9,6 +9,16 @@
     <div id="app">
       <header id="topbar">
         <div id="tabs" class="tabs"></div>
+        <div id="contextbar" class="contextbar" hidden>
+          <div id="ctx-crumb" class="crumb"></div>
+          <span id="ctx-chars" class="ctx-stat">0 字</span>
+          <span id="ctx-line" class="ctx-stat">第 1 行</span>
+          <span id="ctx-saved" class="ctx-saved"><i></i><span id="ctx-saved-text">已保存</span></span>
+          <div id="src-switch" class="modeseg2" role="group" aria-label="编辑模式">
+            <button id="ctx-edit" type="button" class="on" title="渲染编辑（Ctrl+E 切换）">编辑</button>
+            <button id="ctx-source" type="button" title="源码模式（Ctrl+E 切换）">源码</button>
+          </div>
+        </div>
         <div class="topbar-spacer"></div>
         <div class="topbar-right">
           <span id="save-state" class="save-state"></span>
@@ -53,6 +63,7 @@
               <p class="menu-label">视图</p>
               <button type="button" data-cmd="source" role="menuitem">源码模式</button>
               <button type="button" data-cmd="outline" role="menuitem">大纲<kbd>Ctrl+Shift+O</kbd></button>
+              <button type="button" data-cmd="library" role="menuitem">笔记库</button>
               <button type="button" data-cmd="reading-settings" role="menuitem">阅读设置…</button>
               <button type="button" data-cmd="focus" role="menuitem">专注模式<kbd>F8</kbd></button>
               <button type="button" data-cmd="read-only" role="menuitem">只读模式</button>
@@ -89,19 +100,6 @@
           <button id="setdefault-btn" type="button">设为默认</button>
         </div>
       </header>
-
-      <div id="contextbar" class="contextbar" hidden>
-        <div id="ctx-crumb" class="crumb"></div>
-        <div class="spacer"></div>
-        <span id="ctx-chars" class="ctx-stat">0 字</span>
-        <span id="ctx-line" class="ctx-stat">第 1 行</span>
-        <span id="ctx-saved" class="ctx-saved"><i></i><span id="ctx-saved-text">已保存</span></span>
-        <span class="topbar-divider"></span>
-        <div id="src-switch" class="modeseg2" role="group" aria-label="编辑模式">
-          <button id="ctx-edit" type="button" class="on" title="渲染编辑（Ctrl+E 切换）">编辑</button>
-          <button id="ctx-source" type="button" title="源码模式（Ctrl+E 切换）">源码</button>
-        </div>
-      </div>
 
       <div id="workarea">
         <div id="scroller">

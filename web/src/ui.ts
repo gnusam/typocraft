@@ -312,6 +312,8 @@ export type Settings = {
     has_secret: boolean
   }
   recent: string[]
+  /** 笔记库目录。空 = 还没选。 */
+  notes_root: string
 }
 
 /** 窗口模式：极简只留顶栏与多标签；详细展开上下文栏、大纲、设置停靠与状态栏。 */
@@ -1013,6 +1015,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     h.onPrefsChange(prefs)
   }
 
+  let notesRoot = ''
+
   function collect(): Settings {
     return {
       theme,
@@ -1024,6 +1028,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       s3: readS3(),
       sync: readSync(),
       recent: [],
+      notes_root: notesRoot,
     }
   }
 
@@ -1060,7 +1065,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   return {
     el,
-    show(s: Settings): void {
+    show(s: Settings, category?: string): void {
+      if (category) activeCategory = category
       theme = s.theme || 'light'
       defaultFontSize = s.font_size > 0 ? s.font_size : 16.5
       prefs = { ...h.getPrefs() }
@@ -1087,6 +1093,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       syncResult.textContent = '未测试'
       syncResult.className = 'settings-test-result'
       syncDetails.open = !!s.sync?.enabled || !!s.sync?.endpoint
+      notesRoot = s.notes_root ?? ''
       paintTheme()
       paintPrefs()
       paintS3State()
@@ -1481,7 +1488,8 @@ export type CommandItem = {
 }
 
 /** 可搜索命令面板：Ctrl/Cmd+K。 */
-export function createCommandPalette(commands: CommandItem[]) {
+export function createCommandPalette(initialCommands: CommandItem[]) {
+  let commands = initialCommands
   const el = document.createElement('div')
   el.id = 'command-palette'
   el.hidden = true
@@ -1593,6 +1601,10 @@ export function createCommandPalette(commands: CommandItem[]) {
 
   return {
     el,
+    setCommands(next: CommandItem[]): void {
+      commands = next
+      if (!el.hidden) filter()
+    },
     open(): void {
       el.hidden = false
       input.value = ''

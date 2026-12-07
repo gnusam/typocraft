@@ -253,6 +253,60 @@ async fn sync_document(
     .map_err(|e| format!("同步任务失败：{e}"))?
 }
 
+/// 笔记库：列出选中目录里的 Markdown。这些路径是用户自己选的目录，记入本会话授权。
+#[tauri::command]
+fn list_notes(state: tauri::State<AppState>) -> Result<Vec<app::notes::NoteCard>, String> {
+    let root = app::settings::load_settings().notes_root;
+    if root.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let cards = app::notes::list(&root)?;
+    for card in &cards {
+        let _ = grant(&state, &card.path);
+    }
+    Ok(cards)
+}
+
+/// 给笔记库里的一篇记标签和星标。不改 Markdown 正文。
+#[tauri::command]
+fn set_note_meta(
+    path: String,
+    tags: Vec<String>,
+    starred: bool,
+) -> Result<app::notes::NoteCard, String> {
+    let root = app::settings::load_settings().notes_root;
+    if root.trim().is_empty() {
+        return Err("先选择笔记目录".to_string());
+    }
+    app::notes::set_meta(&root, &path, tags, starred)
+}
+
+/// 在笔记目录里新建一篇空文档，并授权打开。
+#[tauri::command]
+fn create_note(state: tauri::State<AppState>) -> Result<String, String> {
+    let root = app::settings::load_settings().notes_root;
+    if root.trim().is_empty() {
+        return Err("先选择笔记目录".to_string());
+    }
+    let path = app::notes::create(&root)?;
+    grant(&state, &path)?;
+    Ok(path)
+}
+
+/// 选择笔记库目录，写入设置。
+#[tauri::command]
+async fn pick_notes_root(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|e| e.to_string())?;
+    let key = canonical_key(&path.to_string_lossy())?;
+    let mut settings = app::settings::load_settings();
+    settings.notes_root = key.clone();
+    app::settings::save_settings(&settings)?;
+    Ok(Some(key))
+}
+
 /// 选择 S3 同步的本地根目录。
 #[tauri::command]
 async fn pick_sync_root(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -768,18 +822,18 @@ const MENU: &[MenuGroup] = &[
     (
         "编辑",
         &[
-            ("undo", "撤销", None),
-            ("redo", "重做", None),
+            ("undo", "撤销", Some("CmdOrCtrl+Z")),
+            ("redo", "重做", Some("CmdOrCtrl+Shift+Z")),
             ("", "", None),
             ("cut", "剪切", None),
-            ("copy", "复制", None),
+            ("copy", "复制", Some("CmdOrCtrl+C")),
             ("paste", "粘贴", None),
-            ("select-all", "全选", None),
+            ("select-all", "全选", Some("CmdOrCtrl+A")),
             ("", "", None),
             ("copy-plain", "复制为纯文本", None),
             ("copy-html", "复制为 HTML", None),
             ("", "", None),
-            ("find", "查找…", None),
+            ("find", "查找…", Some("CmdOrCtrl+F")),
         ],
     ),
     (
@@ -797,8 +851,9 @@ const MENU: &[MenuGroup] = &[
     (
         "视图",
         &[
-            ("source", "源码模式", None),
+            ("source", "源码模式", Some("CmdOrCtrl+E")),
             ("outline", "大纲", Some("CmdOrCtrl+Shift+O")),
+            ("library", "笔记库", None),
             ("reading-settings", "阅读设置…", None),
             ("focus", "专注模式", Some("F8")),
             ("read-only", "只读模式", None),
@@ -832,6 +887,25 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 
     let mut bar = MenuBuilder::new(app);
+
+    // macOS 的系统应用菜单：About / Services / Hide / Quit。
+    // 第一个 submenu 必须是应用菜单，否则会显示成普通的“文件”菜单。
+    #[cfg(target_os = "macos")]
+    {
+        let app_menu = SubmenuBuilder::new(app, "MarkEditor")
+            .about(None)
+            .separator()
+            .services()
+            .separator()
+            .hide()
+            .hide_others()
+            .show_all()
+            .separator()
+            .quit()
+            .build()?;
+        bar = bar.item(&app_menu);
+    }
+
     for (title, items) in MENU {
         let mut group = SubmenuBuilder::new(app, *title);
         for (id, label, accel) in *items {
@@ -841,6 +915,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                 // 预置项只把快捷键写进文字，不进加速键表（muda 只有 set_accelerator 才入表），
                 // 所以 Ctrl+X / Ctrl+V 不会被菜单抢走，输入框里照常可用。
                 "cut" => group.item(&PredefinedMenuItem::cut(app, Some(*label))?),
+                "copy" => group.item(&PredefinedMenuItem::copy(app, Some(*label))?),
                 "paste" => group.item(&PredefinedMenuItem::paste(app, Some(*label))?),
                 _ => {
                     let mut item = MenuItemBuilder::with_id(*id, *label);
@@ -853,6 +928,18 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
         }
         bar = bar.item(&group.build()?);
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        let window_menu = SubmenuBuilder::new(app, "窗口")
+            .minimize()
+            .fullscreen()
+            .separator()
+            .close_window()
+            .build()?;
+        bar = bar.item(&window_menu);
+    }
+
     bar.build()
 }
 
@@ -928,6 +1015,10 @@ pub fn run() {
             sync_document,
             sync_root,
             pick_sync_root,
+            list_notes,
+            set_note_meta,
+            create_note,
+            pick_notes_root,
             trash_file,
             trash_list,
             trash_restore,

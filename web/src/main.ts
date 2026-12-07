@@ -20,11 +20,12 @@ import {
   normToRaw,
   rawToNorm,
 } from './proxy'
-import { caretRect, domToSource, pointToSource, sourceToDom, srcRange } from './caret'
+import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
+import { createLibrary, type NoteCard } from './library'
 import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
   createCommandPalette,
@@ -38,6 +39,7 @@ import {
   createTrashPanel,
   createUploadPanel,
   renderTabs,
+  type CommandItem,
   type Settings,
   type SettingsPrefs,
   type ReadingView,
@@ -275,6 +277,7 @@ let settings: Settings = {
     has_secret: false,
   },
   recent: [],
+  notes_root: '',
 }
 
 // --- 前端本地偏好（窗口模式 / 版心 / 拼写 / 粘贴上传 / 大纲）-------------
@@ -333,6 +336,8 @@ document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
 // 阅读字号/版心不是全局设置：按文件路径记住，切换标签时各自恢复。
 const READING_KEY = 'md-reading-views'
 const READING_DOCK_KEY = 'md-reading-dock'
+const READING_DOCK_WIDTH_KEY = 'md-reading-dock-width'
+const READING_DOCK_MIN = 900
 let readingViews: Record<string, ReadingView> = loadReadingViews()
 
 function loadReadingViews(): Record<string, ReadingView> {
@@ -437,9 +442,11 @@ async function main() {
         await renderMath(el)
         await renderDiagrams(el)
         await resolveLocalImages(el, i)
+        // 公式和图表的盒子要算进块高，否则下一块会盖上来。
         // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
         // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
-        if (el.offsetHeight !== h0) v.remeasure(i)
+        const heavy = !!el.querySelector('.md-math, .md-math-display, .md-mermaid')
+        if (heavy || el.offsetHeight !== h0) v.remeasure(i)
       })()
     },
   )
@@ -487,6 +494,8 @@ async function main() {
   // 面板定位：大纲和设置是工作区的一部分（设置是停靠/浮层），其余仍是 body 级浮层。
   const workarea = document.querySelector<HTMLElement>('#workarea')!
   workarea.insertBefore(outlinePanel.el, scroller)
+  workarea.insertBefore(library.el, outlinePanel.el)
+  void refreshLibrary()
   document.body.appendChild(settingsPanel.el)
   document.body.appendChild(readingPanel.el)
   if (readingDocked) applyReadingDock(true, false)
@@ -506,6 +515,7 @@ async function main() {
   // 窗口尺寸变了（含最大化 / 拖边）：宽度变了要重新校准折行与高度。
   let resizeTimer = 0
   window.addEventListener('resize', () => {
+    syncReadingDockForWidth()
     if (readingPanel.visible) positionReadingPanel()
     clearTimeout(resizeTimer)
     resizeTimer = window.setTimeout(() => {
@@ -760,6 +770,8 @@ async function gotoTab(id: string): Promise<void> {
   renderTabBar()
   updateDocInfo()
   updateDocStats()
+  library.setActive(docPath)
+  updateCrumb()
   void refreshOutline()
   if (srcModeOn) {
     srcRaw = await invoke<string>('get_document_text', { tab: id })
@@ -825,6 +837,7 @@ async function saveTab(t: Tab): Promise<boolean> {
       updateTitle()
     }
     renderTabBar()
+    void refreshLibrary()
     if (!autoSyncing && settings.sync.enabled && settings.sync.auto) {
       autoSyncing = true
       queueMicrotask(() => {
@@ -902,17 +915,40 @@ async function onCloseRequested() {
   }
 }
 
-/** 状态栏的基础信息（M1 的测量结果），后面追加 M2/M3 的测量。 */
+/** 状态栏的基础信息（M1 的测量结果），只在自检 / 验收时显示。 */
 let baseParts: string[] = []
 let statsExtra = ''
+let statsTimer = 0
+const showDiag = /[?&](selftest|verify|all|diag)(?:=|&|$)/.test(location.search)
+
+function humanStatus(): string {
+  const bits = [lastCharText, `第 ${lineOfCaret()} 行`]
+  if (dirty) bits.push('未保存')
+  else if (lastSavedAt > 0) bits.push(`已保存 ${fmtTime(lastSavedAt)}`)
+  else bits.push('已保存')
+  return bits.join('  ·  ')
+}
 
 function paintStats(): void {
-  stats.textContent = [...baseParts, ...(statsExtra ? [statsExtra] : [])].join(' | ')
+  const bar = document.querySelector('#statusbar')
+  bar?.classList.toggle('diag', showDiag)
+  if (showDiag) {
+    stats.textContent = [...baseParts, ...(statsExtra ? [statsExtra] : [])].join(' | ')
+  } else {
+    stats.textContent = statsExtra || ''
+  }
+  bar?.classList.toggle('flash', !showDiag && !!statsExtra)
 }
 
 function renderStats(extra?: string) {
   statsExtra = extra ?? ''
   paintStats()
+  if (showDiag || !extra) return
+  clearTimeout(statsTimer)
+  statsTimer = window.setTimeout(() => {
+    statsExtra = ''
+    paintStats()
+  }, 4000)
 }
 
 // --- 窗口模式 / 上下文栏 / 文档信息 ------------------------------------
@@ -965,28 +1001,14 @@ function fmtTime(ts: number): string {
 
 function updateCrumb(): void {
   if (!ui.crumb) return
+  const card = document.querySelector('#library .lib-card.on .lib-card-title')
+  const titled = card?.textContent?.trim()
+  const file = docPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || ''
+  const stem = file.replace(/\.(md|markdown|mdown)$/i, '')
   ui.crumb.textContent = ''
-  const path = docPath.replace(/\\/g, '/')
-  const parts = path.split('/').filter(Boolean)
-  const add = (text: string, tag: 'span' | 'b' = 'span', cls = ''): void => {
-    const el = document.createElement(tag)
-    el.textContent = text
-    if (cls) el.className = cls
-    ui.crumb!.appendChild(el)
-  }
-  if (parts.length === 0) {
-    add('未命名', 'b')
-    return
-  }
-  const shown = parts.slice(-3)
-  if (parts.length > shown.length) {
-    add('…', 'span', 'sep')
-    add('/', 'span', 'sep')
-  }
-  shown.forEach((p, i) => {
-    if (i > 0) add('/', 'span', 'sep')
-    add(p, i === shown.length - 1 ? 'b' : 'span')
-  })
+  const name = document.createElement('b')
+  name.textContent = titled || stem || '未命名'
+  ui.crumb.appendChild(name)
 }
 
 function lineOfCaret(): number {
@@ -1008,6 +1030,7 @@ function updateDirtyUI(): void {
   ui.saved?.classList.toggle('dirty', dirty)
   if (ui.saveState) ui.saveState.textContent = `${lastCharText} · ${dirty ? '未保存' : '已保存'}`
   outlinePanel.setCurrent(activeBlock >= 0 ? activeBlock : (v?.viewportBlock() ?? 0))
+  if (!showDiag && !statsExtra) paintStats()
 }
 
 function updateDocInfo(): void {
@@ -1066,10 +1089,7 @@ function relayoutSoon(): void {
 
 function applyPrefs(): void {
   document.documentElement.dataset.mode = prefs.mode
-  document.documentElement.style.setProperty(
-    '--content-inset',
-    prefs.mode === 'detailed' ? '46px' : '80px',
-  )
+  document.documentElement.style.setProperty('--content-inset', '80px')
   for (const b of ui.modeButtons) {
     const on = b.dataset.mode === prefs.mode
     b.classList.toggle('on', on)
@@ -1079,6 +1099,7 @@ function applyPrefs(): void {
   proxy.ta.spellcheck = prefs.spellcheck
   srcMode.spellcheck = prefs.spellcheck
   outlinePanel.setOpen(prefs.mode === 'detailed' && prefs.showOutline)
+  library.setOpen(prefs.mode === 'detailed')
   updateDocInfo()
   requestAnimationFrame(() => v?.update())
   void refreshOutline()
@@ -1205,7 +1226,54 @@ function wireInput() {
     const index = Number(blk.dataset.index)
     if (!Number.isFinite(index)) return
     e.preventDefault() // 别让浏览器把焦点/原生光标抢走
-    void activateAt(index, e.clientX, e.clientY)
+    const seq = ++dragSeq
+    dragging = true
+    const shift = e.shiftKey
+    void (async () => {
+      if (shift && activeBlock >= 0) {
+        dragBlock = activeBlock
+        dragRaw = caretRaw
+      }
+      await activateAt(index, e.clientX, e.clientY)
+      if (seq !== dragSeq) return
+      if (!shift) {
+        dragBlock = activeBlock
+        dragRaw = caretRaw
+      } else if (dragBlock >= 0 && (index !== dragBlock || caretRaw !== dragRaw)) {
+        spanSel = { aBlock: dragBlock, aRaw: dragRaw, fBlock: index, fRaw: caretRaw }
+        void drawSpan()
+      }
+    })()
+  })
+  document.addEventListener('mousemove', (e) => {
+    if (!dragging || e.buttons !== 1 || srcModeOn || wholeDoc) return
+    const el = document.elementFromPoint(e.clientX, e.clientY)
+    const hit = el?.closest?.('.blk') as HTMLElement | null
+    if (!hit) return
+    const index = Number(hit.dataset.index)
+    if (!Number.isFinite(index) || dragBlock < 0) return
+    const seq = dragSeq
+    void (async () => {
+      const src = await sourceOf(index)
+      const node = v.nodeAt(index)
+      if (seq !== dragSeq || src == null || !node) return
+      const raw = pointToSource(node, src, e.clientX, e.clientY) ?? 0
+      if (index === dragBlock && raw === dragRaw) {
+        if (spanSel) clearSpan()
+        return
+      }
+      spanSel = { aBlock: dragBlock, aRaw: dragRaw, fBlock: index, fRaw: raw }
+      if (index !== activeBlock) await activateBlock(index, src, raw, true, true)
+      else {
+        caretRaw = raw
+        const n = rawToNorm(activeRaw, raw)
+        proxy.ta.setSelectionRange(n, n)
+        drawCaret()
+      }
+    })()
+  })
+  document.addEventListener('mouseup', () => {
+    dragging = false
   })
   // 右键：段落命令菜单。Shift+右键 → 放行**原生**菜单（复制粘贴等还在）。
   //
@@ -1367,6 +1435,10 @@ function wireInput() {
       case 'outline':
         void toggleOutline()
         break
+      case 'library':
+        if (prefs.mode !== 'detailed') setMode('detailed')
+        library.el.querySelector<HTMLElement>('#lib-nav')?.focus()
+        break
       case 'reading-settings':
         toggleReadingPanel()
         break
@@ -1374,7 +1446,7 @@ function wireInput() {
         void openSettings()
         break
       case 'command-palette':
-        commandPalette.open()
+        openCommandPalette()
         break
       case 'history':
         void openHistory()
@@ -1441,7 +1513,12 @@ function wireInput() {
 
   // 虚拟滚动会重挂块 → 新挂的块也得标一次专注；启动时的缩放也在这里恢复。
   const contentEl = document.getElementById('content')
-  if (contentEl) new MutationObserver(() => applyFocusMark()).observe(contentEl, { childList: true })
+  if (contentEl) {
+    new MutationObserver(() => {
+      applyFocusMark()
+      if (spanSel) void drawSpan()
+    }).observe(contentEl, { childList: true })
+  }
   if (viewZoom !== 1) void applyZoom(viewZoom)
 
   // 保存/打开的快捷键放**文档级**：代理 textarea 未必有焦点（刚打开文件时），
@@ -1451,7 +1528,7 @@ function wireInput() {
     const k = e.key.toLowerCase()
     if (k === 'k' && !e.shiftKey) {
       e.preventDefault()
-      commandPalette.open()
+      openCommandPalette()
       return
     }
     if (k === 's') {
@@ -1555,10 +1632,17 @@ async function sourceOf(index: number): Promise<string | null> {
 }
 
 /** 激活某块并把光标放到指定偏移（块内、原始源码空间）。 */
-async function activateBlock(index: number, src: string, caret: number, focus = true) {
+async function activateBlock(
+  index: number,
+  src: string,
+  caret: number,
+  focus = true,
+  keepSpan = false,
+) {
   if (proxy.ime.isComposing) return
   const blk = v.nodeAt(index)
   if (!blk) return
+  if (!keepSpan) clearSpan()
   activeBlock = index
   activeRaw = src
   activeNorm = normalizeSource(src)
@@ -1716,7 +1800,7 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
   applyEdit(out, false, tab, value)
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
-  if (tab === curId) {
+  if (tab === curId && showDiag) {
     renderStats(`按键→上屏 ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
   }
 }
@@ -1836,9 +1920,248 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
   scheduleDocInfo()
 }
 
+/** 跨块选择：锚点和焦点都是块内原始偏移。同一块里的选择仍交给 textarea。 */
+type SpanSel = { aBlock: number; aRaw: number; fBlock: number; fRaw: number }
+let spanSel: SpanSel | null = null
+let spanPaint = 0
+let navTail: Promise<void> = Promise.resolve()
+let dragging = false
+let dragSeq = 0
+let dragBlock = -1
+let dragRaw = 0
+
+function clearSpanPaint() {
+  overlay.querySelectorAll('.md-sel').forEach((n) => n.remove())
+}
+
+function clearSpan() {
+  spanSel = null
+  spanPaint++
+  clearSpanPaint()
+}
+
+function spanOrdered(): { b0: number; r0: number; b1: number; r1: number } | null {
+  if (!spanSel) return null
+  const { aBlock, aRaw, fBlock, fRaw } = spanSel
+  if (aBlock < fBlock || (aBlock === fBlock && aRaw <= fRaw)) {
+    return { b0: aBlock, r0: aRaw, b1: fBlock, r1: fRaw }
+  }
+  return { b0: fBlock, r0: fRaw, b1: aBlock, r1: aRaw }
+}
+
+function queueNav(job: () => Promise<void>) {
+  navTail = navTail.then(job, job)
+}
+
+async function drawSpan() {
+  clearSpanPaint()
+  const ord = spanOrdered()
+  if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) return
+  const gen = ++spanPaint
+  const host = overlay.getBoundingClientRect()
+  for (let i = ord.b0; i <= ord.b1; i++) {
+    const el = v.nodeAt(i)
+    if (!el) continue
+    const src = i === activeBlock ? activeRaw : await sourceOf(i)
+    if (gen !== spanPaint || src == null) return
+    const s = i === ord.b0 ? ord.r0 : 0
+    const e = i === ord.b1 ? ord.r1 : src.length
+    if (e <= s) continue
+    for (const r of sourceRangeRects(el, src, s, e)) {
+      if (r.width < 1 || r.height < 1) continue
+      const mark = document.createElement('div')
+      mark.className = 'md-sel'
+      mark.style.left = `${r.left - host.left}px`
+      mark.style.top = `${r.top - host.top}px`
+      mark.style.width = `${r.width}px`
+      mark.style.height = `${r.height}px`
+      overlay.appendChild(mark)
+    }
+  }
+}
+
+async function placeCaret(block: number, src: string, raw: number, shift: boolean) {
+  raw = Math.max(0, Math.min(raw, src.length))
+  if (shift) {
+    if (!spanSel) spanSel = { aBlock: activeBlock, aRaw: caretRaw, fBlock: block, fRaw: raw }
+    else {
+      spanSel.fBlock = block
+      spanSel.fRaw = raw
+    }
+    if (block !== activeBlock) await activateBlock(block, src, raw, true, true)
+    else {
+      caretRaw = raw
+      const n = rawToNorm(src, raw)
+      proxy.ta.setSelectionRange(n, n)
+      drawCaret()
+    }
+    return
+  }
+  clearSpan()
+  if (block === activeBlock) {
+    caretRaw = raw
+    const n = rawToNorm(src, raw)
+    proxy.ta.setSelectionRange(n, n)
+    drawCaret()
+    return
+  }
+  await activateBlock(block, src, raw)
+}
+
+async function moveToBlock(index: number, dir: -1 | 1, x: number, shift: boolean) {
+  if (index < 0 || index >= v.metaCount()) return
+  await v.scrollToBlock(index)
+  const src = await sourceOf(index)
+  const blk = v.nodeAt(index)
+  if (src == null || !blk) return
+  const box = blk.getBoundingClientRect()
+  const y = dir < 0 ? box.bottom - 10 : box.top + 10
+  const hit = pointToSource(blk, src, x, y)
+  await placeCaret(index, src, hit ?? (dir < 0 ? src.length : 0), shift)
+}
+
+async function crossVertical(dir: -1 | 1, shift: boolean) {
+  const blk = v.nodeAt(activeBlock)
+  const rect = blk ? caretRect(blk, activeRaw, caretRaw) : null
+  if (blk && rect) {
+    const x = rect.left + 1
+    const y = dir < 0 ? rect.top - 8 : rect.bottom + 8
+    const box = blk.getBoundingClientRect()
+    if (y > box.top && y < box.bottom) {
+      const hit = pointToSource(blk, activeRaw, x, y)
+      if (hit != null && hit !== caretRaw) {
+        await placeCaret(activeBlock, activeRaw, hit, shift)
+        return
+      }
+    }
+    await moveToBlock(activeBlock + dir, dir, rect.left, shift)
+    return
+  }
+  await moveToBlock(activeBlock + dir, dir, 0, shift)
+}
+
+async function crossHorizontal(dir: -1 | 1, shift: boolean) {
+  const index = activeBlock + dir
+  if (index < 0 || index >= v.metaCount()) return
+  await v.scrollToBlock(index)
+  const src = await sourceOf(index)
+  if (src == null) return
+  // 停在块与块的交界上时，两边偏移中间往往只隔着换行，选区画不出来。
+  // 延伸选择时迈进相邻块一个字符，高亮、复制和替换才有可见的范围。
+  const edge = dir < 0 ? src.length : 0
+  const raw = shift && src.length > 0 ? (dir < 0 ? src.length - 1 : 1) : edge
+  await placeCaret(index, src, raw, shift)
+}
+
+async function collapseSpan(key: string) {
+  const ord = spanOrdered()
+  clearSpan()
+  if (!ord) return
+  const toEnd = key === 'ArrowRight' || key === 'ArrowDown'
+  const block = toEnd ? ord.b1 : ord.b0
+  const raw = toEnd ? ord.r1 : ord.r0
+  await v.scrollToBlock(block)
+  const src = await sourceOf(block)
+  if (src == null) return
+  await activateBlock(block, src, raw)
+}
+
+async function replaceSpan(text: string) {
+  const ord = spanOrdered()
+  if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) {
+    clearSpan()
+    return
+  }
+  const tab = tid()
+  const m0 = v.metaAt(ord.b0)
+  const m1 = v.metaAt(ord.b1)
+  if (!m0 || !m1) return
+  const start = m0.u16_start + ord.r0
+  const end = m1.u16_start + ord.r1
+  const inserted = text.replace(/\n/g, eolOf(activeRaw))
+  clearSpan()
+  lastEdit = enqueueTabEdit(tab, async () => {
+    const out = await invoke<EditOut>('edit', { tab, start, end, text: inserted })
+    applyEdit(out, false, tab)
+    await syncSourceView(tab)
+  })
+}
+
+async function copySpan() {
+  const ord = spanOrdered()
+  if (!ord) return
+  const m0 = v.metaAt(ord.b0)
+  const m1 = v.metaAt(ord.b1)
+  if (!m0 || !m1) return
+  const text = await invoke<string>('get_document_text', { tab: tid() })
+  const slice = text.slice(m0.u16_start + ord.r0, m1.u16_start + ord.r1)
+  try {
+    await navigator.clipboard.writeText(slice)
+  } catch {
+    legacyCopy(slice)
+  }
+  renderStats(`已复制 ${slice.length} 字符`)
+}
+
+function handleArrow(e: KeyboardEvent): boolean {
+  const key = e.key
+  const shift = e.shiftKey
+  const ta = proxy.ta
+  const pos = ta.selectionStart ?? 0
+  const end = ta.selectionEnd ?? pos
+  if (!shift && pos !== end && !spanSel) return false
+  if (spanSel && !shift) {
+    queueNav(() => collapseSpan(key))
+    return true
+  }
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const dir = key === 'ArrowLeft' ? -1 : 1
+    const atStart = pos === 0 && end === 0
+    const atEnd = pos === ta.value.length && end === ta.value.length
+    if (!spanSel && ((dir < 0 && !atStart) || (dir > 0 && !atEnd))) return false
+    if (spanSel && ((dir < 0 && pos > 0) || (dir > 0 && pos < ta.value.length))) {
+      queueNav(async () => {
+        const src = activeRaw
+        const step = dir < 0 ? Math.max(0, caretRaw - 1) : Math.min(src.length, caretRaw + 1)
+        await placeCaret(activeBlock, src, step, true)
+      })
+      return true
+    }
+    queueNav(() => crossHorizontal(dir, shift))
+    return true
+  }
+  queueNav(() => crossVertical(key === 'ArrowUp' ? -1 : 1, shift))
+  return true
+}
+
 function onKey(e: KeyboardEvent): boolean {
   lastKeyDown = performance.now()
   const mod = e.ctrlKey || e.metaKey
+  if (mod && e.key.toLowerCase() === 'c' && spanSel) {
+    void copySpan()
+    return true
+  }
+  if (
+    spanSel &&
+    !mod &&
+    !e.altKey &&
+    (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter')
+  ) {
+    const text = e.key === 'Enter' ? '\n' : e.key.length === 1 ? e.key : ''
+    void replaceSpan(text)
+    return true
+  }
+  if (
+    !mod &&
+    !e.altKey &&
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !proxy.ime.isComposing &&
+    (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
+  ) {
+    if (handleArrow(e)) return true
+  }
   if (!mod) return false
   const k = e.key.toLowerCase()
   if (k === 'z') {
@@ -1895,6 +2218,7 @@ function drawCaret() {
   // 定位偏差：代理 textarea 的左上角 vs 渲染层 caret 矩形的左上角。
   const ta = proxy.ta.getBoundingClientRect()
   caretDev = { dx: Math.abs(ta.left - rect.left), dy: Math.abs(ta.top - rect.top) }
+  void drawSpan()
 }
 
 // --- 源码模式（逃生开关）------------------------------------------------
@@ -2202,6 +2526,60 @@ async function jumpTo(block: number, globalU16: number, focus = true) {
 
 const outlinePanel = createOutlinePanel((block) => void jumpTo(block, 0))
 
+const library = createLibrary({
+  onOpen: (path) => void openDoc(path, true),
+  onToggleStar: (note) => void updateNote(note, { starred: !note.starred }),
+  onPickRoot: () => void pickNotesRoot(),
+  onCreate: () => void createLibraryNote(),
+  onTrash: () => trashPanel.show(),
+  onTags: (note, tags) => void updateNote(note, { tags }),
+})
+
+async function refreshLibrary() {
+  library.setRoot(settings.notes_root || '')
+  library.setActive(docPath)
+  if (!settings.notes_root) {
+    library.setNotes([])
+    updateCrumb()
+    return
+  }
+  try {
+    library.setNotes(await invoke<NoteCard[]>('list_notes'))
+  } catch (e) {
+    renderStats(`笔记库：${String(e).replace(/^Error:\s*/, '')}`)
+  }
+  updateCrumb()
+}
+
+async function pickNotesRoot() {
+  const path = await invoke<string | null>('pick_notes_root')
+  if (!path) return
+  settings.notes_root = path
+  await refreshLibrary()
+  renderStats('笔记目录已设置')
+}
+
+async function createLibraryNote() {
+  if (!settings.notes_root) {
+    await pickNotesRoot()
+    if (!settings.notes_root) return
+  }
+  const path = await invoke<string>('create_note')
+  await openDoc(path, true)
+  await refreshLibrary()
+}
+
+async function updateNote(note: NoteCard, patch: { tags?: string[]; starred?: boolean }) {
+  const card = await invoke<NoteCard>('set_note_meta', {
+    path: note.path,
+    tags: patch.tags ?? note.tags,
+    starred: patch.starred ?? note.starred,
+  })
+  await refreshLibrary()
+  library.setActive(docPath || card.path)
+  updateCrumb()
+}
+
 async function toggleOutline() {
   if (prefs.mode === 'minimal') {
     prefs.mode = 'detailed'
@@ -2374,7 +2752,9 @@ const settingsPanel = createSettingsPage({
   onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
 })
 
-let readingDocked = localStorage.getItem(READING_DOCK_KEY) === '1'
+let readingDockPreferred = localStorage.getItem(READING_DOCK_KEY) === '1'
+let readingDockWidth = Math.max(248, Math.min(480, Number(localStorage.getItem(READING_DOCK_WIDTH_KEY)) || 332))
+let readingDocked = readingDockPreferred && window.innerWidth >= READING_DOCK_MIN
 
 const readingPanel = createReadingPopover({
   getReading: () => cur()?.reading ?? readingDefaults(),
@@ -2422,11 +2802,12 @@ const trashPanel = createTrashPanel({
   open: (path) => openDoc(path, true).then(() => undefined),
 })
 
-const commandPalette = createCommandPalette([
+const baseCommands: CommandItem[] = [
   { id: 'settings', group: '应用', label: '应用设置', hint: 'Ctrl+,', run: () => void openSettings() },
   { id: 'reading', group: '应用', label: '阅读设置（当前文档）', run: openReadingPanel },
   { id: 'theme', group: '应用', label: '切换明暗主题', run: () => void toggleTheme() },
   { id: 'mode', group: '应用', label: '切换极简/详细模式', hint: 'Ctrl+Shift+M', run: toggleMode },
+  { id: 'library', group: '视图', label: '笔记库', run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); library.el.querySelector<HTMLElement>('#lib-nav')?.focus() } },
   { id: 'new', group: '文件', label: '新建文档', hint: 'Ctrl+N', run: () => void newDoc() },
   { id: 'open', group: '文件', label: '打开文档', hint: 'Ctrl+O', run: () => void doOpen() },
   { id: 'save', group: '文件', label: '保存', hint: 'Ctrl+S', run: () => void doSave() },
@@ -2449,7 +2830,98 @@ const commandPalette = createCommandPalette([
   { id: 'sync-root', group: '同步与历史', label: '同步整个笔记目录', run: () => void syncRoot() },
   { id: 'trash-file', group: '同步与历史', label: '当前文件移入回收站', run: () => void trashCurrentFile() },
   { id: 'default', group: '系统', label: '设为默认 Markdown 编辑器', run: () => void setDefaultApp() },
-])
+]
+
+const commandPalette = createCommandPalette(baseCommands)
+
+function openSettingsCategory(category: string): void {
+  void openSettings(category)
+}
+
+function openRecentDocument(index: number): void {
+  void (async () => {
+    try {
+      const path = await invoke<string | null>('claim_recent', { index })
+      if (path) await openDoc(path, true)
+    } catch (e) {
+      renderStats(`打开最近文档失败：${String(e)}`)
+    }
+  })()
+}
+
+function openCommandPalette(): void {
+  const staticAndContext: CommandItem[] = [...baseCommands]
+
+  for (const t of tabs) {
+    staticAndContext.push({
+      id: `tab-${t.id}`,
+      group: '切换标签',
+      label: tabTitle(t) + (t.dirty ? ' •' : ''),
+      hint: t.path ? pathLabel(t.path) : '未保存',
+      run: () => void gotoTab(t.id),
+    })
+  }
+
+  for (const note of library.getNotes().slice(0, 40)) {
+    staticAndContext.push({
+      id: `note-${note.path}`,
+      group: '笔记库文件',
+      label: `文件：${note.title || pathLabel(note.path)}`,
+      hint: note.path,
+      run: () => void openDoc(note.path, true),
+    })
+  }
+
+  settings.recent.slice(0, 12).forEach((path, index) => {
+    staticAndContext.push({
+      id: `recent-${index}`,
+      group: '最近打开',
+      label: `打开最近：${pathLabel(path)}`,
+      hint: path,
+      run: () => openRecentDocument(index),
+    })
+  })
+
+  for (const [category, label] of [
+    ['appearance', '外观与工作区'],
+    ['editor', '编辑器'],
+    ['files', '文件与图片'],
+    ['sync', '同步'],
+    ['history', '版本与回收站'],
+    ['export', '导出'],
+  ] as const) {
+    staticAndContext.push({
+      id: `settings-${category}`,
+      group: '设置直达',
+      label: `应用设置：${label}`,
+      run: () => openSettingsCategory(category),
+    })
+  }
+
+  commandPalette.setCommands(staticAndContext)
+  commandPalette.open()
+
+  const t = cur()
+  if (!t?.path) return
+  void invoke<OutlineItem[]>('outline_document', { tab: t.id })
+    .then((items) => {
+      if (!commandPalette.visible) return
+      const withOutline = [
+        ...staticAndContext,
+        ...items.map((item) => ({
+          id: `outline-${item.block}`,
+          group: '当前文档',
+          label: `跳转：${item.text}`,
+          hint: `H${item.level}`,
+          run: () => void jumpTo(item.block, item.u16_start),
+        })),
+      ]
+      commandPalette.setCommands(withOutline)
+    })
+    .catch(() => {
+      /* 大纲失败不影响命令面板 */
+    })
+}
 
 function readingButton(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>('#icon-reading')
@@ -2466,22 +2938,65 @@ function positionReadingPanel(): void {
   readingPanel.el.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`
 }
 
+function readingDockEl(): HTMLElement {
+  return readingPanel.el
+}
+
+function ensureReadingDockHandle(): void {
+  const el = readingDockEl()
+  if (el.querySelector('.reading-dock-resize')) return
+  const handle = document.createElement('div')
+  handle.className = 'reading-dock-resize'
+  handle.title = '拖动调整宽度'
+  handle.onpointerdown = (e) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startWidth = readingDockWidth
+    const max = Math.min(480, Math.max(260, window.innerWidth * 0.5))
+    const move = (ev: PointerEvent): void => {
+      readingDockWidth = Math.max(240, Math.min(max, startWidth + startX - ev.clientX))
+      el.style.setProperty('--reading-dock-w', `${Math.round(readingDockWidth)}px`)
+      v?.update()
+    }
+    const up = (): void => {
+      localStorage.setItem(READING_DOCK_WIDTH_KEY, String(Math.round(readingDockWidth)))
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      v?.relayout()
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  el.appendChild(handle)
+}
+
+function syncReadingDockForWidth(): void {
+  const should = readingDockPreferred && window.innerWidth >= READING_DOCK_MIN
+  if (should !== readingDocked) applyReadingDock(should, false)
+}
+
 function applyReadingDock(docked: boolean, persist = true): void {
   readingDocked = docked
+  if (persist) {
+    readingDockPreferred = docked
+    localStorage.setItem(READING_DOCK_KEY, docked ? '1' : '0')
+  }
   document.documentElement.dataset.readingDock = docked ? '1' : '0'
-  if (persist) localStorage.setItem(READING_DOCK_KEY, docked ? '1' : '0')
   const el = readingPanel.el
+  el.style.setProperty('--reading-dock-w', `${Math.round(readingDockWidth)}px`)
   el.style.top = ''
   el.style.right = ''
   const area = document.querySelector<HTMLElement>('#workarea')
   if (docked && area) {
     el.classList.add('docked')
+    ensureReadingDockHandle()
     area.appendChild(el)
   } else {
     el.classList.remove('docked')
     document.body.appendChild(el)
   }
   readingPanel.refresh()
+  if (!docked && readingPanel.visible) positionReadingPanel()
   requestAnimationFrame(() => {
     v?.relayout()
     v?.update()
@@ -2514,9 +3029,9 @@ function toggleReadingPanel(): void {
   else openReadingPanel()
 }
 
-async function openSettings() {
+async function openSettings(category?: string) {
   closeReadingPanel()
-  settingsPanel.show(settings)
+  settingsPanel.show(settings, category)
   requestAnimationFrame(() => v?.update())
 }
 
@@ -2632,6 +3147,7 @@ async function syncRoot(): Promise<void> {
 
 async function saveSettings(s: Settings) {
   s.recent = settings.recent
+  s.notes_root = settings.notes_root
   settings = s
   applySettings()
   await invoke('save_settings', { settings })

@@ -3,6 +3,7 @@ pub mod export;
 pub mod history;
 pub mod files;
 pub mod media;
+pub mod notes;
 pub mod outline;
 pub mod s3_sync;
 pub mod secrets;

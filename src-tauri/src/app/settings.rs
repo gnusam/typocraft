@@ -42,6 +42,9 @@ pub struct Settings {
     /// 最近打开的文件（最多 20 条，新的在前）
     #[serde(default)]
     pub recent: Vec<String>,
+    /// 笔记库目录。空 = 还没选。标签和星标不写进这个目录里的文件。
+    #[serde(default)]
+    pub notes_root: String,
 }
 
 /// Default 手写而不是 derive：主题的合法值只有 light/dark/auto，
@@ -58,6 +61,7 @@ impl Default for Settings {
             history_limit: 100,
             history_days: 90,
             recent: Vec::new(),
+            notes_root: String::new(),
         }
     }
 }
