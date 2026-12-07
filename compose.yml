@@ -1,0 +1,50 @@
+# Dev, tests et build Linux sans Node ni Rust sur le poste.
+#
+#   docker buildx bake --allow=network.host dev   image (une fois, puis après modification du Dockerfile ; "compose build" ne transmet pas --allow)
+#   docker compose up -d dev                 puis docker compose exec -T dev <commande>
+#   docker compose up test                   tsc, build web, npm test, cargo test
+#   docker compose up build                  binaire debug : src-tauri/target/debug/md-editor
+#   docker compose up release                binaire optimisé : src-tauri/target/release/md-editor
+#
+# Tout reste sur le réseau de l'hôte : aucun réseau docker n'est créé.
+# Libs requises sur l'hôte (paquets Arch) : webkit2gtk-4.1, gtk3, libsoup3, glib2, cairo, gdk-pixbuf2, dbus, wayland ;
+# et pour les dialogues de fichiers : xdg-desktop-portal avec un backend (gtk, kde...).
+
+x-dev: &dev
+  image: typocraft-dev
+  build:
+    context: .
+    network: host
+    entitlements: [network.host]
+  network_mode: host
+  init: true
+  volumes:
+    - .:/app
+    - cargo-registry:/usr/local/cargo/registry
+    - npm-cache:/home/node/.npm
+
+services:
+  dev:
+    <<: *dev
+    command: sleep infinity
+
+  test:
+    <<: *dev
+    profiles: [test]
+    command: >-
+      sh -c "npm ci --ignore-scripts && npm run build && npm test
+      && cargo test --locked --manifest-path src-tauri/Cargo.toml --lib"
+
+  build:
+    <<: *dev
+    profiles: [build]
+    command: sh -c "npm ci --ignore-scripts && npx tauri build --debug --no-bundle -- --locked"
+
+  release:
+    <<: *dev
+    profiles: [release]
+    command: sh -c "npm ci --ignore-scripts && npx tauri build --no-bundle -- --locked"
+
+volumes:
+  cargo-registry:
+  npm-cache:

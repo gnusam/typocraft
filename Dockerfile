@@ -1,0 +1,18 @@
+# Image de dev : Node + Rust + dépendances Linux de Tauri 2 (mêmes paquets que .github/workflows/ci.yml).
+# Base bookworm : sa glibc est plus ancienne que celle des distributions courantes, le binaire produit tourne donc sur l'hôte.
+# Aucun COPY : le dépôt est monté par compose.yml.
+FROM node:22-bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl file pkg-config \
+      libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable -c clippy -c rustfmt
+
+# Les volumes de cache héritent du propriétaire de ces dossiers (node = uid 1000).
+RUN mkdir -p /usr/local/cargo/registry /home/node/.npm && chown -R node:node /usr/local/cargo /home/node/.npm
+
+USER node
+WORKDIR /app
