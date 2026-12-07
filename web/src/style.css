@@ -16,54 +16,54 @@
   --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;
   --md-mono: "Cascadia Code", Consolas, "Courier New", monospace;
 
-  /* 亮色：暖色书桌 + 纸页。钢蓝只留给「编辑」这种当前动作。 */
-  --bg: #efeae1;
-  --bg-bar: #f7f4ee;
-  --bg-panel: #fffdf8;
-  --bg-outline: #f3eee4;
-  --desk: #efeae1;
-  --paper: #fffdf8;
-  --fg: #1c1915;
-  --fg-dim: #4e4940;
-  --fg-faint: #5c564c;
-  --border: #ddd6c8;
-  --border-soft: #e4dccf;
-  --accent: #3f6f9e;
-  --accent-soft: #e7eef5;
-  --code-bg: #f6f3ec;
-  --code-line: #e6dfd2;
-  --quote: #d9d4ca;
-  --shadow: rgba(40, 32, 18, 0.13);
-  --statusbar-bg: #f7f5f0;
-  --chip-bg: #f0eee8;
+  /* 亮色：纯白编辑区 + 浅灰工具区，回到最初的干净灰阶。 */
+  --bg: #ffffff;
+  --bg-bar: #f6f8fa;
+  --bg-panel: #ffffff;
+  --bg-outline: #f6f8fa;
+  --desk: #f6f8fa;
+  --paper: #ffffff;
+  --fg: #1f2328;
+  --fg-dim: #57606a;
+  --fg-faint: #6e7781;
+  --border: #d0d7de;
+  --border-soft: #eaeef2;
+  --accent: #0969da;
+  --accent-soft: #ddf4ff;
+  --code-bg: #f6f8fa;
+  --code-line: #eaeef2;
+  --quote: #d0d7de;
+  --shadow: rgba(31, 35, 40, 0.12);
+  --statusbar-bg: #f6f8fa;
+  --chip-bg: #f1f3f5;
   --tab-active: #ffffff;
-  --menu-bg: #fffdfa;
-  --scrollbar: #d8d3ca;
+  --menu-bg: #ffffff;
+  --scrollbar: #c9d1d9;
 }
 
 [data-theme='dark'] {
-  --bg: #141413;
-  --bg-bar: #1c1b19;
-  --bg-panel: #242320;
-  --bg-outline: #1c1b19;
-  --desk: #141413;
-  --paper: #1e1d1b;
-  --fg: #e8e5df;
-  --fg-dim: #a5a29b;
-  --fg-faint: #8d8a83;
-  --border: #2e2e32;
-  --border-soft: #28282b;
-  --accent: #86b0d4;
-  --accent-soft: #27323d;
-  --code-bg: #171719;
-  --code-line: #2c2c30;
-  --quote: #3b3b40;
+  --bg: #0d1117;
+  --bg-bar: #161b22;
+  --bg-panel: #161b22;
+  --bg-outline: #161b22;
+  --desk: #161b22;
+  --paper: #0d1117;
+  --fg: #e6edf3;
+  --fg-dim: #8b949e;
+  --fg-faint: #8b949e;
+  --border: #30363d;
+  --border-soft: #21262d;
+  --accent: #58a6ff;
+  --accent-soft: #0d2d4a;
+  --code-bg: #161b22;
+  --code-line: #21262d;
+  --quote: #30363d;
   --shadow: rgba(0, 0, 0, 0.5);
-  --statusbar-bg: #171719;
-  --chip-bg: #2a2a2e;
-  --tab-active: #2a2a2e;
-  --menu-bg: #232326;
-  --scrollbar: #3a3a40;
+  --statusbar-bg: #161b22;
+  --chip-bg: #21262d;
+  --tab-active: #161b22;
+  --menu-bg: #161b22;
+  --scrollbar: #484f58;
 }
 
 * {
@@ -387,7 +387,7 @@ html[data-mode='minimal'] .contextbar {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--md-serif);
+  font-family: var(--md-font);
   font-size: 16px;
   color: var(--fg);
   overflow: hidden;
@@ -486,7 +486,7 @@ html[data-mode='minimal'] .contextbar {
   min-height: 0;
   overflow-y: auto;
   position: relative;
-  background: var(--desk);
+  background: var(--bg);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
@@ -511,6 +511,7 @@ html[data-mode='minimal'] .contextbar {
 
 #spacer::before {
   content: "";
+  display: none;
   position: absolute;
   z-index: 0;
   left: 50%;
@@ -519,7 +520,7 @@ html[data-mode='minimal'] .contextbar {
   width: min(calc(var(--md-col-w) + 112px), calc(100% - 48px));
   transform: translateX(-50%);
   background: var(--paper);
-  box-shadow: 0 18px 40px rgba(40, 32, 18, 0.06);
+  box-shadow: 0 18px 40px rgba(31, 35, 40, 0.06);
   pointer-events: none;
 }
 
@@ -531,7 +532,7 @@ html[data-mode='minimal'] .contextbar {
   z-index: 1;
   transform: translateX(-50%);
   width: min(calc(var(--md-col-w) + 32px), 100%);
-  font-family: var(--md-serif);
+  font-family: var(--md-font);
 }
 
 /* --- 底部状态栏（详细模式）--- */
@@ -1100,11 +1101,11 @@ html[data-mode='minimal'] #settings-panel:not([hidden]) {
 }
 
 .theme-card[data-theme='light'] .prev i {
-  background: #e9e5de;
+  background: #d0d7de;
 }
 
 .theme-card[data-theme='dark'] .prev {
-  background: #1b1b1d;
+  background: #0d1117;
 }
 
 .theme-card[data-theme='dark'] .prev i {
@@ -2250,9 +2251,9 @@ html[data-mode='minimal'] #srcmode {
 
 /* 深色主题卡的标签别压成黑底黑字 */
 .theme-card[data-theme='dark'] .cap {
-  background: #1b1b1d;
-  border-color: #2c2c30;
-  color: #d7d3cc;
+  background: #0d1117;
+  border-color: #30363d;
+  color: #c9d1d9;
 }
 .theme-card[data-theme='auto'] .cap {
   background: var(--bg-panel);
@@ -2961,7 +2962,7 @@ html[data-mode='minimal'] #srcmode {
 
 .settings-page-head h1 {
   margin: 0;
-  font-family: var(--md-serif);
+  font-family: var(--md-font);
   font-size: 16px;
   font-weight: 600;
   letter-spacing: 0;
@@ -3053,8 +3054,9 @@ html[data-mode='minimal'] #srcmode {
   width: min(680px, 100%);
   margin: 0 auto;
   padding: 36px 48px 28px;
-  background: var(--paper);
-  box-shadow: 0 18px 40px rgba(40, 32, 18, 0.06);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: none;
 }
 
 .settings-category[hidden] {
@@ -3067,7 +3069,7 @@ html[data-mode='minimal'] #srcmode {
 
 .settings-category-head h2 {
   margin: 0;
-  font-family: var(--md-serif);
+  font-family: var(--md-font);
   font-size: 28px;
   font-weight: 650;
   letter-spacing: -0.02em;
