@@ -1502,6 +1502,14 @@ html[data-theme='dark'] .settings-test-result.err {
   line-height: var(--md-line-h);
 }
 
+/* Mermaid mesure ses labels hors de #content : le style des paragraphes du
+   document ne doit pas s'y appliquer, sinon ils sont rognés. */
+#content .md-mermaid p {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 #content h1 {
   font-size: 32px;
   line-height: 1.32;
