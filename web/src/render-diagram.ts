@@ -21,7 +21,7 @@ function loadMermaid(): Promise<Mermaid> {
       m.default.initialize({
         startOnLoad: false,
         theme: 'default',
-        // Même tracé que mmdc et Typora ; un schéma peut demander elk dans son init.
+        // dagre comme mmdc (le rendu peut différer, mermaid 11 là-bas, 12 ici) ; un schéma peut demander elk.
         layout: 'dagre',
         securityLevel: 'strict',
       })
