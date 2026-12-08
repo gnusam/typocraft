@@ -19,8 +19,14 @@ const MERMAID = ['-fill', 'black', '+opaque', '#ECECFF', '-fill', 'white', '-opa
 /**
  * Pixels nettement bleus (bleu moins rouge > 35 %) : le curseur (#0969DA), y compris lissé sur
  * fond blanc à une échelle fractionnaire. Le texte gris et le schéma mermaid n'y passent pas.
+ * Les liens (#0000EE) sont bleus aussi mais sans vert : ils sont écartés par le canal vert (le
+ * curseur en a, #0969DA), sans quoi une phrase à lien passerait pour le curseur.
  */
-const CARET = ['-color-matrix', '-1 0 1 -1 0 1 -1 0 1', '-threshold', '35%']
+const CARET = [
+  '(', '+clone', '-color-matrix', '-1 0 1 -1 0 1 -1 0 1', '-threshold', '35%', ')',
+  '(', '-clone', '0', '-channel', 'G', '-separate', '+channel', '-threshold', '22%', ')',
+  '-delete', '0', '-compose', 'Multiply', '-composite', '-colorspace', 'sRGB',
+]
 /**
  * Haut de la zone observée : sous la barre de titre d'i3, le menu et la barre d'outils (dont le
  * libellé « Édition » est bleu), qui grandissent avec l'échelle. Bords de fenêtre d'i3 exclus :
@@ -185,6 +191,87 @@ async function main() {
       }
     }
     await settled()
+
+    // Sélection à la souris dans un seul paragraphe (suivi du schéma) : Retour arrière, Suppr et
+    // une frappe doivent agir sur ce qui est surligné, que le bouton soit relâché sur le texte,
+    // à droite du dernier caractère ou plus bas, sur le schéma.
+    const mid = (b) => ({ x: b.x + Math.floor(b.w / 2), y: b.y + Math.floor(b.h / 2) })
+    /** Glisse de `from` à `to` bouton enfoncé, par étapes comme une main. */
+    const drag = async (from, to) => {
+      xdo('mousemove', String(from.x), String(from.y))
+      await sleep(200)
+      xdo('mousedown', '1')
+      await sleep(200)
+      for (const f of [0.3, 0.6, 1]) {
+        xdo('mousemove', String(Math.round(from.x + (to.x - from.x) * f)), String(Math.round(from.y + (to.y - from.y) * f)))
+        await sleep(120)
+      }
+      await sleep(200)
+      xdo('mouseup', '1')
+      await sleep(300)
+    }
+    /** Début de `token` dans le paragraphe, à hauteur de ligne. */
+    const startOf = async (token) => {
+      // La recherche fait défiler la vue, et activer le bloc la fait encore bouger : un clic sur
+      // le mot, puis la position est reprise tant qu'elle change.
+      let c = await caretAt(token)
+      xdo('mousemove', String(c.x + 1), String(c.y + Math.floor(c.h / 2)), 'click', '1')
+      for (let i = 0; i < 10; i++) {
+        await sleep(500)
+        const next = await caretAt(token)
+        const still = next.x === c.x && next.y === c.y
+        c = next
+        if (still) break
+      }
+      return { x: c.x + 1, y: c.y + Math.floor(c.h / 2), h: c.h }
+    }
+    // Le paragraphe d'essai porte un lien à longue URL (le texte rendu ne s'alignait plus sur la
+    // source : le point de la souris n'avait pas d'équivalent, la sélection n'existait pas et
+    // rien ne partait). Chaque cas : de `begin` jusqu'à la fin du paragraphe, bouton relâché à
+    // droite de la dernière ligne, puis la touche ; Ctrl+Z rend le texte.
+    let from
+    const link = 'le debut du texte, [un lien](https://example.org/chemin/tres/long/qui/depasse/largement/soixante-quatre/caracteres/index.html) puis la fin du texte.'
+    const cases = [
+      { label: 'lien à longue URL, Retour arrière', begin: 'le debut du texte', last: 'la fin du texte', cut: link, key: 'BackSpace' },
+      { label: 'lien à longue URL, Suppr', begin: 'le debut du texte', last: 'la fin du texte', cut: link, key: 'Delete' },
+      { label: 'lien à longue URL, frappe', begin: 'le debut du texte', last: 'la fin du texte', cut: link, key: 'Q', becomes: 'Q' },
+    ]
+    for (const c of cases) {
+      const end = await startOf(c.last)
+      from = await startOf(c.begin)
+      await drag(from, { x: 1500, y: end.y })
+      if (c.key.length === 1) await type(c.key)
+      else await key(c.key)
+      await saved(doc, text.replace(c.cut, c.becomes ?? ''), `sélection jusqu’en fin de paragraphe (${c.label})`)
+      await key('ctrl+z')
+      await sleep(300)
+      text = await saved(doc, text, `suppression annulée (${c.label})`)
+    }
+    // Bouton relâché sur le schéma, sous le paragraphe : le point n'a pas d'équivalent dans la
+    // source, la sélection reste où elle était et le schéma garde sa place (jamais collé au texte).
+    {
+      from = await startOf('le debut du texte')
+      await drag(from, mid(box(shot(), MERMAID)))
+      await key('Delete')
+      xdo('key', 'ctrl+s')
+      await sleep(800)
+      const got = readFileSync(doc, 'utf8')
+      check(got.includes('\n\n```mermaid\nflowchart LR') && got.includes('Autre compte rendu : '), 'sélection relâchée sur le schéma, Suppr', JSON.stringify(got.slice(300, 700)))
+      await key('ctrl+z')
+      await sleep(300)
+      text = await saved(doc, text, 'suppression annulée (schéma)')
+    }
+    // Milieu de paragraphe, avant le lien : la frappe remplace la sélection, Retour arrière la supprime.
+    for (const [label, press, becomes] of [['frappe', 'X', 'X'], ['Retour arrière', 'BackSpace', '']]) {
+      from = await startOf('debut du')
+      await drag(from, await startOf('texte,'))
+      if (press.length === 1) await type(press)
+      else await key(press)
+      await saved(doc, text.replace('debut du texte,', `${becomes}texte,`), `sélection en milieu de paragraphe (${label})`)
+      await key('ctrl+z')
+      await sleep(300)
+      text = await saved(doc, text, `suppression annulée (milieu, ${label})`)
+    }
 
     // Entrée sous le schéma, frappe rapide derrière : rien ne bouge au-dessus du curseur dans les
     // captures. Limite : sous Xvfb, un remplacement complet de la vue (ce que faisait chaque

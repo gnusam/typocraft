@@ -3,6 +3,8 @@ Premier paragraphe du document de test, écrit assez long pour couvrir plusieurs
 Ligne une du second paragraphe
 ligne deux après un retour simple
 
+Autre compte rendu : le debut du texte, [un lien](https://example.org/chemin/tres/long/qui/depasse/largement/soixante-quatre/caracteres/index.html) puis la fin du texte.
+
 ```mermaid
 flowchart LR
   A[Saisie] --> B[Rendu] --> C[Enregistrement]

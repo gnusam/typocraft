@@ -47,6 +47,11 @@ export function align(src: string, dom: string): Int32Array | null {
       d++
       skipped = 0
       matched = true
+    } else if (src[s] === ']' && src[s + 1] === '(') {
+      // Destination d'un lien ou d'une image : `](url "titre")` n'a aucun texte rendu et dépasse
+      // vite le budget ci-dessous (une URL de plus de 60 caractères). Elle compte pour un seul saut.
+      s = afterDestination(src, s + 1)
+      skipped = 1
     } else {
       s++ // 源码里多出来的那个字符 = markdown 标记
       skipped++
@@ -67,6 +72,18 @@ export function align(src: string, dom: string): Int32Array | null {
     d++
   }
   return map
+}
+
+/** Offset juste après la parenthèse fermante qui répond à `src[open] === '('` (parenthèses imbriquées et `\` admises), ou `open + 1` si elle manque. */
+function afterDestination(src: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < src.length; i++) {
+    const c = src[i]
+    if (c === '\\') i++
+    else if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return i + 1
+  }
+  return open + 1
 }
 
 /**

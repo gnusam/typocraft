@@ -1682,7 +1682,10 @@ function wireInput() {
       const src = await sourceOf(index)
       const node = v.nodeAt(index)
       if (seq !== dragSeq || src == null || !node) return
-      const raw = pointToSource(node, src, e.clientX, e.clientY) ?? 0
+      // Point sans équivalent dans la source : on garde la sélection telle quelle plutôt que de
+      // la ramener au début du bloc.
+      const raw = pointToSource(node, src, e.clientX, e.clientY)
+      if (raw === null) return
       if (index === dragBlock && raw === dragRaw) {
         if (spanSel) clearSpan()
         return
