@@ -1,0 +1,149 @@
+<!doctype html>
+<!--
+  Diagnostic du rendu mermaid (timeline) selon le moteur, la version et la CSS de l'application.
+  A servir en HTTP depuis la racine du dépôt. Paramètres :
+    lib=   URL du bundle mermaid (défaut : /node_modules/mermaid/dist/mermaid.min.js)
+    src=   markdown dont le premier bloc mermaid est rendu (défaut : /docs/samples/mermaid-timeline.md)
+    css=app   charge web/src/style.css et place le schéma dans #content > .blk, comme l'application
+    init=  JSON fusionné dans les options de initialize, pour essayer un correctif
+    fix=tspan-em   compense les dy en em des tspan (WebKitGTK avec Xft.dpi différent de 96)
+    tag=   nom du relevé, envoyé en POST sur /metrics
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>mermaid-diag</title>
+</head>
+<body>
+<script type="module">
+const q = new URLSearchParams(location.search)
+const withCss = q.get('css') === 'app'
+
+const load = (el) => new Promise((ok, ko) => {
+  el.onload = ok
+  el.onerror = () => ko(new Error(`chargement impossible : ${el.src || el.href}`))
+  document.head.appendChild(el)
+})
+const round = (n) => Math.round(n * 100) / 100
+const box = (el) => {
+  const b = el.getBBox()
+  return { x: round(b.x), y: round(b.y), w: round(b.width), h: round(b.height) }
+}
+
+function measure(svg) {
+  const texts = [...svg.querySelectorAll('text')].map((text) => {
+    const style = getComputedStyle(text)
+    const size = parseFloat(style.fontSize)
+    const tspans = [...text.querySelectorAll('tspan')].filter((t) => t.textContent)
+    const ys = tspans.map((t) => t.getStartPositionOfChar(0).y)
+    return {
+      text: text.textContent.slice(0, 40),
+      fontSize: style.fontSize,
+      fontFamily: style.fontFamily,
+      dominantBaseline: style.dominantBaseline,
+      bbox: box(text),
+      // écart vertical entre lignes consécutives, en multiples de font-size
+      gaps: ys.slice(1).map((y, i) => round((y - ys[i]) / size)),
+      tspans: tspans.map((t) => ({
+        dy: t.getAttribute('dy'),
+        fontSize: getComputedStyle(t).fontSize,
+        bbox: round(t.getBoundingClientRect().height),
+      })),
+    }
+  })
+  // la hauteur du fond d'un noeud vient du getBBox() pris pendant la mesure, hors de #content
+  const nodes = [...svg.querySelectorAll('.timeline-node')].map((n) => ({
+    drawn: box(n.firstElementChild).h,
+    textNow: box(n.querySelector('text')).h,
+  }))
+  const title = [...svg.children].find((c) => c.tagName === 'text')
+  const rect = svg.getBoundingClientRect()
+  return {
+    viewBox: svg.getAttribute('viewBox'),
+    client: { w: round(rect.width), h: round(rect.height) },
+    content: box(svg),
+    title: title ? box(title) : null,
+    children: [...svg.children].filter((c) => c.getBBox).map((c) => ({
+      tag: c.tagName,
+      class: c.getAttribute('class'),
+      bbox: box(c),
+    })),
+    nodes,
+    texts,
+  }
+}
+
+// Correctif à l'essai (fix=tspan-em) : mesure le rapport entre 1em demandé et 1em obtenu
+// sur un dy, puis compense les dy en em des tspan avant que mermaid ne mesure ses boîtes.
+function fixTspanEm() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.innerHTML = '<text font-size="100"><tspan x="0">x</tspan><tspan x="0" dy="1em">x</tspan></text>'
+  document.body.appendChild(svg)
+  const [a, b] = svg.querySelectorAll('tspan')
+  const scale = 100 / (b.getStartPositionOfChar(0).y - a.getStartPositionOfChar(0).y)
+  svg.remove()
+  if (!Number.isFinite(scale) || Math.abs(scale - 1) < 0.01) return scale
+  SVGTSpanElement.prototype.setAttribute = function (name, value) {
+    const em = name === 'dy' && /^(-?[\d.]+)em$/.exec(String(value))
+    Element.prototype.setAttribute.call(this, name, em ? `${Number(em[1]) * scale}em` : value)
+  }
+  return scale
+}
+
+async function main() {
+  if (withCss) {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = '/web/src/style.css'
+    await load(link)
+  }
+  const script = document.createElement('script')
+  script.src = q.get('lib') ?? '/node_modules/mermaid/dist/mermaid.min.js'
+  await load(script)
+
+  const md = await (await fetch(q.get('src') ?? '/docs/samples/mermaid-timeline.md')).text()
+  const src = md.match(/```mermaid\n([\s\S]*?)```/)[1].trim()
+
+  let host = document.body
+  if (withCss) {
+    host = document.createElement('div')
+    host.id = 'content'
+    document.body.appendChild(host)
+  }
+  const blk = document.createElement('div')
+  if (withCss) blk.className = 'blk'
+  const holder = document.createElement('div')
+  holder.className = 'md-mermaid'
+  blk.appendChild(holder)
+  host.appendChild(blk)
+
+  // mêmes options que web/src/render-diagram.ts
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'default',
+    layout: 'dagre',
+    securityLevel: 'strict',
+    ...JSON.parse(q.get('init') ?? '{}'),
+  })
+  const emScale = q.get('fix') === 'tspan-em' ? fixTspanEm() : null
+  const { svg } = await mermaid.render('md-mermaid-1', src)
+  holder.innerHTML = svg
+  await document.fonts.ready
+  return { emScale, ...measure(holder.querySelector('svg')) }
+}
+
+const result = await main().catch((e) => ({ error: String(e) }))
+await fetch(`/metrics?tag=${encodeURIComponent(q.get('tag') ?? 'diag')}`, {
+  method: 'POST',
+  body: JSON.stringify({
+    userAgent: navigator.userAgent,
+    query: location.search,
+    // une taille de police HTML différente de 16px signale une mise à l'échelle du texte par le moteur
+    devicePixelRatio,
+    htmlFontSize: getComputedStyle(document.documentElement).fontSize,
+    ...result,
+  }, null, 1),
+})
+</script>
+</body>
+</html>
