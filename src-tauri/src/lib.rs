@@ -5,11 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-use app::files::{canonical_key, DocMeta, DocSession};
+use app::files::{canonical_key, DiskState, DocMeta, DocSession};
 use app::history;
 use app::media::SavedImage;
 use app::outline::OutlineItem;
@@ -443,6 +444,65 @@ fn save_document(tab: String, state: tauri::State<AppState>) -> Result<String, S
     with_doc(&state, &tab, |s| {
         s.save()?;
         Ok(s.path.clone())
+    })?
+}
+
+/// Un document ouvert dont le fichier a changé ou disparu.
+#[derive(serde::Serialize)]
+struct DiskChange {
+    tab: String,
+    path: String,
+    state: DiskState,
+    clean: bool,
+}
+
+/// Tous les onglets en un seul passage sous le verrou `docs`.
+fn list_disk_changes(state: &AppState, now: SystemTime) -> Vec<DiskChange> {
+    let mut docs = state.docs.lock().unwrap();
+    docs.iter_mut()
+        .filter(|(_, s)| !s.path.is_empty())
+        .filter_map(|(tab, s)| {
+            let disk = s.check_disk(now);
+            (disk != DiskState::Same).then(|| DiskChange {
+                tab: tab.clone(),
+                path: s.path.clone(),
+                state: disk,
+                clean: s.is_clean(),
+            })
+        })
+        .collect()
+}
+
+/// Sondé par le front : les fichiers modifiés ou supprimés par un autre programme.
+#[tauri::command]
+fn disk_changes(state: tauri::State<AppState>) -> Vec<DiskChange> {
+    list_disk_changes(&state, SystemTime::now())
+}
+
+/// Recharge depuis le disque. Pas de `ensure_writable` : ce n'est pas une édition de
+/// l'utilisateur. En forçant, la version locale part d'abord dans l'historique.
+#[tauri::command]
+fn reload_document(
+    tab: String,
+    force: bool,
+    state: tauri::State<AppState>,
+) -> Result<Option<EditOut>, String> {
+    with_doc(&state, &tab, |s| {
+        if force && !s.is_clean() {
+            history::snapshot(&s.path, s.editor.doc.text().as_bytes(), "avant-rechargement")?;
+        }
+        s.reload(force)
+    })?
+}
+
+/// Garde le texte local : la version du disque part dans l'historique avant que
+/// l'enregistrement suivant ne l'écrase.
+#[tauri::command]
+fn keep_local_version(tab: String, state: tauri::State<AppState>) -> Result<(), String> {
+    with_doc(&state, &tab, |s| {
+        let disk = std::fs::read(&s.path).map_err(|e| format!("Échec de la lecture de {} : {e}", s.path))?;
+        history::snapshot(&s.path, &disk, "externe-ecartee")?;
+        s.keep_local()
     })?
 }
 
@@ -1017,6 +1077,9 @@ pub fn run() {
             footnote_block,
             save_document,
             save_document_as,
+            disk_changes,
+            reload_document,
+            keep_local_version,
             history_list,
             history_read,
             history_delete,
@@ -1131,6 +1194,52 @@ mod tests {
         assert!(ensure_writable(&st).is_err(), "只读时必须拒绝");
         st.read_only.store(false, Ordering::Relaxed);
         assert!(ensure_writable(&st).is_ok(), "关掉只读后恢复");
+    }
+
+    /// La liste ne porte que les fichiers modifiés ou supprimés, avec l'état du texte.
+    #[test]
+    fn liste_des_changements_sur_disque() {
+        let chemin = |nom: &str| {
+            std::env::temp_dir().join(format!("md_editor_changes_{}_{nom}.md", std::process::id()))
+        };
+        let mut docs = HashMap::new();
+        for nom in ["propre", "modifie", "supprime", "intact"] {
+            std::fs::write(chemin(nom), "avant\n").unwrap();
+            let session = DocSession::open(&chemin(nom).to_string_lossy()).unwrap();
+            docs.insert(nom.to_string(), session);
+        }
+        docs.insert("neuf".to_string(), DocSession::empty());
+        docs.get_mut("modifie").unwrap().editor.edit(0, 0, "x");
+        let st = AppState {
+            pending: Mutex::new(Vec::new()),
+            docs: Mutex::new(docs),
+            granted: Mutex::new(HashSet::new()),
+            close_ready: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
+        };
+        std::fs::write(chemin("propre"), "avant\napres\n").unwrap();
+        std::fs::write(chemin("modifie"), "avant\napres\n").unwrap();
+        std::fs::remove_file(chemin("supprime")).unwrap();
+
+        // Une seconde plus tard : les écritures ne sont plus "en cours".
+        let now = SystemTime::now() + std::time::Duration::from_secs(1);
+        let mut vus: Vec<_> = list_disk_changes(&st, now)
+            .into_iter()
+            .map(|c| (c.tab, c.state, c.clean))
+            .collect();
+        vus.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            vus,
+            [
+                ("modifie".to_string(), DiskState::Changed, false),
+                ("propre".to_string(), DiskState::Changed, true),
+                ("supprime".to_string(), DiskState::Missing, true),
+            ]
+        );
+
+        for nom in ["propre", "modifie", "intact"] {
+            let _ = std::fs::remove_file(chemin(nom));
+        }
     }
 
     /// 原生菜单的 id 必须都能在前端找到对应的命令。
