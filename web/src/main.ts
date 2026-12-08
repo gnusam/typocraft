@@ -22,7 +22,7 @@ import {
 } from './proxy'
 import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
-import { remapActive, remapCaret } from './reload'
+import { arrival, remapActive, remapCaret } from './reload'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
@@ -808,7 +808,7 @@ async function gotoTab(id: string): Promise<void> {
     proxy.ta.setSelectionRange(0, activeNorm.length)
   } else if (target.activeBlock >= 0) {
     const src = await sourceOf(target.activeBlock)
-    if (src !== null) await activateBlock(target.activeBlock, src, target.caretRaw)
+    await holdActive(target.activeBlock, src, target.caretRaw)
   }
 }
 
@@ -1268,10 +1268,17 @@ function inputSettled(tab: string, force: boolean): boolean {
   return (editPending.get(tab) ?? 0) <= 1
 }
 
-/** Pendant l'aller-retour vers Rust, une frappe partirait contre l'ancienne source : elle est refusée. */
+/** Rechargements en cours (plusieurs onglets peuvent recharger en même temps). */
+let reloading = 0
+
+/**
+ * Pendant un rechargement, une édition partirait de la source ou des métadonnées d'avant :
+ * la saisie est refusée, et `onKey` avale les touches qui éditent sans passer par elle.
+ */
 function lockInput(on: boolean) {
-  proxy.ta.readOnly = on || readOnly
-  srcMode.readOnly = on || readOnly
+  reloading = Math.max(0, reloading + (on ? 1 : -1))
+  proxy.ta.readOnly = reloading > 0 || readOnly
+  srcMode.readOnly = reloading > 0 || readOnly
 }
 
 /**
@@ -1281,9 +1288,9 @@ function lockInput(on: boolean) {
  */
 async function reloadTab(t: Tab, force: boolean): Promise<void> {
   if (!tabs.includes(t)) return
-  const locked = t.id === curId
-  if (locked && !inputSettled(t.id, force)) return
-  if (locked) lockInput(true)
+  if (t.id === curId && !inputSettled(t.id, force)) return
+  // Verrou posé même pour un onglet en arrière-plan : il peut devenir l'onglet courant pendant l'IPC.
+  lockInput(true)
   try {
     let out: EditOut | null
     try {
@@ -1295,24 +1302,32 @@ async function reloadTab(t: Tab, force: boolean): Promise<void> {
       return
     }
     if (!tabs.includes(t)) return
-    if (out) {
-      if (t.id === curId) await applyReloadHere(t, out)
-      else await applyReloadBehind(t, out)
-    }
-    t.dirty = false
-    t.savedAt = Date.now()
+    if (!out) markClean(t)
+    else if (t.id === curId) await applyReloadHere(t, out)
+    else await applyReloadBehind(t, out)
     if (t.id === curId) {
-      dirty = false
-      lastSavedAt = t.savedAt
-      updateTitle()
       updateDocInfo()
       void refreshOutline()
     }
-    renderTabBar()
     if (out) renderStats(`Rechargé depuis le disque : ${tabTitle(t)}`)
   } finally {
-    if (locked) lockInput(false)
+    lockInput(false)
   }
+}
+
+/**
+ * Texte de l'onglet égal au disque. Appelé juste après `applyEdit`, sans `await` entre les deux :
+ * l'autosave ou la fermeture ne doivent jamais voir l'onglet marqué modifié par le rechargement.
+ */
+function markClean(t: Tab) {
+  t.dirty = false
+  t.savedAt = Date.now()
+  if (t.id === curId) {
+    dirty = false
+    lastSavedAt = t.savedAt
+    updateTitle()
+  }
+  renderTabBar()
 }
 
 /** Bloc actif d'un onglet hors écran : `gotoTab` reprend ces valeurs au retour sur l'onglet. */
@@ -1338,6 +1353,7 @@ async function applyReloadHere(t: Tab, out: EditOut) {
   const srcTop = srcMode.scrollTop
   const srcBefore = srcNorm
   applyEdit(out, true, t.id)
+  markClean(t)
   clearSpan()
   if (srcModeOn) {
     await syncSourceView(t.id)
@@ -1376,22 +1392,8 @@ async function applyReloadHere(t: Tab, out: EditOut) {
         setTabActive(t, r.index, src, caret)
         return
       }
-      if (src === null) {
-        activeBlock = -1
-        activeRaw = ''
-        activeNorm = ''
-        caretRaw = 0
-        proxy.setValue('', 0)
-      } else if (v.nodeAt(r.index)) {
-        await activateBlock(r.index, src, caret, hadFocus)
-      } else {
-        // Bloc non monté (hors du viewport, ou document reconstruit) : `activateBlock` ne ferait rien.
-        activeBlock = r.index
-        activeRaw = src
-        activeNorm = normalizeSource(src)
-        caretRaw = caret
-        proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
-      }
+      // Bloc non monté (hors du viewport, ou document reconstruit) : le proxy tient quand même sa source.
+      await holdActive(r.index, src, caret, hadFocus)
     }
   }
   if (out.full) {
@@ -1408,8 +1410,11 @@ async function applyReloadHere(t: Tab, out: EditOut) {
 /** Rechargement d'un onglet en arrière-plan : `applyEdit` met ses blocs à jour, on recale son curseur. */
 async function applyReloadBehind(t: Tab, out: EditOut) {
   const prev = t.activeBlock
+  const prevRaw = t.activeRaw
+  const prevCaret = t.caretRaw
   const wasWhole = t.whole
   applyEdit(out, true, t.id)
+  markClean(t)
   if (out.block_count === 0 || wasWhole) {
     // Document vidé ou texte entier périmé : `gotoTab` repartira d'un onglet sans bloc actif.
     t.whole = out.block_count === 0
@@ -1421,8 +1426,11 @@ async function applyReloadBehind(t: Tab, out: EditOut) {
   if (r.kind === 'shift') t.activeBlock = r.index
   if (r.kind === 'refetch') {
     const src = await invoke<string | null>('get_block_source', { tab: t.id, index: r.index })
-    const caret = src === null ? 0 : r.index === prev ? remapCaret(t.activeRaw, src, t.caretRaw) : Math.min(t.caretRaw, src.length)
+    const caret =
+      src === null ? 0 : r.index === prev ? remapCaret(prevRaw, src, prevCaret) : Math.min(prevCaret, src.length)
     setTabActive(t, r.index, src, caret)
+    // `gotoTab(t)` a pu passer pendant l'attente : il a rétabli l'ancienne source dans les globales et le proxy.
+    if (t.id === curId) await holdActive(r.index, src, caret, document.activeElement === proxy.ta)
   }
 }
 
@@ -1907,6 +1915,28 @@ async function activateBlock(
   updateDirtyUI()
 }
 
+/**
+ * Rétablit le bloc actif de l'onglet affiché à partir de sa source relue. Le proxy tient
+ * toujours cette source, même quand le bloc n'est pas monté (voir `arrival`).
+ */
+async function holdActive(index: number, src: string | null, caret: number, focus = true) {
+  const a = arrival(index, src, !!v.nodeAt(index))
+  if (a.kind === 'activate') return activateBlock(index, a.source, caret, focus)
+  if (a.kind === 'hold') {
+    activeBlock = index
+    activeRaw = a.source
+    activeNorm = normalizeSource(a.source)
+    caretRaw = Math.max(0, Math.min(caret, a.source.length))
+  } else {
+    activeBlock = -1
+    activeRaw = ''
+    activeNorm = ''
+    caretRaw = 0
+  }
+  proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
+  drawCaret()
+}
+
 /** 点击渲染层 → 换算成源码偏移 → 激活该块。 */
 async function activateAt(index: number, x: number, y: number) {
   if (proxy.ime.isComposing) return
@@ -2389,6 +2419,14 @@ function onKey(e: KeyboardEvent): boolean {
   lastKeyDown = performance.now()
   lastTypedAt = lastKeyDown
   const mod = e.ctrlKey || e.metaKey
+  if (reloading > 0) {
+    // Rechargement en cours : remplacement de sélection, annuler et rétablir partiraient
+    // des métadonnées d'avant le rechargement. La touche est avalée.
+    const k = e.key.toLowerCase()
+    const spanEdit =
+      spanSel && !mod && !e.altKey && (e.key.length === 1 || k === 'backspace' || k === 'delete' || k === 'enter')
+    if (spanEdit || (mod && (k === 'z' || k === 'y'))) return true
+  }
   if (mod && e.key.toLowerCase() === 'c' && spanSel) {
     void copySpan()
     return true

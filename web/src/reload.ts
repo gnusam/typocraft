@@ -1,9 +1,27 @@
 /**
- * Rechargement d'un fichier modifié par un autre programme : où retrouver le bloc actif
- * et le curseur une fois le diff de Rust appliqué.
+ * Bloc actif et curseur d'un onglet : où les retrouver une fois le diff d'un rechargement
+ * appliqué, et ce que doit tenir le proxy quand le bloc actif est rétabli.
  *
  * Pur, sans DOM ni import : `web/test/reload.test.mjs` le teste directement sous Node.
  */
+
+/**
+ * Rétablissement du bloc actif `index` dont la source vient d'être relue (`null` : bloc disparu).
+ * - `activate` : bloc monté, `activateBlock` place le proxy et le curseur ;
+ * - `hold` : bloc non monté, `activateBlock` ne ferait rien, mais le proxy doit quand même tenir
+ *   cette source : sinon il garde le texte de l'onglet quitté et la frappe suivante, calculée
+ *   contre la source du bloc actif, réécrirait le bloc avec l'autre texte ;
+ * - `none` : plus de bloc actif, proxy vidé.
+ */
+export type Arrival =
+  | { kind: 'activate'; source: string }
+  | { kind: 'hold'; source: string }
+  | { kind: 'none' }
+
+export function arrival(index: number, src: string | null, mounted: boolean): Arrival {
+  if (index < 0 || src === null) return { kind: 'none' }
+  return mounted ? { kind: 'activate', source: src } : { kind: 'hold', source: src }
+}
 
 /** Les champs d'`EditOut` qui décrivent la fenêtre réindexée par le rechargement. */
 export type ReloadWindow = {

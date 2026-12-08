@@ -6,7 +6,7 @@
 // Lancement : npm test (Node >= 22.6), sans dépendance.
 
 import assert from 'node:assert/strict'
-import { remapActive, remapCaret } from '../src/reload.ts'
+import { arrival, remapActive, remapCaret } from '../src/reload.ts'
 
 /** Fenêtre réindexée : blocs [from, from + oldLen) remplacés par [from, from + newLen). */
 function win(from, oldLen, newLen, count, full = false) {
@@ -61,5 +61,23 @@ assert.equal(remapCaret('abc', 'abc def', 3), 3)
 assert.equal(remapCaret('abc', '', 2), 0)
 assert.equal(remapCaret('abc', 'abc', 99), 3)
 assert.equal(remapCaret('', 'abc', 0), 0)
+
+// arrival : le proxy tient la source du bloc actif, monté ou non.
+// Modèle du proxy : `activateBlock` ne fait rien sur un bloc non monté (il sort avant `setValue`).
+function proxyAfter(proxyValue, index, src, mounted) {
+  const a = arrival(index, src, mounted)
+  if (a.kind === 'activate') return mounted ? a.source : proxyValue
+  if (a.kind === 'hold') return a.source
+  return ''
+}
+// Arrivée sur B (bloc actif 3 hors du viewport) depuis A : la frappe suivante est calculée
+// contre la source de B, le proxy doit donc la tenir et non plus le texte de A.
+assert.equal(proxyAfter('texte de A', 3, 'texte de B', false), 'texte de B')
+assert.equal(proxyAfter('texte de A', 3, 'texte de B', true), 'texte de B')
+// Bloc disparu ou pas de bloc actif : proxy vidé, la frappe est ignorée au lieu d'écrire.
+assert.equal(proxyAfter('texte de A', 3, null, false), '')
+assert.deepEqual(arrival(-1, 'x', true), { kind: 'none' })
+assert.deepEqual(arrival(2, 'src', false), { kind: 'hold', source: 'src' })
+assert.deepEqual(arrival(2, 'src', true), { kind: 'activate', source: 'src' })
 
 console.log('reload: ok')
