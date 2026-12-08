@@ -30,7 +30,7 @@
 - Les changements faits par d'autres programmes sont rechargés. Si vous avez des modifications non enregistrées, vous choisissez la version qui l'emporte.
 - Historique local des versions et corbeille intégrée à l'application.
 - Un dossier de fichiers Markdown sert de bibliothèque de notes, avec tags et favoris.
-- Les images collées sont enregistrées à côté du document.
+- Les images collées sont enregistrées dans un dossier `<nom>.assets` à côté du document.
 - Synchronisation facultative avec un stockage compatible S3. Un conflit donne une copie séparée, jamais un écrasement silencieux.
 - Export en HTML ou PNG.
 
@@ -53,6 +53,7 @@ Il vous faut :
 - Docker avec Compose et Buildx, lancé par un utilisateur d'UID 1000.
 - À l'exécution : `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `glib2`, `cairo`, `gdk-pixbuf2`, `dbus`, `wayland` (noms des paquets Arch).
 - Pour les dialogues de fichiers : `xdg-desktop-portal` avec un backend tel que GTK ou KDE.
+- Pour le script d'installation : `xdg-utils`.
 - `~/.local/bin` dans votre `PATH`.
 
 ```bash
@@ -90,26 +91,26 @@ La partie Rust détient le document : texte source, index des blocs et historiqu
 flowchart TB
     subgraph WEB["Webview, TypeScript"]
         direction TB
-        V["Défilement<br/>virtuel"]:::worker
-        I["Saisie et<br/>curseur"]:::worker
-        P["Panneaux, diagrammes<br/>et formules"]:::worker
+        V["Défilement<br/>virtuel"]:::box
+        I["Saisie et<br/>curseur"]:::box
+        P["Panneaux, diagrammes<br/>et formules"]:::box
     end
     IPC["IPC Tauri"]:::bridge
     subgraph CORE["Rust"]
         direction TB
-        M["Modèle de document<br/>et rendu"]:::worker
-        S["Fichiers, historique,<br/>corbeille et notes"]:::worker
-        X["Export HTML<br/>et synchro S3"]:::worker
+        M["Modèle de document<br/>et rendu"]:::box
+        S["Fichiers, historique,<br/>corbeille et notes"]:::box
+        X["Export HTML<br/>et synchro S3"]:::box
     end
     WEB <--> IPC
     IPC <--> CORE
-    classDef worker fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
+    classDef box fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
     classDef bridge fill:#F5A623,stroke:#333333,color:#333333,stroke-width:2px;
 ```
 
 ## État du projet
 
-Linux est la seule plateforme sur laquelle ce fork est utilisé et essayé. Le code macOS et Windows hérité de l'amont est toujours là, mais n'a pas été essayé ici. L'export PDF direct n'existe que dans le code Windows et ne fonctionne pas sous Linux.
+L'interface est en français pour le moment ; l'anglais et l'espagnol sont en cours. Linux est la seule plateforme sur laquelle ce fork est utilisé et essayé. Le code macOS et Windows hérité de l'amont est toujours là, mais n'a pas été essayé ici. L'export PDF direct n'existe que dans le code Windows et ne fonctionne pas sous Linux.
 
 ## Crédits et licence
 

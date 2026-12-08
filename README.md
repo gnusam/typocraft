@@ -23,14 +23,14 @@ English | [Français](README.fr.md) | [Español](README.es.md)
 
 - GitHub-style tables, task lists, footnotes and `> [!NOTE]` callouts.
 - Mermaid diagrams, KaTeX math, highlighted code blocks.
-- Only the blocks near the viewport are in the page, which keeps long documents light.
+- Only the blocks near the viewport are rendered, so long documents stay fast.
 
 ### Keep your files safe
 
-- Changes made by other programs are reloaded. If you have unsaved edits, you choose which version wins.
+- Files changed by other programs reload automatically. If you have unsaved edits, you choose which version wins.
 - Local version history and an in-app trash.
 - A folder of Markdown files works as a notes library, with tags and stars.
-- Pasted images are saved next to the document.
+- Pasted images are saved in a `<name>.assets` folder next to the document.
 - Optional sync with S3-compatible storage. Conflicts become a separate copy, never a silent overwrite.
 - Export to HTML or PNG.
 
@@ -53,6 +53,7 @@ You need:
 - Docker with Compose and Buildx, run by a user with UID 1000.
 - At run time: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `glib2`, `cairo`, `gdk-pixbuf2`, `dbus`, `wayland` (Arch package names).
 - For file dialogs: `xdg-desktop-portal` with a backend such as GTK or KDE.
+- For the install script: `xdg-utils`.
 - `~/.local/bin` in your `PATH`.
 
 ```bash
@@ -90,26 +91,26 @@ The Rust side owns the document: source text, block index and undo stack. The we
 flowchart TB
     subgraph WEB["Web view, TypeScript"]
         direction TB
-        V["Virtual<br/>scroller"]:::worker
-        I["Input and<br/>caret"]:::worker
-        P["Panels, diagrams<br/>and math"]:::worker
+        V["Virtual<br/>scroller"]:::box
+        I["Input and<br/>caret"]:::box
+        P["Panels, diagrams<br/>and math"]:::box
     end
     IPC["Tauri IPC"]:::bridge
     subgraph CORE["Rust"]
         direction TB
-        M["Document model<br/>and rendering"]:::worker
-        S["Files, history,<br/>trash and notes"]:::worker
-        X["HTML export<br/>and S3 sync"]:::worker
+        M["Document model<br/>and rendering"]:::box
+        S["Files, history,<br/>trash and notes"]:::box
+        X["HTML export<br/>and S3 sync"]:::box
     end
     WEB <--> IPC
     IPC <--> CORE
-    classDef worker fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
+    classDef box fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
     classDef bridge fill:#F5A623,stroke:#333333,color:#333333,stroke-width:2px;
 ```
 
 ## Status
 
-Linux is the only platform this fork is used and tried on. The macOS and Windows code inherited from upstream is still there, but has not been tried here. Direct PDF export exists only in the Windows code and does not work on Linux.
+The interface is in French for now; English and Spanish are in progress. Linux is the only platform this fork is developed and tested on. The macOS and Windows code inherited from upstream is still there, but is untested here. Direct PDF export exists only in the Windows code and does not work on Linux.
 
 ## Credits and license
 

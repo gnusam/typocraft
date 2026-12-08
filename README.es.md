@@ -2,9 +2,9 @@
 
 # Typocraft
 
-**Un editor de Markdown WYSIWYG que no toca su código fuente.**
+**Un editor de Markdown WYSIWYG que respeta su Markdown tal cual.**
 
-Escriba sobre la página ya renderizada y conserve archivos `.md` sin más. Construido con Tauri 2 y Rust.
+Escriba sobre la página ya renderizada y conserve archivos `.md` simples. Construido con Tauri 2 y Rust.
 
 [English](README.md) | [Français](README.fr.md) | Español
 
@@ -30,7 +30,7 @@ Escriba sobre la página ya renderizada y conserve archivos `.md` sin más. Cons
 - Los cambios hechos por otros programas se recargan. Si tiene cambios sin guardar, usted elige qué versión prevalece.
 - Historial local de versiones y papelera dentro de la aplicación.
 - Una carpeta de archivos Markdown sirve de biblioteca de notas, con etiquetas y favoritos.
-- Las imágenes pegadas se guardan junto al documento.
+- Las imágenes pegadas se guardan en una carpeta `<nombre>.assets` junto al documento.
 - Sincronización opcional con un almacenamiento compatible con S3. Un conflicto genera una copia aparte, nunca una sobrescritura silenciosa.
 - Exportación a HTML o PNG.
 
@@ -53,6 +53,7 @@ Necesita:
 - Docker con Compose y Buildx, ejecutado por un usuario con UID 1000.
 - Para la ejecución: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `glib2`, `cairo`, `gdk-pixbuf2`, `dbus`, `wayland` (nombres de los paquetes de Arch).
 - Para los diálogos de archivos: `xdg-desktop-portal` con un backend como GTK o KDE.
+- Para el script de instalación: `xdg-utils`.
 - `~/.local/bin` en su `PATH`.
 
 ```bash
@@ -69,7 +70,7 @@ typocraft notes.md todo.md
 typocraft ~/notes
 ```
 
-El instalador añade Typocraft a «Abrir con» para los archivos Markdown y no cambia su aplicación predeterminada. Los logs van a `~/.cache/typocraft/typocraft.log`; defina `TYPOCRAFT_FOREGROUND=1` para mantener la aplicación unida al terminal.
+El instalador añade Typocraft a «Abrir con» para los archivos Markdown y no cambia su aplicación predeterminada. Los logs van a `~/.cache/typocraft/typocraft.log`; defina `TYPOCRAFT_FOREGROUND=1` para mantener la aplicación vinculada a la terminal.
 
 ## Desarrollo
 
@@ -90,26 +91,26 @@ La parte Rust es la dueña del documento: texto fuente, índice de bloques y pil
 flowchart TB
     subgraph WEB["Webview, TypeScript"]
         direction TB
-        V["Desplazamiento<br/>virtual"]:::worker
-        I["Entrada y<br/>cursor"]:::worker
-        P["Paneles, diagramas<br/>y fórmulas"]:::worker
+        V["Desplazamiento<br/>virtual"]:::box
+        I["Entrada y<br/>cursor"]:::box
+        P["Paneles, diagramas<br/>y fórmulas"]:::box
     end
     IPC["IPC de Tauri"]:::bridge
     subgraph CORE["Rust"]
         direction TB
-        M["Modelo de documento<br/>y renderizado"]:::worker
-        S["Archivos, historial,<br/>papelera y notas"]:::worker
-        X["Exportación HTML<br/>y sincronización S3"]:::worker
+        M["Modelo de documento<br/>y renderizado"]:::box
+        S["Archivos, historial,<br/>papelera y notas"]:::box
+        X["Exportación HTML<br/>y sincronización S3"]:::box
     end
     WEB <--> IPC
     IPC <--> CORE
-    classDef worker fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
+    classDef box fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
     classDef bridge fill:#F5A623,stroke:#333333,color:#333333,stroke-width:2px;
 ```
 
 ## Estado del proyecto
 
-Linux es la única plataforma en la que este fork se usa y se ha probado. El código para macOS y Windows heredado del proyecto original sigue ahí, pero no se ha probado aquí. La exportación directa a PDF solo existe en el código de Windows y no funciona en Linux.
+Por ahora la interfaz está en francés; el inglés y el español están en camino. Linux es la única plataforma en la que este fork se usa y se ha probado. El código para macOS y Windows heredado del proyecto original sigue ahí, pero no se ha probado aquí. La exportación directa a PDF solo existe en el código de Windows y no funciona en Linux.
 
 ## Créditos y licencia
 
