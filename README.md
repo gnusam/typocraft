@@ -3,11 +3,9 @@
 [![CI](https://github.com/laoertongxue/MarkEditor/actions/workflows/ci.yml/badge.svg)](https://github.com/laoertongxue/MarkEditor/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/laoertongxue/MarkEditor)](https://github.com/laoertongxue/MarkEditor/releases/latest)
 
-> **Typora 级所见即所得 Markdown 编辑器** —— 源码原样写回，块级虚拟化，大文件不卡。
-> Tauri 2 + Rust（comrak）+ 系统 WebView，支持 Windows / macOS / Linux。
+> **Typora 级所见即所得 Markdown 编辑器** —— 源码原样写回，块级虚拟化，大文件不卡。Tauri 2 + Rust（comrak）+ 系统 WebView，支持 Windows / macOS / Linux。
 
-*A Typora-style WYSIWYG Markdown editor. Block-level virtualization keeps the DOM small, so
-multi-megabyte documents open instantly — and your Markdown is written back byte-for-byte.*
+*A Typora-style WYSIWYG Markdown editor. Block-level virtualization keeps the DOM small, so multi-megabyte documents open instantly — and your Markdown is written back byte-for-byte.*
 
 ![MarkEditor 主界面](docs/screenshot.png)
 
@@ -21,16 +19,33 @@ multi-megabyte documents open instantly — and your Markdown is written back by
 | macOS Apple Silicon | `.dmg`（Intel 版暂未构建） |
 | Linux amd64 | `.deb` / `.AppImage` |
 
-> **Windows 自定义安装器**（.exe）会在安装向导里提供四个选项：
-> 创建桌面快捷方式、关联 .md、加入右键菜单、注册为 .md 默认程序候选。
-> 安装只写入当前用户目录与 HKCU，不需要管理员权限；Windows 10/11 的默认程序仍需在系统设置里最终确认。
+> **Windows 自定义安装器**（.exe）会在安装向导里提供四个选项：创建桌面快捷方式、关联 .md、加入右键菜单、注册为 .md 默认程序候选。安装只写入当前用户目录与 HKCU，不需要管理员权限；Windows 10/11 的默认程序仍需在系统设置里最终确认。
 >
 > ![Windows 安装选项](docs/installer-options.png)
 >
-> 安装包目前**未签名**。Windows 会出现 SmartScreen「未知发布者」提示；
-> macOS 首次打开需右键 → 打开（或 `xattr -dr com.apple.quarantine <app>`）。
+> 安装包目前**未签名**。Windows 会出现 SmartScreen「未知发布者」提示；macOS 首次打开需右键 → 打开（或 `xattr -dr com.apple.quarantine <app>`）。
 >
 > 直接导出 PDF 依赖 WebView2，目前仅 Windows 支持；其他平台请先用「打印 / 另存为 PDF」。
+
+## Installation sous Linux
+
+Le script `scripts/install-linux.sh` construit le binaire release avec `docker compose` (ni Node ni Rust sur le poste) puis installe la commande `typocraft` pour l'utilisateur courant. Avec `--no-build`, il installe le binaire déjà construit. Les bibliothèques requises sur le poste sont listées en tête de `compose.yml`.
+
+```bash
+docker buildx bake --allow=network.host dev   # image de build, une fois
+scripts/install-linux.sh
+typocraft notes.md ../autre.md
+```
+
+Fichiers installés :
+
+- `~/.local/bin/typocraft` (`~/.local/bin` doit être dans le `PATH`)
+- `~/.local/share/applications/typocraft.desktop`
+- `~/.local/share/icons/hicolor/128x128/apps/typocraft.png`
+
+L'entrée `.desktop` propose Typocraft dans « Ouvrir avec » pour les fichiers Markdown, sans changer l'application par défaut.
+
+La commande rend la main au terminal et la sortie de l'application va dans `~/.cache/typocraft/typocraft.log`. `TYPOCRAFT_FOREGROUND=1` la garde au premier plan.
 
 ## 特性
 
@@ -56,13 +71,10 @@ multi-megabyte documents open instantly — and your Markdown is written back by
 **界面**
 
 - **极简模式**：只留 46px 顶栏和多标签，专注写作
-- **详细模式**：+ 上下文栏（路径/字数/行号/保存时间）、左侧大纲、左侧笔记库、右侧阅读排版停靠、底部
-  「文档信息 | 性能信息」状态栏；两种模式共用同一套正文排版，切换不跳
+- **详细模式**：+ 上下文栏（路径/字数/行号/保存时间）、左侧大纲、左侧笔记库、右侧阅读排版停靠、底部「文档信息 | 性能信息」状态栏；两种模式共用同一套正文排版，切换不跳
 - 多标签：活动标签关闭、未保存圆点、`+` 新建、标签多了横向滚动
 - `Ctrl+Shift+M` 切模式，`Ctrl+E` 切源码，`Esc` 关面板
-- **原生菜单栏**：Windows 为文件 / 编辑 / 段落 / 视图 / 同步与历史 / 系统；macOS 额外有应用菜单（关于/服务/隐藏/退出）与窗口菜单；条目与「更多」菜单共用同一套命令分发。
-  编辑类（撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选 / 查找）和段落命令**刻意不注册加速键**，
-  免得把输入框里的 `Ctrl+Z/C/V/A/F` 抢走
+- **原生菜单栏**：Windows 为文件 / 编辑 / 段落 / 视图 / 同步与历史 / 系统；macOS 额外有应用菜单（关于/服务/隐藏/退出）与窗口菜单；条目与「更多」菜单共用同一套命令分发。编辑类（撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选 / 查找）和段落命令**刻意不注册加速键**，免得把输入框里的 `Ctrl+Z/C/V/A/F` 抢走
 - 更多菜单按「文件 / 编辑 / 视图 / 同步与历史 / 系统」分组，避免把低频项混成一条长列表
 - `Ctrl/Cmd+K` 打开可搜索命令面板：应用设置（可直达分区）、阅读设置、同步、历史、回收站、标签切换、最近打开和当前文档标题跳转都能直接搜到
 - 键盘焦点使用统一 `:focus-visible` 样式；应用设置支持 Esc 保存退出和“有未保存更改”提示
@@ -129,13 +141,11 @@ npm run build                                           # 前端类型检查 + �
 npm test                                                # 虚拟滚动对账测试
 ```
 
-应用还带真窗口自检：启动后打开 `?selftest=1`（编辑 / IME / caret / 导出等 18 项断言）
-与 `?verify=1`（滚动、滚动中输入、定位）。
+应用还带真窗口自检：启动后打开 `?selftest=1`（编辑 / IME / caret / 导出等 18 项断言）与 `?verify=1`（滚动、滚动中输入、定位）。
 
 ### Windows 构建提示
 
-如果编译卡在「应用程序控制策略已阻止此文件 (os error 4551)」，通常是 **Smart App Control**
-拦截了未签名的 rustc 产物：
+如果编译卡在「应用程序控制策略已阻止此文件 (os error 4551)」，通常是 **Smart App Control** 拦截了未签名的 rustc 产物：
 
 1. 管理员 PowerShell 给构建目录加排除项：`Add-MpExclusion -Path 'src-tauri\target'`
 2. 或在「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制」中关闭
@@ -154,14 +164,12 @@ scripts/            本地打包辅助脚本
 
 ## 项目状态
 
-已实现并验收：虚拟化、源码为准编辑、IME、语法高亮、KaTeX / Mermaid、图片、S3、
-大纲、搜索替换、自动保存、段落命令与右键菜单、双模式界面、多标签、直接 PDF。
+已实现并验收：虚拟化、源码为准编辑、IME、语法高亮、KaTeX / Mermaid、图片、S3、大纲、搜索替换、自动保存、段落命令与右键菜单、双模式界面、多标签、直接 PDF。
 
 当前已知限制：
 
 - macOS / Linux 安装包由 GitHub Actions 构建，本机未直接验证
-- 原生菜单栏的 Windows 菜单已确认挂在窗口上并有 6 个顶级菜单；macOS 应用菜单/窗口菜单未在 macOS 实机验证（本机无 macOS 运行环境，交叉编译缺 cc 工具链），菜单项点击行为尚未逐项点过；视图缩放、全屏只在 Windows 实测；
-  剪切 / 粘贴依赖系统合成的 `Ctrl+X` / `Ctrl+V`，焦点不在编辑区时可能无反应
+- 原生菜单栏的 Windows 菜单已确认挂在窗口上并有 6 个顶级菜单；macOS 应用菜单/窗口菜单未在 macOS 实机验证（本机无 macOS 运行环境，交叉编译缺 cc 工具链），菜单项点击行为尚未逐项点过；视图缩放、全屏只在 Windows 实测；剪切 / 粘贴依赖系统合成的 `Ctrl+X` / `Ctrl+V`，焦点不在编辑区时可能无反应
 - 直接落盘 PDF 仅 Windows（WebView2）
 - 三平台真实输入法的人工验证未做（自动项全过）
 - PNG 导出对超长文档可能触及浏览器画布上限
