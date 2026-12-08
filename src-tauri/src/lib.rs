@@ -952,6 +952,15 @@ pub fn run() {
         }
     }
 
+    // Identifiant suffixé par le profil : nom D-Bus de single-instance et données
+    // de la webview en dérivent, une instance de test reste donc à part.
+    let mut ctx = tauri::generate_context!();
+    if let Some(profile) = app::settings::profile() {
+        let identifier = &mut ctx.config_mut().identifier;
+        identifier.push('.');
+        identifier.push_str(profile);
+    }
+
     let app = tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -1066,7 +1075,7 @@ pub fn run() {
                 let _ = window.emit("close-requested", ());
             }
         })
-        .build(tauri::generate_context!())
+        .build(ctx)
         .expect("échec du démarrage de l’application Tauri");
 
     app.run(|app_handle, event| {

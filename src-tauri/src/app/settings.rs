@@ -3,6 +3,7 @@
 //! 读不到 / 读坏了都不许崩——一律回退默认值（老版本的配置文件缺字段也能读）。
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::atomic::atomic_write;
 use super::secrets;
@@ -114,19 +115,53 @@ pub struct SyncConfig {
     pub has_secret: bool,
 }
 
+/// Profil d'instance (`TYPOCRAFT_PROFILE`), qui isole une instance de test de
+/// l'instance installée. Lu une seule fois ; `dev` d'office en debug.
+pub fn profile() -> Option<&'static str> {
+    static PROFILE: OnceLock<Option<String>> = OnceLock::new();
+    PROFILE
+        .get_or_init(|| {
+            let raw = std::env::var_os("TYPOCRAFT_PROFILE").map(|v| v.to_string_lossy().into_owned());
+            if let Some(v) = raw.as_deref().filter(|v| !is_valid_profile(v)) {
+                eprintln!("TYPOCRAFT_PROFILE ignoré, attendu [a-z0-9-]{{1,32}} : {v:?}");
+            }
+            resolve_profile(raw.as_deref(), cfg!(debug_assertions))
+        })
+        .as_deref()
+}
+
+fn is_valid_profile(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Valeur absente ou invalide : le profil par défaut du build.
+fn resolve_profile(raw: Option<&str>, debug: bool) -> Option<String> {
+    raw.filter(|v| is_valid_profile(v))
+        .or(debug.then_some("dev"))
+        .map(str::to_string)
+}
+
+fn config_dir_name(profile: Option<&str>) -> String {
+    let base = if cfg!(windows) { "MarkEditor" } else { "markeditor" };
+    match profile {
+        Some(p) => format!("{base}-{p}"),
+        None => base.to_string(),
+    }
+}
+
 /// 设置文件的存放位置（Windows: %APPDATA%/MarkEditor/settings.json；
 /// 其他平台用 $HOME/.config/markeditor/settings.json）。
 pub fn settings_path() -> PathBuf {
-    if cfg!(windows) {
-        match std::env::var_os("APPDATA").map(PathBuf::from) {
-            Some(base) => base.join("MarkEditor").join("settings.json"),
-            None => PathBuf::from("MarkEditor").join("settings.json"),
-        }
+    let dir = config_dir_name(profile());
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
-        match std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")) {
-            Some(base) => base.join("markeditor").join("settings.json"),
-            None => PathBuf::from("markeditor").join("settings.json"),
-        }
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
+    };
+    match base {
+        Some(base) => base.join(dir).join("settings.json"),
+        None => PathBuf::from(dir).join("settings.json"),
     }
 }
 
@@ -366,5 +401,30 @@ mod tests {
     #[test]
     fn 设置文件路径以settings_json结尾() {
         assert!(settings_path().ends_with("settings.json"));
+    }
+
+    #[test]
+    fn dossier_de_reglages_selon_le_profil() {
+        let base = if cfg!(windows) { "MarkEditor" } else { "markeditor" };
+        assert_eq!(config_dir_name(None), base);
+        assert_eq!(config_dir_name(Some("dev")), format!("{base}-dev"));
+    }
+
+    #[test]
+    fn profil_invalide_ignore() {
+        let long = "a".repeat(33);
+        for bad in ["", "Dev", "a b", "../x", "a.b", "é", long.as_str()] {
+            assert_eq!(resolve_profile(Some(bad), false), None, "{bad:?}");
+            // En debug, une faute de frappe ne doit pas retomber sur les vrais réglages.
+            assert_eq!(resolve_profile(Some(bad), true).as_deref(), Some("dev"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn profil_par_defaut_selon_le_build() {
+        assert_eq!(resolve_profile(None, false), None);
+        assert_eq!(resolve_profile(None, true).as_deref(), Some("dev"));
+        assert_eq!(resolve_profile(Some("test-2"), false).as_deref(), Some("test-2"));
+        assert_eq!(resolve_profile(Some("a"), true).as_deref(), Some("a"));
     }
 }
