@@ -384,7 +384,7 @@ impl S3Client {
         }
         Err(tr!(
             fr: "Le nombre d’objets distants dépasse la limite d’une synchronisation (100 000)",
-            en: "The number of remote objects exceeds the limit of one sync (100,000)",
+            en: "The number of remote objects exceeds the limit per sync (100,000)",
             es: "El número de objetos remotos supera el límite de una sincronización (100 000)"
         ))
     }

@@ -2,16 +2,11 @@
 // une heuristique (accent, guillemets français ou mot sans ambiguïté) : un texte
 // comme « Copier » lui échappe.
 //
-// Lancement : npm test, sans dépendance. `I18N_LISTE=1` affiche tous les
-// constats, fichiers en attente compris.
+// Lancement : npm test, sans dépendance. `I18N_LISTE=1` affiche les constats en
+// `fichier:ligne`.
 
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-
-/** Fichiers pas encore migrés. Chaque étape retire les siens. */
-const EN_ATTENTE = [
-  'src-tauri/src/doc/edit_fuzz.rs',
-]
 
 const SIGNE = /[À-ÖØ-öø-ÿŒœŸ’«»]/
 const MOTS = [
@@ -99,14 +94,18 @@ function scanTs(src) {
   return out
 }
 
-/** Chaînes d'un source Rust jusqu'à son premier `#[cfg(test)]`, sans les `{captures}`. */
+/** Chaînes d'un source Rust jusqu'à son module de tests, sans les `{captures}`. */
 function scanRust(src) {
   const out = []
   let i = 0
   const push = (from, to) =>
     out.push({ text: src.slice(from, to).replace(/\{[A-Za-z_]\w*(:[^{}]*)?\}/g, ''), from, to })
   const word = /[\p{L}\p{N}_]+/uy
-  while (i < src.length && !src.startsWith('#[cfg(test)]', i)) {
+  // Un `#[cfg(test)]` sur un champ, un bloc ou un `mod x;` n'arrête pas la lecture.
+  const tests = /#\[cfg\(test\)\]\s*mod \w+\s*\{/y
+  while (i < src.length) {
+    tests.lastIndex = i
+    if (tests.test(src)) break
     word.lastIndex = i
     const w = word.exec(src)
     const raw = /(#*)"/y
@@ -185,9 +184,10 @@ assert.deepEqual(
   ['é ', 'à', 'ù', ' è'],
 )
 assert.deepEqual(
-  textes('a.rs', "/* /* é */ é */ f::<'a>('\"', r#\"é \"x\"\"#, \"{dossier}\", \"à\") // é\n#[cfg(test)]\n\"é\""),
+  textes('a.rs', "/* /* é */ é */ f::<'a>('\"', r#\"é \"x\"\"#, \"{dossier}\", \"à\") // é\n#[cfg(test)]\nmod tests {\"é\"}"),
   ['é "x"', 'à'],
 )
+assert.deepEqual(textes('a.rs', '#[cfg(test)]\nmod fuzz;\n#[cfg(test)]\nuse a::b;\n"é"'), ['é'])
 assert.deepEqual(textes('a.rs', 'tr!(fr: "é", en: "e",\nes: "é")\neprintln!("é");'), [])
 assert.deepEqual(
   textes('a.html', '<!-- é --><p title="é" aria-label="à" data-i18n-title="k">ù</p>'),
@@ -201,16 +201,19 @@ const sources = (dir, ext) =>
     .map((f) => `${dir}${f}`)
     .sort()
 
-const constats = ['web/index.html', ...sources('web/src/', '.ts'), ...sources('src-tauri/src/', '.rs')].flatMap(
-  (file) => findings(file, readFileSync(new URL(file, root), 'utf8')).map((f) => ({ file, ...f })),
+const read = (file) => readFileSync(new URL(file, root), 'utf8')
+const rust = sources('src-tauri/src/', '.rs')
+// Un module déclaré `#[cfg(test)] mod x;` n'est compilé que pour les tests : pas lu.
+const testsSeuls = rust.flatMap((file) =>
+  [...read(file).matchAll(/#\[cfg\(test\)\]\s*mod (\w+);/g)].map((m) => file.replace(/[^/]*$/, `${m[1]}.rs`)),
 )
+
+const constats = ['web/index.html', ...sources('web/src/', '.ts'), ...rust]
+  .filter((file) => !testsSeuls.includes(file))
+  .flatMap((file) => findings(file, read(file)).map((f) => ({ file, ...f })))
 const format = ({ file, line, text }) => `${file}:${line}: ${text.trim().replace(/\s+/g, ' ')}`
 
 if (process.env.I18N_LISTE === '1') for (const c of constats) console.log(format(c))
-assert.deepEqual(
-  constats.filter((c) => !EN_ATTENTE.includes(c.file)).map(format),
-  [],
-  'littéraux d’interface hors catalogue',
-)
+assert.deepEqual(constats.map(format), [], 'littéraux d’interface hors catalogue')
 
 console.log('i18n-literals: ok')

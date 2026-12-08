@@ -263,7 +263,7 @@ async fn sync_document(
         return Err(tr!(
             fr: "Enregistrez ce document avant de le synchroniser",
             en: "Save this document before syncing it",
-            es: "Guardar este documento antes de sincronizarlo",
+            es: "Hay que guardar este documento antes de sincronizarlo",
         ));
     }
     let cfg = app::settings::load_settings().sync;

@@ -270,7 +270,7 @@ export async function runDiagramSelfTest(): Promise<string> {
     root.remove()
     check(
       'timeline : écart entre les lignes', // i18n: diagnostic
-      'au moins 0,9 hauteur de glyphe',
+      'au moins 0,9 hauteur de glyphe', // i18n: diagnostic
       gaps.map((g) => g.toFixed(2)).join(' ') || 'aucune ligne', // i18n: diagnostic
       gaps.length > 0 && gaps.every((g) => g >= 0.9),
     )
