@@ -3661,6 +3661,8 @@ async function copyHtml(): Promise<void> {
  * 光标映射全都自动生效，不需要另建历史机制。
  */
 async function runBlockCommand(cmd: BlockCommand) {
+  // Pendant un rechargement, l'index du bloc visé n'est plus fiable.
+  if (reloading > 0) return
   if (srcModeOn) {
     renderStats('Les commandes de paragraphe ne sont pas disponibles en mode source')
     return
