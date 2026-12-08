@@ -8,14 +8,24 @@ const ACCOUNT: &str = "s3-sync-secret";
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("Impossible d’ouvrir le trousseau système : {e}"))
+    keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| {
+        crate::tr!(
+            fr: "Impossible d’ouvrir le trousseau système : {e}",
+            en: "Cannot open the system keychain: {e}",
+            es: "No se puede abrir el llavero del sistema: {e}"
+        )
+    })
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn set_secret(secret: &str) -> Result<(), String> {
-    entry()?
-        .set_password(secret)
-        .map_err(|e| format!("Échec de l’écriture dans le trousseau système : {e}"))
+    entry()?.set_password(secret).map_err(|e| {
+        crate::tr!(
+            fr: "Échec de l’écriture dans le trousseau système : {e}",
+            en: "Could not write to the system keychain: {e}",
+            es: "Error al escribir en el llavero del sistema: {e}"
+        )
+    })
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -23,7 +33,11 @@ pub fn get_secret() -> Result<Option<String>, String> {
     match entry()?.get_password() {
         Ok(s) => Ok(Some(s)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Échec de la lecture du trousseau système : {e}")),
+        Err(e) => Err(crate::tr!(
+            fr: "Échec de la lecture du trousseau système : {e}",
+            en: "Could not read the system keychain: {e}",
+            es: "Error al leer el llavero del sistema: {e}"
+        )),
     }
 }
 

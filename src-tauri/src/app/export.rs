@@ -3,6 +3,7 @@
 //! 导出件要能单独打开、能打印 → CSS 全内联；图片仍用文档里的相对路径
 //! （导出到文档旁边时才看得到图，这是有意的：自包含指的是样式，不含二进制）。
 
+use super::i18n::lang;
 use crate::doc::blocks::BlockIndex;
 use crate::doc::defs::DocDefs;
 use crate::doc::edit::Editor;
@@ -81,7 +82,10 @@ pub fn export_html(editor: &Editor, title: &str) -> String {
     }
 
     let mut html = String::with_capacity(body.len() + CSS.len() + 256);
-    html.push_str("<!DOCTYPE html>\n<html lang=\"fr\">\n<head>\n<meta charset=\"utf-8\">\n");
+    html.push_str(&format!(
+        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n",
+        lang().code()
+    ));
     html.push_str(&format!("<title>{}</title>\n", escape_html(title)));
     html.push_str("<style>\n");
     html.push_str(CSS);

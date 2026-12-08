@@ -14,6 +14,15 @@ use serde::{Deserialize, Serialize};
 use super::atomic::atomic_write;
 use super::files::canonical_key;
 use super::settings::settings_path;
+use crate::tr;
+
+fn no_dir_error() -> String {
+    tr!(
+        fr: "Dossier de notes introuvable",
+        en: "Notes folder not found",
+        es: "No se encuentra la carpeta de notas"
+    )
+}
 
 const MAX_NOTES: usize = 2000;
 const PREVIEW_BYTES: usize = 16 * 1024;
@@ -90,7 +99,13 @@ pub fn note_in_root(root: &str, path: &str) -> Result<String, String> {
     let root_key = canonical_key(root)?;
     let key = canonical_key(path)?;
     let file = Path::new(&key);
-    let outside = || "Ce fichier n’est pas dans le dossier de la bibliothèque".to_string();
+    let outside = || {
+        tr!(
+            fr: "Ce fichier n’est pas dans le dossier de la bibliothèque",
+            en: "This file is not in the notes library folder",
+            es: "Este archivo no está en la carpeta de la biblioteca de notas"
+        )
+    };
     let rel = file.strip_prefix(&root_key).map_err(|_| outside())?;
     let parts: Vec<_> = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect();
     let Some((name, dirs)) = parts.split_last() else {
@@ -101,7 +116,11 @@ pub fn note_in_root(root: &str, path: &str) -> Result<String, String> {
         return Err(outside());
     }
     if !is_note_ext(file) || !file.is_file() {
-        return Err("Ce chemin n’est pas une note Markdown".to_string());
+        return Err(tr!(
+            fr: "Ce chemin n’est pas une note Markdown",
+            en: "This path is not a Markdown note",
+            es: "Esta ruta no es una nota Markdown"
+        ));
     }
     Ok(key)
 }
@@ -121,7 +140,13 @@ fn load_meta() -> BTreeMap<String, NoteMeta> {
 fn save_meta(meta: &BTreeMap<String, NoteMeta>) -> Result<(), String> {
     let path = meta_path();
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Impossible d’écrire l’index des notes : {e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| {
+            tr!(
+                fr: "Impossible d’écrire l’index des notes : {e}",
+                en: "Cannot write the notes index: {e}",
+                es: "No se puede escribir el índice de notas: {e}"
+            )
+        })?;
     }
     let json = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
     atomic_write(&path, json.as_bytes())
@@ -138,7 +163,7 @@ pub fn list(root: &str) -> Result<Vec<NoteCard>, String> {
     let root_key = canonical_key(root)?;
     let root_path = PathBuf::from(&root_key);
     if !root_path.is_dir() {
-        return Err("Dossier de notes introuvable".to_string());
+        return Err(no_dir_error());
     }
     let meta = load_meta();
     let mut out = Vec::new();
@@ -161,7 +186,14 @@ fn walk(
             Ok(entries) => entries,
             // Un sous-dossier illisible ne fait pas échouer toute la liste.
             Err(_) if depth > 0 => continue,
-            Err(e) => return Err(format!("Impossible de lire {} : {e}", dir.display())),
+            Err(e) => {
+                return Err(tr!(
+                    fr: "Impossible de lire {} : {e}",
+                    en: "Cannot read {}: {e}",
+                    es: "No se puede leer {}: {e}";
+                    dir.display()
+                ))
+            }
         };
         for entry in entries.flatten() {
             seen += 1;
@@ -205,7 +237,7 @@ fn card(path: &Path, key: &str, meta: Option<&NoteMeta>) -> NoteCard {
     let file_name = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Sans titre".to_string());
+        .unwrap_or_else(|| tr!(fr: "Sans titre", en: "Untitled", es: "Sin título"));
     let (title, preview) = title_preview(&head, &file_name);
     let (tags, starred) = match meta {
         Some(m) => (normalize_tags(&m.tags), m.starred),
@@ -295,7 +327,11 @@ pub fn set_meta(root: &str, path: &str, tags: Vec<String>, starred: bool) -> Res
     let root_key = canonical_key(root)?;
     let key = canonical_key(path)?;
     if !under_root(&root_key, &key) {
-        return Err("Ce fichier n’est pas dans le dossier de notes".to_string());
+        return Err(tr!(
+            fr: "Ce fichier n’est pas dans le dossier de notes",
+            en: "This file is not in the notes folder",
+            es: "Este archivo no está en la carpeta de notas"
+        ));
     }
     let mut all = load_meta();
     let tags = normalize_tags(&tags);
@@ -319,13 +355,13 @@ pub fn create(root: &str) -> Result<String, String> {
     let root_key = canonical_key(root)?;
     let dir = PathBuf::from(&root_key);
     if !dir.is_dir() {
-        return Err("Dossier de notes introuvable".to_string());
+        return Err(no_dir_error());
     }
     for n in 0..100 {
         let name = if n == 0 {
-            "Sans titre.md".to_string()
+            tr!(fr: "Sans titre.md", en: "Untitled.md", es: "Sin título.md")
         } else {
-            format!("Sans titre-{n}.md")
+            tr!(fr: "Sans titre-{n}.md", en: "Untitled-{n}.md", es: "Sin título-{n}.md")
         };
         let path = dir.join(&name);
         if path.exists() {
@@ -334,7 +370,11 @@ pub fn create(root: &str) -> Result<String, String> {
         atomic_write(&path, b"")?;
         return canonical_key(path.to_str().unwrap_or(""));
     }
-    Err("Trop de fichiers « Sans titre » dans le dossier de notes".to_string())
+    Err(tr!(
+        fr: "Trop de fichiers « Sans titre » dans le dossier de notes",
+        en: "Too many “Untitled” files in the notes folder",
+        es: "Demasiados archivos «Sin título» en la carpeta de notas"
+    ))
 }
 
 #[cfg(test)]

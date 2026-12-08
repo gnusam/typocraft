@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::atomic::atomic_write;
+use super::atomic::{atomic_write, mkdir_error};
 use super::i18n::Lang;
 use super::secrets;
+use crate::tr;
 
 use serde::Serialize;
 use tauri::ipc::{IpcResponse, InvokeResponseBody};
@@ -246,8 +247,7 @@ pub fn save_settings(s: &Settings) -> Result<(), String> {
 pub(crate) fn save_settings_to(path: &Path, s: &Settings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("Impossible de créer le dossier {} : {e}", dir.display()))?;
+            std::fs::create_dir_all(dir).map_err(|e| mkdir_error(dir, e))?;
         }
     }
     let json = to_json(s)?;
@@ -297,8 +297,16 @@ impl Settings {
 fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
     match v.body() {
         Ok(InvokeResponseBody::Json(text)) => Ok(text),
-        Ok(InvokeResponseBody::Raw(_)) => Err("Échec de la sérialisation des réglages".to_string()),
-        Err(e) => Err(format!("Échec de la sérialisation des réglages : {e}")),
+        Ok(InvokeResponseBody::Raw(_)) => Err(tr!(
+            fr: "Échec de la sérialisation des réglages",
+            en: "Could not serialize the settings",
+            es: "Error al serializar los ajustes"
+        )),
+        Err(e) => Err(tr!(
+            fr: "Échec de la sérialisation des réglages : {e}",
+            en: "Could not serialize the settings: {e}",
+            es: "Error al serializar los ajustes: {e}"
+        )),
     }
 }
 
@@ -306,7 +314,13 @@ fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
 fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
     InvokeResponseBody::Json(text.to_string())
         .deserialize::<T>()
-        .map_err(|e| format!("Échec de la lecture des réglages : {e}"))
+        .map_err(|e| {
+            tr!(
+                fr: "Échec de la lecture des réglages : {e}",
+                en: "Could not read the settings: {e}",
+                es: "Error al leer los ajustes: {e}"
+            )
+        })
 }
 
 #[cfg(test)]

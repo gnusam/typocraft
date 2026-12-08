@@ -39,7 +39,9 @@ cat > "$apps/typocraft.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Typocraft
-Comment=Éditeur Markdown
+Comment=Markdown editor
+Comment[fr]=Éditeur Markdown
+Comment[es]=Editor de Markdown
 Exec=$bin %F
 Icon=typocraft
 Terminal=false

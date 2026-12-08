@@ -16,6 +16,31 @@ use serde::Serialize;
 use super::atomic::atomic_write;
 use crate::doc::blocks::BlockMeta;
 use crate::doc::edit::{EditOut, Editor};
+use crate::tr;
+
+fn read_error(path: &str, e: std::io::Error) -> String {
+    tr!(
+        fr: "Échec de la lecture de {path} : {e}",
+        en: "Could not read {path}: {e}",
+        es: "Error al leer {path}: {e}"
+    )
+}
+
+fn utf8_error(path: &str) -> String {
+    tr!(
+        fr: "{path} n’est pas en UTF-8 valide",
+        en: "{path} is not valid UTF-8",
+        es: "{path} no es UTF-8 válido"
+    )
+}
+
+fn path_error(detail: impl std::fmt::Display) -> String {
+    tr!(
+        fr: "Chemin invalide : {detail}",
+        en: "Invalid path: {detail}",
+        es: "Ruta no válida: {detail}"
+    )
+}
 
 /// 块类型编码搬到 `doc::blocks::kind` 了，这里转出一下保持调用点不变。
 pub use crate::doc::blocks::kind;
@@ -59,8 +84,8 @@ pub struct DocSession {
 impl DocSession {
     pub fn open(path: &str) -> Result<Self, String> {
         let path = canonical_key(path)?;
-        let bytes = std::fs::read(&path).map_err(|e| format!("Échec de la lecture de {path} : {e}"))?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{path} n’est pas en UTF-8 valide"))?;
+        let bytes = std::fs::read(&path).map_err(|e| read_error(&path, e))?;
+        let text = String::from_utf8(bytes.clone()).map_err(|_| utf8_error(&path))?;
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         Ok(Self {
             path,
@@ -83,7 +108,7 @@ impl DocSession {
     /// 文档标题（文件名；没存过盘就是"未命名"）。
     pub fn title(&self) -> String {
         if self.path.is_empty() {
-            return "Sans titre".to_string();
+            return tr!(fr: "Sans titre", en: "Untitled", es: "Sin título");
         }
         std::path::Path::new(&self.path)
             .file_name()
@@ -112,7 +137,11 @@ impl DocSession {
     /// 磁盘上的版本和打开时（或上次保存时）对不上，就拒绝覆盖。
     pub fn save(&mut self) -> Result<(), String> {
         if self.path.is_empty() {
-            return Err("Aucun chemin d’enregistrement".to_string());
+            return Err(tr!(
+                fr: "Aucun chemin d’enregistrement",
+                en: "No path to save to",
+                es: "No hay ninguna ruta donde guardar"
+            ));
         }
         self.ensure_disk_current()?;
         let bytes = self.editor.doc.text().as_bytes();
@@ -178,7 +207,7 @@ impl DocSession {
     /// des modifications locales font refuser (`local-changes`). `None` : texte identique.
     pub fn reload(&mut self, force: bool) -> Result<Option<EditOut>, String> {
         let (bytes, mtime) = self.read_disk()?;
-        let new = std::str::from_utf8(&bytes).map_err(|_| format!("{} n’est pas en UTF-8 valide", self.path))?;
+        let new = std::str::from_utf8(&bytes).map_err(|_| utf8_error(&self.path))?;
         if !force && !self.is_clean() {
             return Err("local-changes".to_string());
         }
@@ -204,7 +233,7 @@ impl DocSession {
     /// La mtime est lue avant le contenu : une écriture entre les deux sera revue.
     fn read_disk(&self) -> Result<(Vec<u8>, Option<SystemTime>), String> {
         let mtime = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
-        let bytes = std::fs::read(&self.path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
+        let bytes = std::fs::read(&self.path).map_err(|e| read_error(&self.path, e))?;
         Ok((bytes, mtime))
     }
 
@@ -215,18 +244,27 @@ impl DocSession {
             return Ok(());
         };
         if !path.exists() {
-            return Err("Le fichier n’existe plus sur le disque, rien n’a été écrasé. Utilisez Enregistrer sous.".to_string());
+            return Err(tr!(
+                fr: "Le fichier n’existe plus sur le disque, rien n’a été écrasé. Utilisez Enregistrer sous.",
+                en: "The file no longer exists on disk, nothing was overwritten. Use Save as.",
+                es: "El archivo ya no existe en el disco, no se ha sobrescrito nada. Usar Guardar como."
+            ));
         }
-        let meta = std::fs::metadata(path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
+        let meta = std::fs::metadata(path).map_err(|e| read_error(&self.path, e))?;
         let mtime = meta.modified().ok();
         if stamp.mtime == mtime && stamp.len == meta.len() {
             return Ok(());
         }
-        let disk = std::fs::read(path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
+        let disk = std::fs::read(path).map_err(|e| read_error(&self.path, e))?;
         if stamp.matches(&disk) {
             return Ok(());
         }
-        Err("disk-changed: Le fichier a été modifié par un autre programme, rien n’a été écrasé. Utilisez Enregistrer sous.".to_string())
+        // Le préfixe `disk-changed:` est lu par le front : il ne se traduit pas.
+        Err(tr!(
+            fr: "disk-changed: Le fichier a été modifié par un autre programme, rien n’a été écrasé. Utilisez Enregistrer sous.",
+            en: "disk-changed: The file was changed by another program, nothing was overwritten. Use Save as.",
+            es: "disk-changed: Otro programa ha modificado el archivo, no se ha sobrescrito nada. Usar Guardar como."
+        ))
     }
 }
 
@@ -269,16 +307,16 @@ fn diff_span(old: &str, new: &str) -> (usize, usize, usize) {
 pub fn canonical_key(path: &str) -> Result<String, String> {
     let path = Path::new(path);
     let resolved = if path.exists() {
-        std::fs::canonicalize(path).map_err(|e| format!("Chemin invalide : {e}"))?
+        std::fs::canonicalize(path).map_err(path_error)?
     } else {
         let name = path
             .file_name()
-            .ok_or_else(|| format!("Chemin invalide : {}", path.display()))?;
+            .ok_or_else(|| path_error(path.display()))?;
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let parent = std::fs::canonicalize(parent).map_err(|e| format!("Chemin invalide : {e}"))?;
+        let parent = std::fs::canonicalize(parent).map_err(path_error)?;
         parent.join(name)
     };
     Ok(strip_verbatim(&resolved))

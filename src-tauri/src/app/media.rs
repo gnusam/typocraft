@@ -9,6 +9,17 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::atomic::{mkdir_error, write_error};
+use crate::tr;
+
+fn outside_error() -> String {
+    tr!(
+        fr: "L’image n’est pas dans le dossier du document",
+        en: "The image is not in the document folder",
+        es: "La imagen no está en la carpeta del documento"
+    )
+}
+
 /// 允许的图片扩展名白名单——**不信任前端传进来的扩展名**。
 const EXT_WHITELIST: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 
@@ -35,10 +46,18 @@ pub fn save_image_near(
 ) -> Result<SavedImage, String> {
     let ext = ext.trim().to_ascii_lowercase();
     if !EXT_WHITELIST.contains(&ext.as_str()) {
-        return Err(format!("Format d’image non pris en charge : {ext}"));
+        return Err(tr!(
+            fr: "Format d’image non pris en charge : {ext}",
+            en: "Unsupported image format: {ext}",
+            es: "Formato de imagen no admitido: {ext}"
+        ));
     }
     if doc_path.trim().is_empty() {
-        return Err("Enregistrez d’abord le document (Ctrl+S) avant d’insérer une image".to_string());
+        return Err(tr!(
+            fr: "Enregistrez d’abord le document (Ctrl+S) avant d’insérer une image",
+            en: "Save the document first (Ctrl+S) before inserting an image",
+            es: "Guardar primero el documento (Ctrl+S) antes de insertar una imagen"
+        ));
     }
 
     let doc = Path::new(doc_path);
@@ -48,7 +67,12 @@ pub fn save_image_near(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if !doc_dir.is_dir() {
-        return Err(format!("Dossier du document introuvable : {}", doc_dir.display()));
+        return Err(tr!(
+            fr: "Dossier du document introuvable : {}",
+            en: "Document folder not found: {}",
+            es: "No se encuentra la carpeta del documento: {}";
+            doc_dir.display()
+        ));
     }
 
     // 子目录名（相对文档目录，写进 markdown 时用正斜杠）
@@ -56,18 +80,30 @@ pub fn save_image_near(
         let stem = doc
             .file_stem()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| format!("Chemin du document invalide : {doc_path}"))?;
+            .ok_or_else(|| {
+                tr!(
+                    fr: "Chemin du document invalide : {doc_path}",
+                    en: "Invalid document path: {doc_path}",
+                    es: "Ruta del documento no válida: {doc_path}"
+                )
+            })?;
         format!("{stem}.assets")
     } else {
         check_subdir(folder)?
     };
 
     let dir = doc_dir.join(&rel_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier {} : {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| mkdir_error(&dir, e))?;
 
     let (name, path) = write_new(&dir, &ext, bytes)?;
-    let abs =
-        std::path::absolute(&path).map_err(|e| format!("Impossible d’obtenir le chemin absolu de {} : {e}", path.display()))?;
+    let abs = std::path::absolute(&path).map_err(|e| {
+        tr!(
+            fr: "Impossible d’obtenir le chemin absolu de {} : {e}",
+            en: "Cannot get the absolute path of {}: {e}",
+            es: "No se puede obtener la ruta absoluta de {}: {e}";
+            path.display()
+        )
+    })?;
 
     Ok(SavedImage {
         abs_path: abs.to_string_lossy().into_owned(),
@@ -80,16 +116,30 @@ pub fn save_image_near(
 /// 不走 asset 协议：那个范围一旦放开就收不回来，后面打开的笔记还能用它读之前的目录。
 pub fn read_image_in_doc(doc_path: &str, src: &str) -> Result<Vec<u8>, String> {
     let path = image_path_in_doc(doc_path, src)?;
-    std::fs::read(&path).map_err(|e| format!("Échec de la lecture de l’image : {e}"))
+    std::fs::read(&path).map_err(|e| {
+        tr!(
+            fr: "Échec de la lecture de l’image : {e}",
+            en: "Could not read the image: {e}",
+            es: "Error al leer la imagen: {e}"
+        )
+    })
 }
 
 fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
     if doc_path.trim().is_empty() {
-        return Err("Enregistrez d’abord le document pour afficher les images locales".to_string());
+        return Err(tr!(
+            fr: "Enregistrez d’abord le document pour afficher les images locales",
+            en: "Save the document first to display local images",
+            es: "Guardar primero el documento para mostrar las imágenes locales"
+        ));
     }
     let src = src.trim();
     if src.is_empty() || src.contains('\0') {
-        return Err("Chemin d’image invalide".to_string());
+        return Err(tr!(
+            fr: "Chemin d’image invalide",
+            en: "Invalid image path",
+            es: "Ruta de imagen no válida"
+        ));
     }
     let lower = src.to_ascii_lowercase();
     if lower.starts_with("http:")
@@ -99,21 +149,31 @@ fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
         || lower.starts_with("asset:")
         || lower.starts_with("//")
     {
-        return Err("Cette image n’est pas dans le dossier du document".to_string());
+        return Err(tr!(
+            fr: "Cette image n’est pas dans le dossier du document",
+            en: "This image is not in the document folder",
+            es: "Esta imagen no está en la carpeta del documento"
+        ));
     }
     let doc_dir = Path::new(doc_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let doc_dir = std::fs::canonicalize(doc_dir).map_err(|e| format!("Dossier du document invalide : {e}"))?;
+    let doc_dir = std::fs::canonicalize(doc_dir).map_err(|e| {
+        tr!(
+            fr: "Dossier du document invalide : {e}",
+            en: "Invalid document folder: {e}",
+            es: "Carpeta del documento no válida: {e}"
+        )
+    })?;
     let joined = if Path::new(src).is_absolute() {
         PathBuf::from(src)
     } else {
         doc_dir.join(src)
     };
-    let real = std::fs::canonicalize(&joined).map_err(|_| "L’image n’est pas dans le dossier du document".to_string())?;
+    let real = std::fs::canonicalize(&joined).map_err(|_| outside_error())?;
     if !contained(&doc_dir, &real) {
-        return Err("L’image n’est pas dans le dossier du document".to_string());
+        return Err(outside_error());
     }
     Ok(real)
 }
@@ -145,14 +205,28 @@ fn check_subdir(folder: &str) -> Result<String, String> {
         match c {
             Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
             Component::CurDir => {}
-            Component::ParentDir => return Err(format!("Le dossier d’images ne peut pas sortir du dossier du document : {folder}")),
+            Component::ParentDir => {
+                return Err(tr!(
+                    fr: "Le dossier d’images ne peut pas sortir du dossier du document : {folder}",
+                    en: "The image folder cannot be outside the document folder: {folder}",
+                    es: "La carpeta de imágenes no puede salir de la carpeta del documento: {folder}"
+                ))
+            }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("Le dossier d’images doit être un chemin relatif : {folder}"))
+                return Err(tr!(
+                    fr: "Le dossier d’images doit être un chemin relatif : {folder}",
+                    en: "The image folder must be a relative path: {folder}",
+                    es: "La carpeta de imágenes debe ser una ruta relativa: {folder}"
+                ))
             }
         }
     }
     if parts.is_empty() {
-        return Err(format!("Dossier d’images invalide : {folder}"));
+        return Err(tr!(
+            fr: "Dossier d’images invalide : {folder}",
+            en: "Invalid image folder: {folder}",
+            es: "Carpeta de imágenes no válida: {folder}"
+        ));
     }
     Ok(parts.join("/"))
 }
@@ -179,16 +253,19 @@ fn write_new(dir: &Path, ext: &str, bytes: &[u8]) -> Result<(String, PathBuf), S
             .open(&path)
         {
             Ok(mut f) => {
-                f.write_all(bytes)
-                    .map_err(|e| format!("Échec de l’écriture de {} : {e}", path.display()))?;
+                f.write_all(bytes).map_err(|e| write_error(&path, e))?;
                 return Ok((name, path));
             }
             // 同名了 → 换名重试
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Échec de l’écriture de {} : {e}", path.display())),
+            Err(e) => return Err(write_error(&path, e)),
         }
     }
-    Err("Échec de l’écriture de l’image : trop de conflits de noms".to_string())
+    Err(tr!(
+        fr: "Échec de l’écriture de l’image : trop de conflits de noms",
+        en: "Could not write the image: too many name conflicts",
+        es: "Error al escribir la imagen: demasiados conflictos de nombres"
+    ))
 }
 
 /// 8 位十六进制随机后缀：没有 rand 依赖，借 `RandomState` 的随机种子 + 时间戳凑。

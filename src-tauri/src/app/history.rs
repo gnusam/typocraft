@@ -12,8 +12,25 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::atomic::atomic_write;
+use crate::tr;
 
 const MAX_VERSIONS: usize = 100;
+
+fn dir_error(e: std::io::Error) -> String {
+    tr!(
+        fr: "Impossible de créer le dossier des versions : {e}",
+        en: "Cannot create the versions folder: {e}",
+        es: "No se puede crear la carpeta de versiones: {e}"
+    )
+}
+
+fn id_error() -> String {
+    tr!(
+        fr: "Identifiant de version invalide",
+        en: "Invalid version ID",
+        es: "Identificador de versión no válido"
+    )
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct VersionEntry {
@@ -84,7 +101,7 @@ fn load_index(dir: &Path, path: &str) -> Index {
 }
 
 fn save_index(dir: &Path, idx: &Index) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("Impossible de créer le dossier des versions : {e}"))?;
+    fs::create_dir_all(dir).map_err(dir_error)?;
     let text = serde_json::to_string_pretty(idx).map_err(|e| e.to_string())?;
     atomic_write(&dir.join("index.json"), text.as_bytes())
 }
@@ -145,7 +162,7 @@ fn snapshot_in_with(
     days: u32,
 ) -> Result<HistoryVersion, String> {
     let dir = doc_dir(root, path);
-    fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier des versions : {e}"))?;
+    fs::create_dir_all(&dir).map_err(dir_error)?;
     let mut idx = load_index(&dir, path);
     let hash = sha256_hex(bytes);
     idx.versions.sort_by(|a, b| b.ts.cmp(&a.ts));
@@ -207,15 +224,21 @@ pub fn list(path: &str) -> Result<Vec<HistoryVersion>, String> {
 
 pub fn read(path: &str, id: &str) -> Result<String, String> {
     if !safe_id(id) {
-        return Err("Identifiant de version invalide".to_string());
+        return Err(id_error());
     }
     let dir = doc_dir(&history_root(), path);
-    fs::read_to_string(version_file(&dir, id)).map_err(|e| format!("Échec de la lecture de la version : {e}"))
+    fs::read_to_string(version_file(&dir, id)).map_err(|e| {
+        tr!(
+            fr: "Échec de la lecture de la version : {e}",
+            en: "Could not read the version: {e}",
+            es: "Error al leer la versión: {e}"
+        )
+    })
 }
 
 pub fn delete(path: &str, id: &str) -> Result<(), String> {
     if !safe_id(id) {
-        return Err("Identifiant de version invalide".to_string());
+        return Err(id_error());
     }
     let root = history_root();
     let dir = doc_dir(&root, path);
@@ -227,7 +250,13 @@ pub fn delete(path: &str, id: &str) -> Result<(), String> {
 
 /// 手动给当前文件留一版（不要求文件正在编辑器里打开）。
 pub fn capture_manual(path: &str) -> Result<HistoryVersion, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Échec de la lecture du fichier : {e}"))?;
+    let bytes = fs::read(path).map_err(|e| {
+        tr!(
+            fr: "Échec de la lecture du fichier : {e}",
+            en: "Could not read the file: {e}",
+            es: "Error al leer el archivo: {e}"
+        )
+    })?;
     snapshot(path, &bytes, "manual")
 }
 

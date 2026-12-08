@@ -4,13 +4,33 @@
 use std::io::Write;
 use std::path::Path;
 
+use crate::tr;
+
+pub(crate) fn mkdir_error(dir: &Path, e: std::io::Error) -> String {
+    tr!(
+        fr: "Impossible de créer le dossier {} : {e}",
+        en: "Cannot create the folder {}: {e}",
+        es: "No se puede crear la carpeta {}: {e}";
+        dir.display()
+    )
+}
+
+pub(crate) fn write_error(path: &Path, e: std::io::Error) -> String {
+    tr!(
+        fr: "Échec de l’écriture de {} : {e}",
+        en: "Could not write {}: {e}",
+        es: "Error al escribir {}: {e}";
+        path.display()
+    )
+}
+
 /// 把 `bytes` 写到 `path`。写一半失败时，`path` 要么还是旧内容，要么已经是完整的新内容。
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| format!("Impossible de créer le dossier {} : {e}", parent.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| mkdir_error(parent, e))?;
 
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(format!(".{}.tmp", std::process::id()));
@@ -32,11 +52,11 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })();
     if let Err(e) = write_tmp {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("Échec de l’écriture de {} : {e}", tmp.display()));
+        return Err(write_error(&tmp, e));
     }
     if let Err(e) = replace_file(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("Échec de l’écriture de {} : {e}", path.display()));
+        return Err(write_error(path, e));
     }
     Ok(())
 }

@@ -10,6 +10,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use super::atomic::atomic_write;
+use crate::tr;
+
+fn id_error() -> String {
+    tr!(
+        fr: "Identifiant d’élément de corbeille invalide",
+        en: "Invalid trash item ID",
+        es: "Identificador de elemento de la papelera no válido"
+    )
+}
+
+fn missing_error() -> String {
+    tr!(
+        fr: "Élément introuvable dans la corbeille",
+        en: "Item not found in the trash",
+        es: "No se encuentra el elemento en la papelera"
+    )
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TrashEntry {
@@ -55,23 +72,51 @@ fn read_entry(dir: &Path) -> Option<TrashEntry> {
 pub fn trash_path(path: &str) -> Result<TrashEntry, String> {
     let src = Path::new(path)
         .canonicalize()
-        .map_err(|e| format!("Fichier introuvable : {e}"))?;
+        .map_err(|e| {
+            tr!(
+                fr: "Fichier introuvable : {e}",
+                en: "File not found: {e}",
+                es: "No se encuentra el archivo: {e}"
+            )
+        })?;
     if !src.is_file() {
-        return Err("Seul un fichier ordinaire peut aller à la corbeille".to_string());
+        return Err(tr!(
+            fr: "Seul un fichier ordinaire peut aller à la corbeille",
+            en: "Only a regular file can be moved to the trash",
+            es: "Solo se puede mover a la papelera un archivo normal"
+        ));
     }
     let size = fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
     let now = now_ms();
     let name = src
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Sans titre".to_string());
+        .unwrap_or_else(|| tr!(fr: "Sans titre", en: "Untitled", es: "Sin título"));
     let id = format!("{now}-{}", sanitize(&name));
     let dir = entry_dir(&id);
-    fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier de la corbeille : {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| {
+        tr!(
+            fr: "Impossible de créer le dossier de la corbeille : {e}",
+            en: "Cannot create the trash folder: {e}",
+            es: "No se puede crear la carpeta de la papelera: {e}"
+        )
+    })?;
     let dest = dir.join("content");
     if fs::rename(&src, &dest).is_err() {
-        fs::copy(&src, &dest).map_err(|e| format!("Échec de la mise à la corbeille : {e}"))?;
-        fs::remove_file(&src).map_err(|e| format!("Impossible de supprimer le fichier d’origine : {e}"))?;
+        fs::copy(&src, &dest).map_err(|e| {
+            tr!(
+                fr: "Échec de la mise à la corbeille : {e}",
+                en: "Could not move to the trash: {e}",
+                es: "Error al mover a la papelera: {e}"
+            )
+        })?;
+        fs::remove_file(&src).map_err(|e| {
+            tr!(
+                fr: "Impossible de supprimer le fichier d’origine : {e}",
+                en: "Cannot delete the original file: {e}",
+                es: "No se puede eliminar el archivo original: {e}"
+            )
+        })?;
     }
     let original = src.to_string_lossy();
     let original = original.strip_prefix(r"\\?\").unwrap_or(&original).to_string();
@@ -121,13 +166,17 @@ pub fn list() -> Vec<TrashEntry> {
 
 pub fn restore(id: &str) -> Result<String, String> {
     if !safe_id(id) {
-        return Err("Identifiant d’élément de corbeille invalide".to_string());
+        return Err(id_error());
     }
     let dir = entry_dir(id);
-    let entry = read_entry(&dir).ok_or_else(|| "Élément introuvable dans la corbeille".to_string())?;
+    let entry = read_entry(&dir).ok_or_else(missing_error)?;
     let src = dir.join("content");
     if !src.exists() {
-        return Err("Le contenu de cet élément de la corbeille est perdu".to_string());
+        return Err(tr!(
+            fr: "Le contenu de cet élément de la corbeille est perdu",
+            en: "The content of this trash item is lost",
+            es: "Se ha perdido el contenido de este elemento de la papelera"
+        ));
     }
     let mut dest = PathBuf::from(&entry.original_path);
     if dest.exists() {
@@ -141,13 +190,29 @@ pub fn restore(id: &str) -> Result<String, String> {
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        dest = parent.join(format!("{stem} (restauré {stamp}){ext}"));
+        dest = parent.join(tr!(
+            fr: "{stem} (restauré {stamp}){ext}",
+            en: "{stem} (restored {stamp}){ext}",
+            es: "{stem} (restaurado {stamp}){ext}"
+        ));
     }
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            tr!(
+                fr: "Impossible de créer le dossier : {e}",
+                en: "Cannot create the folder: {e}",
+                es: "No se puede crear la carpeta: {e}"
+            )
+        })?;
     }
     if fs::rename(&src, &dest).is_err() {
-        fs::copy(&src, &dest).map_err(|e| format!("Échec de la restauration : {e}"))?;
+        fs::copy(&src, &dest).map_err(|e| {
+            tr!(
+                fr: "Échec de la restauration : {e}",
+                en: "Restore failed: {e}",
+                es: "Error al restaurar: {e}"
+            )
+        })?;
         let _ = fs::remove_file(&src);
     }
     let _ = fs::remove_dir_all(&dir);
@@ -156,13 +221,19 @@ pub fn restore(id: &str) -> Result<String, String> {
 
 pub fn purge(id: &str) -> Result<(), String> {
     if !safe_id(id) {
-        return Err("Identifiant d’élément de corbeille invalide".to_string());
+        return Err(id_error());
     }
     let dir = entry_dir(id);
     if !dir.exists() {
-        return Err("Élément introuvable dans la corbeille".to_string());
+        return Err(missing_error());
     }
-    fs::remove_dir_all(dir).map_err(|e| format!("Échec de la suppression définitive : {e}"))
+    fs::remove_dir_all(dir).map_err(|e| {
+        tr!(
+            fr: "Échec de la suppression définitive : {e}",
+            en: "Permanent deletion failed: {e}",
+            es: "Error al eliminar definitivamente: {e}"
+        )
+    })
 }
 
 #[cfg(test)]
