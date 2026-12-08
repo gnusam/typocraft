@@ -22,6 +22,7 @@ import {
 } from './proxy'
 import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
+import { remapActive, remapCaret } from './reload'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
@@ -118,6 +119,15 @@ type SavedImage = {
   rel_path: string
 }
 
+/** `DiskChange` côté Rust : un onglet dont le fichier a changé ou disparu. */
+type DiskChange = {
+  tab: string
+  path: string
+  state: 'changed' | 'missing'
+  /** Le texte de l'onglet est encore celui du dernier alignement sur le disque. */
+  clean: boolean
+}
+
 /** 一个标签页（文档）。 */
 type Tab = {
   id: string
@@ -174,21 +184,25 @@ let activeNorm = ''
 /** 光标在**原始**源码里的偏移。 */
 let caretRaw = 0
 let lastKeyDown = 0
+/** Dernière frappe ou saisie (proxy ou mode source) ; `lastKeyDown`, lui, est remis à zéro à chaque saisie. */
+let lastTypedAt = 0
 /** 最近一次编辑的 promise（自检要 await 它）。 */
 let lastEdit: Promise<void> | null = null
 /** 每个标签一条队列：下一笔差分用上一笔已经确认的源码。 */
 const editTail = new Map<string, Promise<void>>()
+/** Éditions en attente ou en cours par onglet : le rechargement silencieux attend une file vide. */
+const editPending = new Map<string, number>()
 
 function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<void> {
   const prev = editTail.get(tab) ?? Promise.resolve()
+  editPending.set(tab, (editPending.get(tab) ?? 0) + 1)
+  const settle = () => {
+    const n = (editPending.get(tab) ?? 1) - 1
+    if (n > 0) editPending.set(tab, n)
+    else editPending.delete(tab)
+  }
   const run = prev.then(job, job)
-  editTail.set(
-    tab,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  )
+  editTail.set(tab, run.then(settle, settle))
   return run
 }
 /** 当前文档的路径（空 = 还没打开）。 */
@@ -408,6 +422,7 @@ const proxy = new Proxy(overlay, {
     const now = performance.now()
     const t0 = lastKeyDown > 0 && now - lastKeyDown < 200 ? lastKeyDown : now
     lastKeyDown = 0
+    lastTypedAt = now
     lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, whole, value, t0))
   },
   onKey: (e) => onKey(e),
@@ -563,6 +578,8 @@ async function main() {
   void listenClose()
   // 拖进来的 .md 文件（FA.6）
   void listenDragDrop()
+  // Fichiers modifiés par un autre programme : rechargés sans bruit s'ils n'ont pas de modification locale.
+  watchDisk()
   renderTabBar()
 
   const elements = elementsOf()
@@ -1179,6 +1196,236 @@ async function runAutosave() {
   if (saved > 0) renderStats(`Documents enregistrés automatiquement : ${saved}`)
 }
 
+// --- Fichiers modifiés par un autre programme ---------------------------
+
+/** Dernier message affiché par onglet ; oublié dès que Rust ne signale plus l'onglet. */
+const diskNotice = new Map<string, string>()
+/** Onglets dont un rechargement attend déjà dans la file d'éditions. */
+const reloadQueued = new Set<string>()
+let diskPolling = false
+
+/** Sondage de l'état disque toutes les 1,5 s et au retour du focus de la fenêtre. */
+function watchDisk() {
+  window.setInterval(() => void pollDisk(), 1500)
+  window.addEventListener('focus', () => void pollDisk())
+}
+
+/** Un seul message par onglet et par situation, pas un à chaque sondage. */
+function noticeOnce(t: Tab, key: string, text: string) {
+  if (diskNotice.get(t.id) === key) return
+  diskNotice.set(t.id, key)
+  renderStats(text)
+}
+
+/** Onglet courant au repos : ni frappe depuis une seconde, ni édition en file, ni composition. */
+function typingIdle(): boolean {
+  return performance.now() - lastTypedAt >= 1000 && !editPending.get(curId) && !proxy.ime.isComposing
+}
+
+async function pollDisk() {
+  if (diskPolling || closePrompt || proxy.ime.isComposing) return
+  if (document.querySelector('.modal-back')) return
+  diskPolling = true
+  try {
+    const changes = await invoke<DiskChange[]>('disk_changes')
+    const seen = new Set(changes.map((c) => c.tab))
+    for (const id of [...diskNotice.keys()]) if (!seen.has(id)) diskNotice.delete(id)
+    for (const c of changes) {
+      const t = tabs.find((x) => x.id === c.tab)
+      if (!t) continue
+      if (c.state === 'missing') {
+        noticeOnce(t, 'missing', `« ${tabTitle(t)} » n’existe plus sur le disque (supprimé ou déplacé par un autre programme)`)
+      } else if (!c.clean) {
+        onDiskConflict(t)
+      } else if (!reloadQueued.has(t.id) && (t.id !== curId || typingIdle())) {
+        reloadQueued.add(t.id)
+        const done = () => void reloadQueued.delete(t.id)
+        void enqueueTabEdit(t.id, () => reloadTab(t, false)).then(done, done)
+      }
+    }
+  } catch {
+    // Rust injoignable : le sondage suivant réessaie.
+  } finally {
+    diskPolling = false
+  }
+}
+
+/** Fichier modifié ailleurs alors que l'onglet a des modifications locales : rien n'est rechargé. */
+function onDiskConflict(t: Tab) {
+  noticeOnce(t, 'conflict', `« ${tabTitle(t)} » a été modifié par un autre programme ; vos modifications non enregistrées sont conservées`)
+}
+
+/**
+ * Rien de tapé dans l'onglet courant qui ne soit déjà confirmé par Rust. Une saisie met son
+ * job en file aussitôt : un job derrière celui du rechargement est une frappe calculée contre
+ * l'ancienne source du bloc, qui déferait le rechargement. (Comparer le proxy à `activeNorm`
+ * ne convient pas : après un changement d'onglet sur un bloc non monté, il garde le texte de
+ * l'autre onglet sans rien en attente, et le rechargement serait bloqué pour de bon.)
+ */
+function inputSettled(tab: string, force: boolean): boolean {
+  if (proxy.ime.isComposing) return false
+  if (!force && performance.now() - lastTypedAt < 1000) return false
+  return (editPending.get(tab) ?? 0) <= 1
+}
+
+/** Pendant l'aller-retour vers Rust, une frappe partirait contre l'ancienne source : elle est refusée. */
+function lockInput(on: boolean) {
+  proxy.ta.readOnly = on || readOnly
+  srcMode.readOnly = on || readOnly
+}
+
+/**
+ * Recharge l'onglet depuis le disque par diff, en gardant le défilement et le curseur.
+ * À lancer par `enqueueTabEdit`, dans la file de l'onglet. Sans `force`, renonce si l'utilisateur écrit :
+ * le sondage suivant décidera, et Rust, voyant alors un texte modifié, signalera un conflit.
+ */
+async function reloadTab(t: Tab, force: boolean): Promise<void> {
+  if (!tabs.includes(t)) return
+  const locked = t.id === curId
+  if (locked && !inputSettled(t.id, force)) return
+  if (locked) lockInput(true)
+  try {
+    let out: EditOut | null
+    try {
+      out = await invoke<EditOut | null>('reload_document', { tab: t.id, force })
+    } catch (e) {
+      const msg = String(e)
+      if (msg === 'local-changes') onDiskConflict(t)
+      else noticeOnce(t, `erreur:${msg}`, `Échec du rechargement de « ${tabTitle(t)} » : ${msg}`)
+      return
+    }
+    if (!tabs.includes(t)) return
+    if (out) {
+      if (t.id === curId) await applyReloadHere(t, out)
+      else await applyReloadBehind(t, out)
+    }
+    t.dirty = false
+    t.savedAt = Date.now()
+    if (t.id === curId) {
+      dirty = false
+      lastSavedAt = t.savedAt
+      updateTitle()
+      updateDocInfo()
+      void refreshOutline()
+    }
+    renderTabBar()
+    if (out) renderStats(`Rechargé depuis le disque : ${tabTitle(t)}`)
+  } finally {
+    if (locked) lockInput(false)
+  }
+}
+
+/** Bloc actif d'un onglet hors écran : `gotoTab` reprend ces valeurs au retour sur l'onglet. */
+function setTabActive(t: Tab, index: number, src: string | null, caret: number) {
+  t.activeBlock = src === null ? -1 : index
+  t.activeRaw = src ?? ''
+  t.activeNorm = normalizeSource(t.activeRaw)
+  t.caretRaw = src === null ? 0 : caret
+}
+
+/** Rechargement de l'onglet affiché : vue, défilement, bloc actif et curseur. */
+async function applyReloadHere(t: Tab, out: EditOut) {
+  const prev = activeBlock
+  const prevRaw = activeRaw
+  const prevCaret = caretRaw
+  const wasWhole = wholeDoc
+  const hadFocus = document.activeElement === proxy.ta
+  const top = scroller.scrollTop
+  // Vue entièrement sous la fenêtre rechargée : ce qui change au-dessus ne doit pas la déplacer.
+  const below = !srcModeOn && !out.full && v.viewportBlock() >= out.win_from + out.win_old_len
+  const total = parseFloat(spacer.style.height) || 0
+  const srcSel = [srcMode.selectionStart ?? 0, srcMode.selectionEnd ?? 0]
+  const srcTop = srcMode.scrollTop
+  const srcBefore = srcNorm
+  applyEdit(out, true, t.id)
+  clearSpan()
+  if (srcModeOn) {
+    await syncSourceView(t.id)
+    if (t.id !== curId) return
+    srcMode.setSelectionRange(remapCaret(srcBefore, srcNorm, srcSel[0]), remapCaret(srcBefore, srcNorm, srcSel[1]))
+    srcMode.scrollTop = srcTop
+    return
+  }
+  if (below) {
+    // Tous les blocs dont la hauteur a changé sont au-dessus : la hauteur totale a bougé d'autant.
+    // Corrigé avant tout `await`, pour qu'aucune image ne soit peinte avec la vue déplacée.
+    scroller.scrollTop = top + (parseFloat(spacer.style.height) || 0) - total
+    v.update()
+  }
+  if (out.block_count === 0) {
+    beginEmptyEdit(false)
+  } else if (wasWhole) {
+    // Le texte entier tenu par le proxy est périmé : on quitte « tout sélectionné ».
+    wholeDoc = false
+    t.whole = false
+    t.fullRaw = ''
+    activeBlock = -1
+    activeRaw = ''
+    activeNorm = ''
+    caretRaw = 0
+    proxy.setValue('', 0)
+  } else {
+    const r = remapActive(prev, out)
+    if (r.kind === 'shift') activeBlock = r.index
+    if (r.kind === 'refetch') {
+      // Pas `sourceOf` : pour l'index actif, il rendrait l'ancienne source en cache.
+      const src = await invoke<string | null>('get_block_source', { tab: t.id, index: r.index })
+      const caret =
+        src === null ? 0 : r.index === prev ? remapCaret(prevRaw, src, prevCaret) : Math.min(prevCaret, src.length)
+      if (t.id !== curId) {
+        setTabActive(t, r.index, src, caret)
+        return
+      }
+      if (src === null) {
+        activeBlock = -1
+        activeRaw = ''
+        activeNorm = ''
+        caretRaw = 0
+        proxy.setValue('', 0)
+      } else if (v.nodeAt(r.index)) {
+        await activateBlock(r.index, src, caret, hadFocus)
+      } else {
+        // Bloc non monté (hors du viewport, ou document reconstruit) : `activateBlock` ne ferait rien.
+        activeBlock = r.index
+        activeRaw = src
+        activeNorm = normalizeSource(src)
+        caretRaw = caret
+        proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
+      }
+    }
+  }
+  if (out.full) {
+    // Document reconstruit : hauteurs réestimées, on rend la position de défilement une fois remonté.
+    await v.whenSettled()
+    if (t.id !== curId) return
+    scroller.scrollTop = top
+    v.update()
+    await v.whenSettled()
+  }
+  if (t.id === curId) drawCaret()
+}
+
+/** Rechargement d'un onglet en arrière-plan : `applyEdit` met ses blocs à jour, on recale son curseur. */
+async function applyReloadBehind(t: Tab, out: EditOut) {
+  const prev = t.activeBlock
+  const wasWhole = t.whole
+  applyEdit(out, true, t.id)
+  if (out.block_count === 0 || wasWhole) {
+    // Document vidé ou texte entier périmé : `gotoTab` repartira d'un onglet sans bloc actif.
+    t.whole = out.block_count === 0
+    t.fullRaw = ''
+    setTabActive(t, -1, null, 0)
+    return
+  }
+  const r = remapActive(prev, out)
+  if (r.kind === 'shift') t.activeBlock = r.index
+  if (r.kind === 'refetch') {
+    const src = await invoke<string | null>('get_block_source', { tab: t.id, index: r.index })
+    const caret = src === null ? 0 : r.index === prev ? remapCaret(t.activeRaw, src, t.caretRaw) : Math.min(t.caretRaw, src.length)
+    setTabActive(t, r.index, src, caret)
+  }
+}
+
 /** 记住最近打开的文件。 */
 function rememberRecent(path: string) {
   if (!path) return
@@ -1304,6 +1551,7 @@ function wireInput() {
   srcMode.addEventListener('input', () => {
     const tab = tid()
     const value = srcMode.value
+    lastTypedAt = performance.now()
     lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value))
   })
   scroller.addEventListener('mousedown', (e) => {
@@ -1746,7 +1994,7 @@ function eolOf(raw: string): string {
 const editTimings: number[] = []
 
 /** 空文档没有块。点进来或新建之后，从偏移 0 开始打字。 */
-function beginEmptyEdit() {
+function beginEmptyEdit(focus = true) {
   wholeDoc = true
   activeBlock = -1
   activeRaw = ''
@@ -1762,7 +2010,7 @@ function beginEmptyEdit() {
     t.whole = true
   }
   proxy.setValue('', 0)
-  proxy.ta.focus({ preventScroll: true })
+  if (focus) proxy.ta.focus({ preventScroll: true })
 }
 
 /**
@@ -1881,6 +2129,8 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
     // 整篇重建：块表整体替换，HTML 由虚拟滚动器按视口重新取
     // （Rust 端不再为 4 万块逐块渲染——那要 5 秒）。
     v.setBlocks(out.meta)
+    // L'onglet doit suivre le nouveau tableau, sinon le retour sur l'onglet rouvre l'ancien.
+    if (t) t.blocks = out.meta
   } else {
     // 块表与索引平移（编辑可能拆块/并块）。
     v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
@@ -2137,6 +2387,7 @@ function handleArrow(e: KeyboardEvent): boolean {
 
 function onKey(e: KeyboardEvent): boolean {
   lastKeyDown = performance.now()
+  lastTypedAt = lastKeyDown
   const mod = e.ctrlKey || e.metaKey
   if (mod && e.key.toLowerCase() === 'c' && spanSel) {
     void copySpan()
