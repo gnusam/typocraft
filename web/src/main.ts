@@ -3587,9 +3587,9 @@ function openCommandPalette(): void {
   for (const t of tabs) {
     staticAndContext.push({
       id: `tab-${t.id}`,
-      group: 'Changer d’onglet',
+      group: i18n.appGroupSwitchTab,
       label: tabTitle(t) + (t.dirty ? ' •' : ''),
-      hint: t.path ? pathLabel(t.path) : 'Non enregistré',
+      hint: t.path ? pathLabel(t.path) : i18n.appUnsaved,
       run: () => void gotoTab(t.id),
     })
   }
@@ -3597,8 +3597,8 @@ function openCommandPalette(): void {
   for (const note of library.getNotes().slice(0, 40)) {
     staticAndContext.push({
       id: `note-${note.path}`,
-      group: 'Notes de la bibliothèque',
-      label: `Fichier : ${note.title || pathLabel(note.path)}`,
+      group: i18n.appGroupLibraryNotes,
+      label: i18n.appPaletteFile(note.title || pathLabel(note.path)),
       hint: note.path,
       run: () => void openLibraryNote(note.path),
     })
@@ -3607,25 +3607,25 @@ function openCommandPalette(): void {
   settings.recent.slice(0, 12).forEach((path, index) => {
     staticAndContext.push({
       id: `recent-${index}`,
-      group: 'Récents',
-      label: `Ouvrir un récent : ${pathLabel(path)}`,
+      group: i18n.appGroupRecent,
+      label: i18n.appPaletteRecent(pathLabel(path)),
       hint: path,
       run: () => openRecentDocument(index),
     })
   })
 
   for (const [category, label] of [
-    ['appearance', 'Apparence et espace de travail'],
-    ['editor', 'Éditeur'],
-    ['files', 'Fichiers et images'],
-    ['sync', 'Synchronisation'],
-    ['history', 'Versions et corbeille'],
-    ['export', 'Export'],
+    ['appearance', i18n.appCatAppearance],
+    ['editor', i18n.setCatEditor],
+    ['files', i18n.setCatFiles],
+    ['sync', i18n.setCatSync],
+    ['history', i18n.setCatHistory],
+    ['export', i18n.setExport],
   ] as const) {
     staticAndContext.push({
       id: `settings-${category}`,
-      group: 'Accès direct aux réglages',
-      label: `Réglages : ${label}`,
+      group: i18n.appGroupSettings,
+      label: i18n.appPaletteSettings(label),
       run: () => openSettingsCategory(category),
     })
   }
@@ -3642,8 +3642,8 @@ function openCommandPalette(): void {
         ...staticAndContext,
         ...items.map((item) => ({
           id: `outline-${item.block}`,
-          group: 'Document courant',
-          label: `Aller à : ${item.text}`,
+          group: i18n.readCurrentDoc,
+          label: i18n.appPaletteGoTo(item.text),
           hint: `H${item.level}`,
           run: () => void jumpTo(item.block, item.u16_start),
         })),
@@ -3679,7 +3679,7 @@ function ensureReadingDockHandle(): void {
   if (el.querySelector('.reading-dock-resize')) return
   const handle = document.createElement('div')
   handle.className = 'reading-dock-resize'
-  handle.title = 'Glisser pour ajuster la largeur'
+  handle.title = i18n.readResize
   handle.onpointerdown = (e) => {
     e.preventDefault()
     const startX = e.clientX
@@ -3774,7 +3774,7 @@ function pathLabel(path: string): string {
 async function openHistory(): Promise<void> {
   const t = cur()
   if (!t?.path) {
-    renderStats('Enregistrez ce document pour consulter son historique')
+    renderStats(i18n.appHistoryNeedsSave)
     return
   }
   if (t.dirty && !(await saveTab(t))) return
@@ -3784,32 +3784,32 @@ async function openHistory(): Promise<void> {
 async function trashCurrentFile(): Promise<void> {
   const t = cur()
   if (!t?.path) {
-    renderStats('Ce document n’a pas encore de chemin d’enregistrement')
+    renderStats(i18n.appNoSavePath)
     return
   }
-  if (!window.confirm(`Mettre « ${pathLabel(t.path)} » à la corbeille ?`)) return
+  if (!window.confirm(i18n.appTrashConfirm(pathLabel(t.path)))) return
   if (t.dirty && !(await saveTab(t))) return
   try {
     await invoke('trash_file', { path: t.path })
     await closeTab(t.id)
-    renderStats('Mis à la corbeille')
+    renderStats(i18n.appTrashed)
   } catch (e) {
-    renderStats(`Échec de la mise à la corbeille : ${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(i18n.appTrashFailed(String(e).replace(/^Error:\s*/, '')))
   }
 }
 
 async function restoreHistoryVersion(path: string, id: string): Promise<void> {
   const t = tabs.find((x) => x.path === path)
-  if (!t) throw new Error('Ce fichier n’est plus ouvert dans un onglet')
+  if (!t) throw new Error(i18n.appFileNotInTab)
   const text = await invoke<string>('history_read', { path, id })
   const before = await invoke<string>('get_document_text', { tab: t.id })
   if (before === text) {
-    renderStats('Le contenu actuel correspond déjà à cette version')
+    renderStats(i18n.appSameVersion)
     return
   }
   if (t.id !== curId) await gotoTab(t.id)
   await applyDocumentText(t, text)
-  renderStats('Version restaurée, pas encore écrite sur le disque : enregistrez pour confirmer')
+  renderStats(i18n.appVersionRestored)
   updateDocInfo()
 }
 
@@ -3832,48 +3832,48 @@ async function applyDocumentText(t: Tab, text: string): Promise<void> {
 async function syncCurrent(): Promise<void> {
   const t = cur()
   if (!t?.path) {
-    renderStats('Enregistrez ce document avant de le synchroniser')
+    renderStats(i18n.appSyncNeedsSave)
     return
   }
   if (t.dirty && !(await saveTab(t))) return
-  renderStats('Synchronisation vers S3…')
+  renderStats(i18n.appSyncRunning)
   try {
     const r = await invoke<SyncResult>('sync_document', { tab: t.id })
     if (r.action === 'downloaded' && r.remote_text !== null) {
       await applyDocumentText(t, r.remote_text)
       if (!(await saveTab(t))) {
-        renderStats('Version distante chargée dans l’éditeur mais non enregistrée ; rien n’est perdu')
+        renderStats(i18n.appSyncRemoteUnsaved)
         return
       }
     }
     const suffix = r.conflict_path ? ` · ${pathLabel(r.conflict_path)}` : ''
     renderStats(`${r.message}${suffix}`)
   } catch (e) {
-    renderStats(`Échec de la synchronisation : ${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(i18n.appSyncFailed(String(e).replace(/^Error:\s*/, '')))
   }
 }
 
 async function syncRoot(): Promise<void> {
-  renderStats('Synchronisation de tout le dossier de notes…')
+  renderStats(i18n.appSyncRootRunning)
   try {
     const r = await invoke<SyncRootResult>('sync_root', {
       openPaths: tabs.filter((t) => t.path).map((t) => t.path),
     })
     const bits = [
-      `envoyés : ${r.uploaded}`,
-      `reçus : ${r.downloaded}`,
-      `supprimés à distance : ${r.deleted_remote}`,
-      `mis à la corbeille : ${r.trashed_local}`,
-      `conflits : ${r.conflicts}`,
-      `identiques : ${r.in_sync}`,
+      i18n.appSyncUploaded(r.uploaded),
+      i18n.appSyncDownloaded(r.downloaded),
+      i18n.appSyncDeletedRemote(r.deleted_remote),
+      i18n.appSyncTrashed(r.trashed_local),
+      i18n.appSyncConflicts(r.conflicts),
+      i18n.appSyncInSync(r.in_sync),
     ]
-    if (r.errors.length) bits.push(`erreurs : ${r.errors.length}`)
-    renderStats(`Dossier synchronisé : ${bits.join(' · ')}`)
+    if (r.errors.length) bits.push(i18n.appSyncErrors(r.errors.length))
+    renderStats(i18n.appSyncRootDone(bits.join(' · ')))
     if (r.conflict_paths.length) {
-      renderStats(`Dossier synchronisé : ${bits.join(' · ')} · copies de conflit : ${r.conflict_paths.length}`)
+      renderStats(`${i18n.appSyncRootDone(bits.join(' · '))} · ${i18n.appSyncConflictCopies(r.conflict_paths.length)}`)
     }
   } catch (e) {
-    renderStats(`Échec de la synchronisation du dossier : ${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(i18n.appSyncRootFailed(String(e).replace(/^Error:\s*/, '')))
   }
 }
 
@@ -3885,7 +3885,7 @@ async function saveSettings(s: Settings) {
   await invoke('save_settings', { settings })
   settingsPanel.close()
   requestAnimationFrame(() => v?.update())
-  renderStats('Réglages enregistrés')
+  renderStats(i18n.appSettingsSaved)
   updateDocInfo()
 }
 
@@ -3910,7 +3910,7 @@ async function selectAll() {
   }
   proxy.setValue(activeNorm, activeNorm.length)
   proxy.ta.setSelectionRange(0, activeNorm.length)
-  renderStats('Tout le texte est sélectionné (la saisie remplacera le document entier)')
+  renderStats(i18n.appAllSelected)
 }
 
 /** 写剪贴板：剪贴板 API 在窗口失焦 / 没授权时会失败 → 退回老办法。 */
@@ -3920,14 +3920,15 @@ async function writeClipboardText(text: string, done: string): Promise<void> {
     renderStats(done)
   } catch (e) {
     if (legacyCopy(text)) renderStats(done)
-    else renderStats(`Échec de la copie : ${String(e)}`)
+    else renderStats(i18n.appCopyFailed(String(e)))
   }
 }
 
 /** Ctrl+C：复制当前块（整篇选中模式下复制全文）的**源码**。 */
 async function copySource() {
   const text = activeRaw
-  await writeClipboardText(text, `Copié : ${text.length} car.${wholeDoc ? ' (tout le document)' : ' (bloc courant)'}`)
+  const scope = wholeDoc ? i18n.appScopeDocument : i18n.appScopeBlock
+  await writeClipboardText(text, i18n.appCopied(`${i18n.appChars(String(text.length))} ${scope}`))
 }
 
 /** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
@@ -3976,7 +3977,7 @@ function toggleFocusMode(): void {
   focusMode = !focusMode
   localStorage.setItem(FOCUS_KEY, focusMode ? '1' : '0')
   applyFocusMark()
-  renderStats(focusMode ? 'Mode concentration activé' : 'Mode concentration désactivé')
+  renderStats(focusMode ? i18n.appFocusOn : i18n.appFocusOff)
 }
 
 async function applyZoom(z: number): Promise<void> {
@@ -3984,9 +3985,9 @@ async function applyZoom(z: number): Promise<void> {
   localStorage.setItem(ZOOM_KEY, String(viewZoom))
   try {
     await invoke('set_view_zoom', { factor: viewZoom })
-    renderStats(`Zoom ${Math.round(viewZoom * 100)} %`)
+    renderStats(i18n.appZoom(Math.round(viewZoom * 100)))
   } catch (e) {
-    renderStats(`Échec du zoom : ${String(e)}`)
+    renderStats(i18n.appZoomFailed(String(e)))
   }
 }
 
@@ -3994,10 +3995,10 @@ async function toggleFullscreen(): Promise<void> {
   fullscreen = !fullscreen
   try {
     await invoke('set_fullscreen', { on: fullscreen })
-    renderStats(fullscreen ? 'Plein écran' : 'Plein écran quitté')
+    renderStats(fullscreen ? i18n.htmlFullScreen : i18n.appFullScreenLeft)
   } catch (e) {
     fullscreen = !fullscreen
-    renderStats(`Impossible de basculer en plein écran : ${String(e)}`)
+    renderStats(i18n.appFullScreenFailed(String(e)))
   }
 }
 
@@ -4007,25 +4008,25 @@ async function setReadOnly(on: boolean): Promise<void> {
     await invoke('set_read_only', { on })
   } catch (e) {
     // Rust 侧没切成功就别改前端状态，否则两边不一致（看起来只读、其实能改）。
-    renderStats(`Impossible de basculer la lecture seule : ${String(e)}`)
+    renderStats(i18n.appReadOnlyFailed(String(e)))
     return
   }
   readOnly = on
   proxy.ta.readOnly = on
   srcMode.readOnly = on
-  renderStats(on ? 'Lecture seule activée (modification impossible)' : 'Lecture seule désactivée')
+  renderStats(on ? i18n.appReadOnlyOn : i18n.appReadOnlyOff)
 }
 
 /** 保存所有脏标签（没有路径的会切过去走另存为）。 */
 async function saveAll(): Promise<void> {
   const dirty = tabs.filter((t) => t.dirty)
   if (!dirty.length) {
-    renderStats('Aucun document à enregistrer')
+    renderStats(i18n.appNothingToSave)
     return
   }
   let ok = 0
   for (const t of dirty) if (await saveTab(t)) ok++
-  renderStats(`Documents enregistrés : ${ok}/${dirty.length}`)
+  renderStats(i18n.appSavedCount(ok, dirty.length))
 }
 
 /**
@@ -4063,7 +4064,7 @@ async function copyPlainText(): Promise<void> {
   } else {
     text = v?.nodeAt(activeBlock)?.innerText ?? ''
   }
-  await writeClipboardText(text, `Texte brut copié : ${text.length} car.`)
+  await writeClipboardText(text, i18n.appPlainCopied(i18n.appChars(String(text.length))))
 }
 
 /** 复制为 HTML：剪贴板里带 `text/html`，粘到 Word / 邮件里是排好版的。 */
@@ -4079,7 +4080,7 @@ async function copyHtml(): Promise<void> {
   } else {
     html = v?.nodeAt(activeBlock)?.outerHTML ?? ''
   }
-  const done = `HTML copié : ${html.length} car.`
+  const done = i18n.appHtmlCopied(i18n.appChars(String(html.length)))
   try {
     await navigator.clipboard.write([
       new ClipboardItem({
@@ -4090,7 +4091,7 @@ async function copyHtml(): Promise<void> {
     renderStats(done)
   } catch (e) {
     if (legacyCopy(html)) renderStats(done)
-    else renderStats(`Échec de la copie : ${String(e)}`)
+    else renderStats(i18n.appCopyFailed(String(e)))
   }
 }
 
@@ -4106,7 +4107,7 @@ async function runBlockCommand(cmd: BlockCommand) {
   // Pendant un rechargement, l'index du bloc visé n'est plus fiable.
   if (reloading > 0) return
   if (srcModeOn) {
-    renderStats('Les commandes de paragraphe ne sont pas disponibles en mode source')
+    renderStats(i18n.appParagraphInSource)
     return
   }
   const tab = tid()
@@ -4144,11 +4145,11 @@ const ctxMenu = createContextMenu([
     onPick: () => void runBlockCommand(c.cmd),
   })),
   { sep: true },
-  { label: 'Copier en Markdown', onPick: () => void copySource() },
-  { label: 'Annuler', onPick: () => void doUndo() },
-  { label: 'Rétablir', onPick: () => void doRedo() },
-  { label: 'Rechercher', onPick: () => void openSearch() },
-  { label: 'Enregistrer', onPick: () => void doSave() },
+  { label: i18n.appCopyMarkdown, onPick: () => void copySource() },
+  { label: i18n.appUndo, onPick: () => void doUndo() },
+  { label: i18n.appRedo, onPick: () => void doRedo() },
+  { label: i18n.htmlSearch, onPick: () => void openSearch() },
+  { label: i18n.commonSave, onPick: () => void doSave() },
 ])
 
 // --- M5 图片：粘贴 / 拖入 -----------------------------------------------
@@ -4205,7 +4206,7 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
         // Rust 回的是原始字节 → ArrayBuffer；数字数组是旧路径的兜底（慢但能用）。
         // 两种都不是 → 直接报错，别悄悄画一张空图。
         if (!(raw instanceof ArrayBuffer) && !Array.isArray(raw)) {
-          throw new Error(`Octets de l’image non reçus : ${typeof raw}`)
+          throw new Error(`Octets de l’image non reçus : ${typeof raw}`) // i18n: diagnostic
         }
         bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
         imgBytes.set(key, bytes)
@@ -4220,7 +4221,7 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
     } catch (e) {
       /* 出了文档目录，或文件不存在：不显示，也不去读 */
       // 但留个日志：图片整体不显示时，这是唯一能查的线索。
-      console.warn('Échec de la lecture de l’image locale', src, e)
+      console.warn('Échec de la lecture de l’image locale', src, e) // i18n: diagnostic
     }
   }
 }
@@ -4284,7 +4285,7 @@ async function insertImage(file: File) {
     if (settings.s3.endpoint && prefs.autoUpload) {
       const url = await uploadQueue().enqueue(file.name, buf, file.type || 'image/png')
       await insertAtCaret(`![${alt}](${url})`)
-      renderStats(`Image envoyée · ${url}`)
+      renderStats(i18n.appImageUploaded(url))
       return
     }
     const saved = await invoke<SavedImage>('save_image', {
@@ -4294,9 +4295,9 @@ async function insertImage(file: File) {
       folder: settings.image_folder || '',
     })
     await insertAtCaret(`![${alt}](${saved.rel_path})`)
-    renderStats(`Image enregistrée · ${saved.abs_path}`)
+    renderStats(i18n.appImageSaved(saved.abs_path))
   } catch (e) {
-    renderStats(`Échec de l’insertion de l’image : ${String(e)}`)
+    renderStats(i18n.appImageFailed(String(e)))
   }
 }
 
@@ -4359,18 +4360,18 @@ async function listenDragDrop() {
           try {
             await openDoc(md, true)
           } catch (e) {
-            renderStats(`Ouverture impossible : ${String(e)}`)
+            renderStats(i18n.appOpenFailed(String(e)))
           }
         })
         return
       }
       // 非 markdown 文件：明确说一声，别让人以为"没反应"。
       if (paths.length > 0) {
-        renderStats(`Seuls les fichiers Markdown peuvent être ouverts (reçu : ${paths[0]})`)
+        renderStats(i18n.appOnlyMarkdown(paths[0]))
       }
     })
   } catch (e) {
-    renderStats(`Glisser-déposer non initialisé : ${String(e)}`)
+    renderStats(i18n.appDragDropFailed(String(e)))
   }
 }
 
@@ -4386,7 +4387,7 @@ function enqueueOpen(paths: () => Promise<string[]>) {
       try {
         await openPath(path)
       } catch (e) {
-        renderStats(`Ouverture impossible : ${String(e)}`)
+        renderStats(i18n.appOpenFailed(String(e)))
       }
     }
   })
@@ -4425,15 +4426,11 @@ async function setDefaultApp() {
       // Win11 支持深链到本应用的条目；Win10 会忽略查询串，打开通用页面。
       await openUrl('ms-settings:defaultapps?registeredAppUser=MarkEditor')
     } catch (e) {
-      renderStats(`Impossible d’ouvrir les paramètres système : ${String(e)}`)
+      renderStats(i18n.appSystemSettingsFailed(String(e)))
     }
     return
   }
-  renderStats(
-    os === 'macos'
-      ? 'macOS : dans le Finder, sélectionnez un .md → ⌘I → « Ouvrir avec » → « Tout modifier… »'
-      : 'Linux : dans « Applications par défaut » du système, choisissez Typocraft pour le Markdown',
-  )
+  renderStats(os === 'macos' ? i18n.appDefaultHintMac : i18n.appDefaultHintLinux)
 }
 
 // --- 自检与验收工具（M1/M2/M3 的 ?selftest / ?verify）-------------------
