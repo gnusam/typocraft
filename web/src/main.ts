@@ -2969,7 +2969,7 @@ async function toggleSourceMode(on?: boolean) {
 
 /** 标题：文件名 + 脏标记（●）+ 块数。 */
 function updateTitle() {
-  const name = docPath ? docPath.split(/[\\/]/).pop()! : 'Sans titre'
+  const name = docPath ? docPath.split(/[\\/]/).pop()! : i18n.commonUntitled
   document.title = `${dirty ? '● ' : ''}${name} · ${titleBase}`
 }
 
@@ -3001,12 +3001,12 @@ async function doSaveAs(): Promise<boolean> {
     lastSavedAt = t.savedAt
     updateTitle()
     renderTabBar()
-    renderStats(`Enregistré sous · ${p}`)
+    renderStats(i18n.appSavedAs(p))
     rememberRecent(p)
     void refreshLibrary()
     return true
   } catch (e) {
-    renderStats(`Échec de l’enregistrement sous : ${String(e)}`)
+    renderStats(i18n.appSaveAsFailed(String(e)))
     return false
   }
 }
@@ -3029,7 +3029,7 @@ async function openPath(path: string) {
   if (t?.dirty) {
     const ok = await saveTab(t)
     if (!ok) {
-      renderStats('Échec de l’enregistrement, fichier non ouvert')
+      renderStats(i18n.appSaveFailedNotOpened)
       return
     }
   }
@@ -3087,7 +3087,7 @@ async function runSearch(query: string, keepIndex = 0) {
     searchPanel.setResults(
       hits.map((h, i) => ({
         title: h.preview,
-        detail: `Ligne ${h.line}`,
+        detail: i18n.appLine(h.line),
         onPick: () => void selectHit(i),
       })),
       hits.length,
@@ -3097,7 +3097,7 @@ async function runSearch(query: string, keepIndex = 0) {
     }
     searchPanel.setCurrent(searchCur)
   } catch (e) {
-    renderStats(`Échec de la recherche : ${String(e)}`)
+    renderStats(i18n.appSearchFailed(String(e)))
   }
 }
 
@@ -3128,14 +3128,14 @@ async function replaceCurrent() {
       searchBind = null
       if (tab === curId) {
         await runSearch(query)
-        renderStats('Résultats périmés : recherche relancée sur le document actuel')
+        renderStats(i18n.appSearchStale)
       }
       return
     }
     const h = searchHits[at]
     if (!h) return
     if (h.u16_end <= h.u16_start) {
-      renderStats('Occurrence de largeur nulle (entre deux blocs), non remplacée')
+      renderStats(i18n.appZeroWidth)
       return
     }
     const out = await invoke<EditOut>('edit', {
@@ -3172,7 +3172,7 @@ async function replaceAll() {
     try {
       hits = await invoke<SearchHit[]>('search_document', { tab, query, limit: 0 })
     } catch (e) {
-      renderStats(`Échec du remplacement : ${String(e)}`)
+      renderStats(i18n.appReplaceFailed(String(e)))
       return
     }
     if (tab !== curId) return
@@ -3194,7 +3194,9 @@ async function replaceAll() {
     await syncSourceView(tab)
     if (tab === curId) await runSearch(query)
     renderStats(
-      `Remplacements : ${n}${targets.length > capped.length ? ` (${targets.length} occurrences, seules les ${capped.length} premières remplacées)` : ''}`,
+      targets.length > capped.length
+        ? i18n.appReplacedCapped(n, targets.length, capped.length)
+        : i18n.appReplaced(n),
     )
   })
   await lastEdit
@@ -3242,7 +3244,7 @@ const refreshLibrary = coalesce(async (stale) => {
   try {
     next = await invoke('list_notes', { tab })
   } catch (e) {
-    renderStats(`Bibliothèque de notes : ${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(i18n.appLibraryFailed(String(e).replace(/^Error:\s*/, '')))
   }
   // Une demande arrivée pendant le parcours le relance : celui-ci est périmé.
   if (stale()) return
@@ -3264,7 +3266,7 @@ async function openLibraryNote(path: string) {
     const key = await invoke<string>('claim_library_note', { tab: libraryTab || tid(), path })
     await openDoc(key, true)
   } catch (e) {
-    renderStats(`Ouverture impossible : ${String(e)}`)
+    renderStats(i18n.appOpenFailed(String(e)))
   }
 }
 
@@ -3273,7 +3275,7 @@ async function pickNotesRoot() {
   if (!path) return
   settings.notes_root = path
   await refreshLibrary()
-  renderStats('Dossier de notes défini')
+  renderStats(i18n.appNotesRootSet)
 }
 
 async function createLibraryNote() {
@@ -3287,11 +3289,11 @@ async function createLibraryNote() {
       // Dossier déduit du document : Rust n'y écrit qu'une fois ce dossier-là confirmé.
       const ask = /confirm-create:(.+)$/s.exec(String(e))
       if (!ask) throw e
-      if (!window.confirm(`Créer une note « Sans titre » dans le dossier du document ?\n\n${ask[1]}`)) return null
+      if (!window.confirm(i18n.appCreateNoteConfirm(ask[1]))) return null
       return invoke<string>('create_note', { tab: tid(), confirmed: ask[1] })
     })
   } catch (e) {
-    renderStats(`Création impossible : ${String(e)}`)
+    renderStats(i18n.appCreateFailed(String(e)))
   }
   if (!path) return
   await openDoc(path, true)
@@ -3324,7 +3326,7 @@ async function toggleOutline() {
     const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
     outlinePanel.setItems(items)
   } catch (e) {
-    renderStats(`Impossible de lire le plan : ${String(e)}`)
+    renderStats(i18n.appOutlineFailed(String(e)))
   }
 }
 
@@ -3337,7 +3339,7 @@ async function openExport() {
 }
 
 async function doExport(kind: 'html' | 'pdf' | 'png') {
-  const base = (docPath || 'Sans titre').replace(/\.md$/i, '')
+  const base = (docPath || i18n.commonUntitled).replace(/\.md$/i, '')
   try {
     if (kind === 'html') {
       const p = await invoke<string | null>('export_html_file', {
@@ -3345,10 +3347,10 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
         defaultName: `${base}.html`,
       })
       if (!p) {
-        renderStats('Export annulé')
+        renderStats(i18n.appExportCancelled)
         return
       }
-      renderStats(`HTML exporté · ${p}`)
+      renderStats(i18n.appExported('HTML', p))
       return
     }
     if (kind === 'pdf') {
@@ -3362,12 +3364,12 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
       bytes,
     })
     if (!p) {
-      renderStats('Export annulé')
+      renderStats(i18n.appExportCancelled)
       return
     }
-    renderStats(`PNG exporté · ${p}`)
+    renderStats(i18n.appExported('PNG', p))
   } catch (e) {
-    renderStats(`Échec de l’export : ${String(e)}`)
+    renderStats(i18n.appExportFailed(String(e)))
   }
 }
 
@@ -3414,11 +3416,11 @@ async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup: () =>
 async function exportPdfDirect(): Promise<void> {
   const { cleanup } = await preparePrintStage()
   try {
-    renderStats('Génération du PDF…')
+    renderStats(i18n.appPdfRunning)
     const p = await invoke<string>('export_pdf_file', { tab: tid() })
-    renderStats(`PDF exporté · ${p}`)
+    renderStats(i18n.appExported('PDF', p))
   } catch (e) {
-    renderStats(`Échec de l’export PDF : ${String(e)}`)
+    renderStats(i18n.appPdfFailed(String(e)))
   } finally {
     cleanup()
   }
@@ -3455,7 +3457,7 @@ async function toggleTheme() {
   settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
   applySettings()
   await invoke('save_settings', { settings })
-  renderStats(`Thème : ${settings.theme === 'dark' ? 'sombre' : 'clair'}`)
+  renderStats(settings.theme === 'dark' ? i18n.appThemeDark : i18n.appThemeLight)
 }
 
 // --- M6.5 设置 ----------------------------------------------------------
@@ -3519,7 +3521,7 @@ const historyPanel = createHistoryPanel({
   capture: (path) => invoke('history_capture', { path }).then(() => undefined),
   current: async (path) => {
     const t = tabs.find((x) => x.path === path)
-    if (!t) throw new Error('Ce fichier n’est plus ouvert dans un onglet')
+    if (!t) throw new Error(i18n.appFileNotInTab)
     if (t.id !== curId) await gotoTab(t.id)
     return invoke<string>('get_document_text', { tab: t.id })
   },
@@ -3533,33 +3535,33 @@ const trashPanel = createTrashPanel({
 })
 
 const baseCommands: CommandItem[] = [
-  { id: 'settings', group: 'Application', label: 'Réglages', hint: 'Ctrl+,', run: () => void openSettings() },
-  { id: 'reading', group: 'Application', label: 'Réglages de lecture (ce document)', run: openReadingPanel },
-  { id: 'theme', group: 'Application', label: 'Basculer entre thème clair et sombre', run: () => void toggleTheme() },
-  { id: 'mode', group: 'Application', label: 'Basculer entre mode épuré et détaillé', hint: 'Ctrl+Shift+M', run: toggleMode },
-  { id: 'library', group: 'Affichage', label: 'Bibliothèque de notes', run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); library.el.querySelector<HTMLElement>('#lib-nav')?.focus() } },
-  { id: 'new', group: 'Fichier', label: 'Nouveau document', hint: 'Ctrl+N', run: () => void newDoc() },
-  { id: 'open', group: 'Fichier', label: 'Ouvrir un document', hint: 'Ctrl+O', run: () => void doOpen() },
-  { id: 'save', group: 'Fichier', label: 'Enregistrer', hint: 'Ctrl+S', run: () => void doSave() },
-  { id: 'save-as', group: 'Fichier', label: 'Enregistrer sous', hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
-  { id: 'save-all', group: 'Fichier', label: 'Tout enregistrer', hint: 'Ctrl+Alt+S', run: () => void saveAll() },
-  { id: 'copy-plain', group: 'Édition', label: 'Copier en texte brut', run: () => void copyPlainText() },
-  { id: 'copy-html', group: 'Édition', label: 'Copier en HTML', run: () => void copyHtml() },
-  { id: 'focus', group: 'Affichage', label: 'Mode concentration', hint: 'F8', run: toggleFocusMode },
-  { id: 'read-only', group: 'Affichage', label: 'Lecture seule', run: () => void setReadOnly(!readOnly) },
-  { id: 'fullscreen', group: 'Affichage', label: 'Plein écran', hint: 'F11', run: () => void toggleFullscreen() },
-  { id: 'zoom-in', group: 'Affichage', label: 'Zoom avant', hint: 'Ctrl+=', run: () => void applyZoom(viewZoom + 0.1) },
-  { id: 'zoom-out', group: 'Affichage', label: 'Zoom arrière', hint: 'Ctrl+-', run: () => void applyZoom(viewZoom - 0.1) },
-  { id: 'zoom-reset', group: 'Affichage', label: 'Taille réelle (100 %)', hint: 'Ctrl+Alt+0', run: () => void applyZoom(1) },
-  { id: 'search', group: 'Édition', label: 'Rechercher / remplacer', hint: 'Ctrl+F', run: () => void openSearch() },
-  { id: 'source', group: 'Édition', label: 'Basculer en mode source', hint: 'Ctrl+E', run: () => void toggleSourceMode() },
-  { id: 'outline', group: 'Édition', label: 'Plan', hint: 'Ctrl+Shift+O', run: () => void toggleOutline() },
-  { id: 'history', group: 'Synchro et historique', label: 'Historique des versions', run: () => void openHistory() },
-  { id: 'trash', group: 'Synchro et historique', label: 'Corbeille', run: () => trashPanel.show() },
-  { id: 'sync', group: 'Synchro et historique', label: 'Synchroniser ce document', run: () => void syncCurrent() },
-  { id: 'sync-root', group: 'Synchro et historique', label: 'Synchroniser tout le dossier de notes', run: () => void syncRoot() },
-  { id: 'trash-file', group: 'Synchro et historique', label: 'Mettre ce fichier à la corbeille', run: () => void trashCurrentFile() },
-  { id: 'default', group: 'Système', label: 'Définir comme éditeur Markdown par défaut', run: () => void setDefaultApp() },
+  { id: 'settings', group: i18n.appGroupApplication, label: i18n.setTitle, hint: 'Ctrl+,', run: () => void openSettings() },
+  { id: 'reading', group: i18n.appGroupApplication, label: i18n.appCmdReading, run: openReadingPanel },
+  { id: 'theme', group: i18n.appGroupApplication, label: i18n.htmlThemeTitle, run: () => void toggleTheme() },
+  { id: 'mode', group: i18n.appGroupApplication, label: i18n.appCmdToggleMode, hint: 'Ctrl+Shift+M', run: toggleMode },
+  { id: 'library', group: i18n.htmlMenuView, label: i18n.htmlLibrary, run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); library.el.querySelector<HTMLElement>('#lib-nav')?.focus() } },
+  { id: 'new', group: i18n.htmlMenuFile, label: i18n.tabsNew, hint: 'Ctrl+N', run: () => void newDoc() },
+  { id: 'open', group: i18n.htmlMenuFile, label: i18n.appCmdOpen, hint: 'Ctrl+O', run: () => void doOpen() },
+  { id: 'save', group: i18n.htmlMenuFile, label: i18n.commonSave, hint: 'Ctrl+S', run: () => void doSave() },
+  { id: 'save-as', group: i18n.htmlMenuFile, label: i18n.appCmdSaveAs, hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
+  { id: 'save-all', group: i18n.htmlMenuFile, label: i18n.htmlSaveAll, hint: 'Ctrl+Alt+S', run: () => void saveAll() },
+  { id: 'copy-plain', group: i18n.htmlMenuEdit, label: i18n.htmlCopyPlain, run: () => void copyPlainText() },
+  { id: 'copy-html', group: i18n.htmlMenuEdit, label: i18n.htmlCopyHtml, run: () => void copyHtml() },
+  { id: 'focus', group: i18n.htmlMenuView, label: i18n.htmlFocusMode, hint: 'F8', run: toggleFocusMode },
+  { id: 'read-only', group: i18n.htmlMenuView, label: i18n.htmlReadOnly, run: () => void setReadOnly(!readOnly) },
+  { id: 'fullscreen', group: i18n.htmlMenuView, label: i18n.htmlFullScreen, hint: 'F11', run: () => void toggleFullscreen() },
+  { id: 'zoom-in', group: i18n.htmlMenuView, label: i18n.htmlZoomIn, hint: 'Ctrl+=', run: () => void applyZoom(viewZoom + 0.1) },
+  { id: 'zoom-out', group: i18n.htmlMenuView, label: i18n.htmlZoomOut, hint: 'Ctrl+-', run: () => void applyZoom(viewZoom - 0.1) },
+  { id: 'zoom-reset', group: i18n.htmlMenuView, label: i18n.appCmdZoomReset, hint: 'Ctrl+Alt+0', run: () => void applyZoom(1) },
+  { id: 'search', group: i18n.htmlMenuEdit, label: i18n.appCmdSearch, hint: 'Ctrl+F', run: () => void openSearch() },
+  { id: 'source', group: i18n.htmlMenuEdit, label: i18n.appCmdSource, hint: 'Ctrl+E', run: () => void toggleSourceMode() },
+  { id: 'outline', group: i18n.htmlMenuEdit, label: i18n.outlineTitle, hint: 'Ctrl+Shift+O', run: () => void toggleOutline() },
+  { id: 'history', group: i18n.htmlMenuSync, label: i18n.histTitle, run: () => void openHistory() },
+  { id: 'trash', group: i18n.htmlMenuSync, label: i18n.trashTitle, run: () => trashPanel.show() },
+  { id: 'sync', group: i18n.htmlMenuSync, label: i18n.htmlSync, run: () => void syncCurrent() },
+  { id: 'sync-root', group: i18n.htmlMenuSync, label: i18n.htmlSyncRoot, run: () => void syncRoot() },
+  { id: 'trash-file', group: i18n.htmlMenuSync, label: i18n.htmlTrashFile, run: () => void trashCurrentFile() },
+  { id: 'default', group: i18n.htmlMenuSystem, label: i18n.appCmdSetDefault, run: () => void setDefaultApp() },
 ]
 
 const commandPalette = createCommandPalette(baseCommands)
@@ -3574,7 +3576,7 @@ function openRecentDocument(index: number): void {
       const path = await invoke<string | null>('claim_recent', { index })
       if (path) await openDoc(path, true)
     } catch (e) {
-      renderStats(`Impossible d’ouvrir le document récent : ${String(e)}`)
+      renderStats(i18n.appRecentFailed(String(e)))
     }
   })()
 }
