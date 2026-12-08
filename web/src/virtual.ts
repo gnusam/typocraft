@@ -183,11 +183,21 @@ function estimateBase(b: BlockMeta, charsPerLine: number): number {
     case KIND.RULE:
       return 1 + 34
     case KIND.TABLE:
-      return Math.max(1, b.lines - 1) * 40 + 22
+      return Math.max(1, b.lines - 1) * (LINE_H + 13) + 23 // padding 6×2 + border 1；22 = margin-bottom
     case KIND.ALERT:
       return visual * LINE_H + 26 + 22
     default:
       return visual * LINE_H + GAP
+  }
+}
+
+/**
+ * Un en-tête court reste sur une ligne (« Pour quand » d'une colonne vide) ; les longs se replient,
+ * sinon le tableau déborde de la page.
+ */
+export function keepShortHeaders(el: HTMLElement) {
+  for (const th of el.querySelectorAll('th')) {
+    if ((th.textContent ?? '').length <= 24) th.style.whiteSpace = 'nowrap'
   }
 }
 
@@ -448,6 +458,7 @@ export class Virtualizer {
       el.style.top = `${this.yAt(i)}px`
       el.innerHTML = htmls[k]
       enableCheckboxes(el)
+      keepShortHeaders(el)
       this.content.appendChild(el)
       this.nodes.set(i, el)
       added.push({ i, el })
@@ -771,6 +782,7 @@ export class Virtualizer {
       this.release(el)
       el.innerHTML = htmls[k]
       enableCheckboxes(el)
+      keepShortHeaders(el)
       measured.push({ i, h: el.offsetHeight })
       // 定义改了 → 块里的图片/公式/图表要重新处理（不然还是旧内容）
       this.onMount?.(el, i)
@@ -862,6 +874,7 @@ export class Virtualizer {
       this.release(el)
       el.innerHTML = htmls[k]
       enableCheckboxes(el)
+      keepShortHeaders(el)
       patched.push({ i, el })
     }
     // 一次性量高度（一次布局），再统一重建偏移表 + 重排已挂载节点。

@@ -1602,26 +1602,29 @@ html[data-theme='dark'] .settings-test-result.err {
   width: 100%;
   margin: 0 0 22px;
   border-collapse: collapse;
-  font-size: 14.5px;
-  line-height: 1.7;
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-h);
 }
 
 #content th,
 #content td {
-  padding: 7px 0;
+  padding: 6px 13px;
   text-align: left;
-  border: 0;
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
 }
 
 #content th {
-  font-weight: 600;
-  color: var(--fg-dim);
+  font-weight: 700;
 }
 
-#content th + th,
-#content td + td {
-  padding-left: 28px;
+#content thead,
+#content tr:nth-child(2n) {
+  background: var(--code-bg);
+}
+
+/* Le code d'une ligne zébrée garde son fond distinct. */
+#content :is(thead, tr:nth-child(2n)) code {
+  background: var(--paper);
 }
 
 #content hr {

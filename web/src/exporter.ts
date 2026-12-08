@@ -9,6 +9,7 @@
 
 import html2canvas from 'html2canvas'
 import { restoreSvgTextSize } from './render-diagram'
+import { keepShortHeaders } from './virtual'
 
 /**
  * 在隐藏 iframe 里打印一段 HTML。
@@ -63,6 +64,7 @@ export function makeExportStage(htmls: string[]): HTMLElement {
     const d = document.createElement('div')
     d.className = 'blk'
     d.innerHTML = h
+    keepShortHeaders(d)
     stage.appendChild(d)
   }
   return stage
