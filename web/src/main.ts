@@ -2956,20 +2956,24 @@ let libraryRoot = ''
 let libraryOrigin = ''
 /** Dossier du document au dernier parcours : un onglet du même dossier n'en relance pas un. */
 let libraryDocDir: string | null = null
+/** Onglet dont le dossier a donné la liste affichée : une note cliquée se vérifie contre lui. */
+let libraryTab = ''
 const dirOf = (path: string) => path.replace(/[^\\/]*$/, '')
 
 /** Un seul parcours à la fois (le dossier peut être `~`), relancé au plus une fois à la fin. */
 const refreshLibrary = coalesce(async (stale) => {
   libraryDocDir = dirOf(docPath)
   library.setActive(docPath)
+  const tab = tid()
   let next: { root: string; origin: string; notes: NoteCard[] } = { root: '', origin: '', notes: [] }
   try {
-    next = await invoke('list_notes', { tab: tid() })
+    next = await invoke('list_notes', { tab })
   } catch (e) {
     renderStats(`Bibliothèque de notes : ${String(e).replace(/^Error:\s*/, '')}`)
   }
   // Une demande arrivée pendant le parcours le relance : celui-ci est périmé.
   if (stale()) return
+  libraryTab = tab
   libraryRoot = next.root
   libraryOrigin = next.origin
   library.setRoot(next.root)
@@ -2977,10 +2981,14 @@ const refreshLibrary = coalesce(async (stale) => {
   updateCrumb()
 })
 
-/** Note cliquée dans la bibliothèque : Rust revérifie le chemin avant de l'autoriser. */
+/**
+ * Note cliquée dans la bibliothèque : Rust revérifie le chemin avant de l'autoriser.
+ * Contre l'onglet de la liste affichée, pas l'onglet courant : juste après un changement
+ * d'onglet, la liste montre encore l'ancien dossier, que le nouvel onglet refuserait.
+ */
 async function openLibraryNote(path: string) {
   try {
-    const key = await invoke<string>('claim_library_note', { tab: tid(), path })
+    const key = await invoke<string>('claim_library_note', { tab: libraryTab || tid(), path })
     await openDoc(key, true)
   } catch (e) {
     renderStats(`Ouverture impossible : ${String(e)}`)

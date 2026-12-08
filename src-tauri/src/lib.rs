@@ -1337,13 +1337,27 @@ mod tests {
         std::fs::create_dir_all(dir.join("sous")).unwrap();
         std::fs::create_dir_all(dir.join("dossier.md")).unwrap();
         std::fs::create_dir_all(base.join("voisin")).unwrap();
+        // Ce que le parcours ignore : cachés, node_modules, *.assets, plus de 8 niveaux.
+        let limite = dir.join("a/b/c/d/e/f/g/h").join("limite.md");
+        let ignores = [
+            dir.join(".config").join("reglages.md"),
+            dir.join(".brouillon.md"),
+            dir.join("node_modules").join("paquet").join("lisez-moi.md"),
+            dir.join("schema.assets").join("legende.md"),
+            dir.join("a/b/c/d/e/f/g/h/i").join("profond.md"),
+        ];
         for (path, text) in [
             (dir.join("lisez-moi.md"), "# Projet\n"),
             (dir.join("idees.md"), "# Idées\n"),
             (dir.join("sous").join("journal.md"), "# Journal\n"),
             (dir.join("budget.txt"), "pas une note\n"),
             (base.join("voisin").join("prive.md"), "# Privé\n"),
-        ] {
+            (limite.clone(), "# Limite\n"),
+        ]
+        .into_iter()
+        .chain(ignores.iter().map(|p| (p.clone(), "# Ignorée\n")))
+        {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
         let s = |p: &Path| p.to_string_lossy().into_owned();
@@ -1361,10 +1375,18 @@ mod tests {
         let (root, origin) = library_root(&st, "t");
         assert_eq!(origin, RootOrigin::Document);
         let notes = app::notes::list(&root).unwrap();
-        assert_eq!(notes.len(), 3);
+        assert_eq!(notes.len(), 4);
         grant_listing(&st, origin, &notes);
         for card in &notes {
             assert!(require_grant(&st, &card.path).is_err(), "autorisé par la liste : {}", card.path);
+        }
+        // Ce qui s'ouvre est exactement ce que la liste montre.
+        let listed: HashSet<_> = notes.iter().map(|c| c.path.clone()).collect();
+        assert!(listed.contains(&canonical_key(&s(&limite)).unwrap()));
+        assert!(claim_note(&st, "t", &s(&limite)).is_ok());
+        for ignore in &ignores {
+            assert!(!listed.contains(&canonical_key(&s(ignore)).unwrap()), "listé : {}", ignore.display());
+            assert!(claim_note(&st, "t", &s(ignore)).is_err(), "accepté : {}", ignore.display());
         }
 
         let idees = s(&dir.join("idees.md"));

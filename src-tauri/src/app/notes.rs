@@ -78,15 +78,27 @@ fn is_note_ext(path: &Path) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown")
 }
 
+/// Noms que le parcours ignore : cachés, `node_modules`, et dossiers `*.assets`.
+fn skipped(name: &str, dir: bool) -> bool {
+    name.starts_with('.') || name == "node_modules" || (dir && name.ends_with(".assets"))
+}
+
 /// Chemin venu du front pour une note de la bibliothèque : une fois résolu (liens
-/// compris), un fichier Markdown sous le dossier. Comparaison par composants et casse
-/// exacte, `under_root` ignorant la casse.
+/// compris), un fichier Markdown que `walk` aurait listé. Comparaison par composants
+/// et casse exacte, `under_root` ignorant la casse.
 pub fn note_in_root(root: &str, path: &str) -> Result<String, String> {
     let root_key = canonical_key(root)?;
     let key = canonical_key(path)?;
     let file = Path::new(&key);
-    if !file.starts_with(&root_key) {
-        return Err("Ce fichier n’est pas dans le dossier de la bibliothèque".to_string());
+    let outside = || "Ce fichier n’est pas dans le dossier de la bibliothèque".to_string();
+    let rel = file.strip_prefix(&root_key).map_err(|_| outside())?;
+    let parts: Vec<_> = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let Some((name, dirs)) = parts.split_last() else {
+        return Err(outside());
+    };
+    // Mêmes refus que le parcours : un document dans `~` n'ouvre pas `~/.config`.
+    if dirs.len() > MAX_DEPTH || skipped(name, false) || dirs.iter().any(|d| skipped(d, true)) {
+        return Err(outside());
     }
     if !is_note_ext(file) || !file.is_file() {
         return Err("Ce chemin n’est pas une note Markdown".to_string());
@@ -157,14 +169,13 @@ fn walk(
                 return Ok(());
             }
             let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') || name == "node_modules" {
-                continue;
-            }
             let path = entry.path();
             let Ok(kind) = entry.file_type() else { continue };
+            if skipped(&name.to_string_lossy(), kind.is_dir()) {
+                continue;
+            }
             if kind.is_dir() {
-                if depth < MAX_DEPTH && !name.ends_with(".assets") {
+                if depth < MAX_DEPTH {
                     queue.push_back((path, depth + 1));
                 }
                 continue;
