@@ -17,7 +17,7 @@ export E2E_BIN="${E2E_BIN:-$here/../../src-tauri/target/debug/typocraft}"
 size=1600x1000
 
 free_display() {
-  n=87
+  n=$1
   while [ $n -lt 300 ]; do
     if [ ! -e /tmp/.X$n-lock ] && ! grep -q "/tmp/.X11-unix/X$n\$" /proc/net/unix; then
       echo $n
@@ -30,9 +30,12 @@ free_display() {
 }
 
 status=0
+# Un numéro neuf à chaque passe : un client de la passe précédente ne retombe pas sur l'écran.
+next=87
 for dpi in ${E2E_DPI:-84 144}; do
   work=$(mktemp -d)
-  n=$(free_display)
+  n=$(free_display $next)
+  next=$((n + 1))
   # -noreset : sans lui, Xvfb se réinitialise quand son dernier client part (xdpyinfo, xrdb),
   # efface les ressources posées et peut couper i3 en plein démarrage.
   Xvfb :$n -screen 0 ${size}x24 -dpi "$dpi" -nolisten tcp -noreset >"$work/xvfb.log" 2>&1 &
@@ -74,6 +77,7 @@ for dpi in ${E2E_DPI:-84 144}; do
   done
   if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window; then
     echo "i3 ne démarre pas, traces dans $work" >&2
+    ps -eo pid,stat,etime,args | grep "[i]3 -c" >&2 || true
     status=1
   elif ! HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
     XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" NO_AT_BRIDGE=1 \

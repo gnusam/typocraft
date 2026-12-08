@@ -186,9 +186,12 @@ async function main() {
     }
     await settled()
 
-    // Entrée sous le schéma, frappe rapide derrière : ce qui est au-dessus n'est ni effacé ni
-    // redessiné (pas de clignotement). La recherche peut faire défiler la vue : retour en haut
-    // à la molette (le pointeur est sur la page), schéma entier à l'écran.
+    // Entrée sous le schéma, frappe rapide derrière : rien ne bouge au-dessus du curseur dans les
+    // captures. Limite : sous Xvfb, un remplacement complet de la vue (ce que faisait chaque
+    // Entrée avant le correctif) ne se voit pas non plus ; la fenêtre réduite aux blocs changés
+    // est vérifiée par le test Rust `entree_n_annonce_que_les_blocs_changes` et par le fuzz.
+    // La recherche peut faire défiler la vue : retour en haut à la molette (le pointeur est sur
+    // la page), schéma entier à l'écran.
     await clickOn('Sous le')
     xdo('click', '--repeat', '10', '--delay', '30', '4')
     await settled()
@@ -196,8 +199,7 @@ async function main() {
     const c = await waitCaret()
     const above = { x: 420, y: TOP + 10, w: 1170, h: Math.max(10, c.y - 40 - TOP) }
     const before = shot()
-    // Nouveau bloc, puis retour simple dans ce bloc (même nombre de blocs : c'est ce cas qui
-    // faisait reconstruire toute la vue).
+    // Nouveau bloc, puis retour simple dans ce bloc.
     await key('Return')
     await type('Fin', 1)
     const after = [shot(), shot()]
@@ -207,7 +209,7 @@ async function main() {
     await sleep(500)
     after.push(shot())
     const changed = after.map((a) => changedPixels(before, a, above))
-    check(changed.every((n) => n <= 400), 'pas de re-rendu de la page à l’Entrée', `pixels changés ${changed.join(' ')} (${before})`)
+    check(changed.every((n) => n <= 400), 'rien ne bouge au-dessus du curseur à l’Entrée', `pixels changés ${changed.join(' ')} (${before})`)
     text = text.replace('Sous le schéma.\n', 'Sous le schéma.\n\nFin\n2\n')
     text = await saved(doc, text, 'nouveau paragraphe sous le schéma')
 
