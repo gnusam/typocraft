@@ -62,20 +62,17 @@ for dpi in ${E2E_DPI:-84 144}; do
   printf '# i3 config file (v4)\nfont pango:DejaVu Sans 8\n' >"$work/i3.conf"
   echo "== DPI $dpi, écran :$n"
   # i3 met plusieurs secondes au premier lancement (fontconfig remplit son cache dans le HOME
-  # neuf) et abandonne parfois au démarrage (« Failed to intern the WM_Sn atom ») : trois essais.
-  i3pid=
-  for _ in 1 2 3; do
-    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CACHE_HOME="$work/home/.cache" \
-      i3 -c "$work/i3.conf" >>"$work/i3.log" 2>&1 &
-    i3pid=$!
-    for _ in $(seq 300); do
-      xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window && break 2
-      kill -0 $i3pid 2>/dev/null || break
-      sleep 0.1
-    done
-    kill $i3pid 2>/dev/null || true
+  # neuf). Prêt quand la racine désigne sa fenêtre : « window id », car le message d'absence de
+  # l'atome (« no such atom on any window ») contient aussi « window ».
+  HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CACHE_HOME="$work/home/.cache" \
+    i3 -c "$work/i3.conf" >"$work/i3.log" 2>&1 &
+  i3pid=$!
+  for _ in $(seq 300); do
+    xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && break
+    kill -0 $i3pid 2>/dev/null || break
+    sleep 0.1
   done
-  if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window; then
+  if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
     echo "i3 ne démarre pas, traces dans $work" >&2
     ps -eo pid,stat,etime,args | grep "[i]3 -c" >&2 || true
     status=1

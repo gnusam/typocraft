@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const bin = process.env.E2E_BIN
@@ -297,7 +297,67 @@ async function main() {
   } finally {
     app.kill()
   }
+  // Fenêtre de la première instance détruite avant d'ouvrir la seconde (sinon `search` peut
+  // tomber sur une fenêtre en cours de destruction).
+  await new Promise((r) => (app.exitCode !== null || app.signalCode !== null ? r() : app.once('exit', r)))
+  for (let i = 0; i < 50 && spawnSync('xdotool', ['search', '--name', '^Typocraft$']).status === 0; i++) await sleep(100)
+  await races()
   if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
+}
+
+/**
+ * Frappes arrivées avant la réponse de Rust à une Entrée. Sur un gros document, chaque Entrée
+ * reconstruit l'index des blocs : la réponse tarde de façon sûre, et la course se joue à coup sûr.
+ */
+async function races() {
+  const doc = join(work, 'doc', 'courses.md')
+  const filler = 'Remplissage du gros document, qui ralentit la réponse à chaque Entrée.\n\n'
+  let text =
+    'Coupe ici maintenant.\n\n> Citation paresseuse\nsuite paresseuse\n\nAccent sur Hello.\n\n' +
+    filler.repeat(20000)
+  writeFileSync(doc, text)
+  const app = spawn(bin, [doc], { stdio: ['ignore', 'inherit', 'inherit'] })
+  try {
+    const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
+    xdo('windowfocus', '--sync', win)
+    await sleep(3000)
+
+    // Frappe sans délai derrière l'Entrée : elle doit être reportée dans le texte confirmé.
+    // Coupure devant une espace : le curseur confirmé tombe au début du mot, dans le nouveau
+    // paragraphe.
+    await clickOn('ici maintenant')
+    await key('Right', 'Right', 'Right')
+    xdo('key', '--delay', '1', 'Return', 'type', '--delay', '1', 'X')
+    await sleep(1000)
+    text = text.replace('Coupe ici maintenant.', 'Coupe ici\n\nXmaintenant.')
+    text = await saved(doc, text, 'frappe sans délai après une Entrée devant une espace')
+
+    // Citation suivie d'une ligne paresseuse : Entrée en fin de première ligne coupe le
+    // paragraphe, la ligne paresseuse devient le nouveau paragraphe de la citation ; le bloc
+    // confirmé reste la citation mais son texte change, et la frappe rapide est reportée.
+    await clickOn('Citation paresseuse')
+    await key('End')
+    xdo('key', '--delay', '1', 'Return', 'type', '--delay', '1', 'X')
+    await sleep(1000)
+    text = text.replace('> Citation paresseuse\nsuite', '> Citation paresseuse\n>\n> Xsuite')
+    text = await saved(doc, text, 'frappe sans délai après une Entrée dans une citation paresseuse')
+
+    // Touche morte (^) sans délai après une Entrée, `e` après la réponse de Rust : la composition
+    // (pré-édition du module de saisie simple de GTK) est en cours quand le bloc confirmé arrive,
+    // le report de frappes attend sa fin. `edit` bloque la boucle GTK : les touches tapées pendant
+    // le premier aller-retour passent après sa réponse, d'où une seconde Entrée, dont la réponse
+    // tombe, elle, pendant la composition.
+    const spare = run('xmodmap', ['-pke']).split('\n').find((l) => /^keycode\s+\d+ =\s*$/.test(l))
+    run('xmodmap', ['-e', `${spare.trim()} dead_circumflex`])
+    await clickOn('Hello')
+    await key('Right', 'Right', 'Right')
+    xdo('key', '--delay', '1', 'Return', 'Right', 'Return', 'dead_circumflex', 'sleep', '1.5', 'key', 'e')
+    await sleep(1000)
+    text = text.replace('Accent sur Hello.', 'Accent sur Hel\n\nl\n\nêo.')
+    text = await saved(doc, text, 'touche morte en cours de composition au retour d’une Entrée')
+  } finally {
+    app.kill()
+  }
 }
 
 main().catch((e) => {
