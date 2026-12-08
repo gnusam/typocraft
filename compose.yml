@@ -3,8 +3,8 @@
 #   docker buildx bake --allow=network.host dev   image (une fois, puis après modification du Dockerfile ; "compose build" ne transmet pas --allow)
 #   docker compose up -d dev                 puis docker compose exec -T dev <commande>
 #   docker compose up test                   tsc, build web, npm test, cargo test
-#   docker compose up build                  binaire debug : src-tauri/target/debug/md-editor
-#   docker compose up release                binaire optimisé : src-tauri/target/release/md-editor
+#   docker compose up build                  binaire debug : src-tauri/target/debug/typocraft
+#   docker compose up release                binaire optimisé : src-tauri/target/release/typocraft
 #
 # Tout reste sur le réseau de l'hôte : aucun réseau docker n'est créé.
 # Libs requises sur l'hôte (paquets Arch) : webkit2gtk-4.1, gtk3, libsoup3, glib2, cairo, gdk-pixbuf2, dbus, wayland ;

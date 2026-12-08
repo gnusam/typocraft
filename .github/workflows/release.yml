@@ -124,7 +124,7 @@ jobs:
 
       - name: 校验签名（仅在配置了证书时）
         if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
-        run: codesign -dv --verbose=4 "src-tauri/target/release/bundle/macos/MarkEditor.app"
+        run: codesign -dv --verbose=4 "src-tauri/target/release/bundle/macos/Typocraft.app"
 
       # 产物名归一化成带版本号的格式（Release 里挂的是这些名字）
       - name: 归一化文件名

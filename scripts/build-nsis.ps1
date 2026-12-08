@@ -33,9 +33,9 @@ function Replace-Checked([string]$file, [string]$pattern, [scriptblock]$make, [i
 
 # 1) 先让 tauri 生成安装包模板（这一步必然在 makensis 阶段失败，模板已经就位）
 Write-Host '[1/4] tauri build --bundles nsis（生成模板，makensis 阶段预期失败）'
-# 正在运行的实例会锁住 target\release\md-editor.exe，cargo 覆写会报 "拒绝访问 (os error 5)"。
+# 正在运行的实例会锁住 target\release\typocraft.exe，cargo 覆写会报 "拒绝访问 (os error 5)"。
 # 这里只报告不自动杀——应用可能有未保存的编辑。
-$running = @(Get-Process md-editor -ErrorAction SilentlyContinue)
+$running = @(Get-Process typocraft-ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
   throw "MarkEditor 正在运行（pid: $($running.Id -join ', ')），会锁住 exe 导致编译失败。请先关闭它再打包。"
 }

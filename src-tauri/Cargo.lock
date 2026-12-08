@@ -2267,30 +2267,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "md-editor"
-version = "0.2.2"
-dependencies = [
- "chrono",
- "comrak",
- "hmac",
- "keyring",
- "quick-xml 0.41.0",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "syntect",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "webview2-com",
- "windows",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4540,6 +4516,30 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "typocraft"
+version = "0.2.2"
+dependencies = [
+ "chrono",
+ "comrak",
+ "hmac",
+ "keyring",
+ "quick-xml 0.41.0",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "syntect",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "webview2-com",
+ "windows",
+]
 
 [[package]]
 name = "uds_windows"
