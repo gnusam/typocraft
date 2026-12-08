@@ -8,6 +8,7 @@
  */
 
 import html2canvas from 'html2canvas'
+import { t } from './i18n'
 import { restoreSvgTextSize } from './render-diagram'
 import { keepShortHeaders } from './virtual'
 
@@ -79,7 +80,7 @@ export async function elementToPng(el: HTMLElement): Promise<Uint8Array> {
     onclone: (_doc, clone) => restoreSvgTextSize(clone),
   })
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) throw new Error('Échec de la conversion du canvas en PNG')
+  if (!blob) throw new Error(t.exportPngFailed)
   return new Uint8Array(await blob.arrayBuffer())
 }
 

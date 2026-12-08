@@ -9,6 +9,7 @@
  * 把一个 1px 宽的 textarea 挪到渲染层光标处，候选窗就落在对的地方。
  */
 
+import { t } from './i18n'
 import { ImeGuard } from './ime'
 
 export type ProxyHandlers = {
@@ -32,7 +33,7 @@ export class Proxy {
     ta.className = 'md-proxy'
     ta.spellcheck = false
     ta.setAttribute('autocomplete', 'off')
-    ta.setAttribute('aria-label', 'Zone de saisie Markdown')
+    ta.setAttribute('aria-label', t.appInputLabel)
     this.ta = ta
     this.overlay.appendChild(ta)
 

@@ -14,6 +14,8 @@
  * 队列是**串行**的：一次只传一个（并发上传容易把顺序搞乱，也不好报进度）。
  */
 
+import { t } from './i18n'
+
 /** S3 配置（与服务端对应；本地不存任何密钥）。 */
 export type S3Config = {
   /** 预签名服务地址，如 "https://api.example.com/presign" */
@@ -113,8 +115,8 @@ export class UploadQueue {
   private async run(task: UploadTask): Promise<void> {
     const payload = this.payloads.get(task.id)
     try {
-      if (!payload) throw new Error('Contenu à envoyer perdu')
-      assertHttps(this.cfg.endpoint, 'Service de pré-signature')
+      if (!payload) throw new Error(t.s3PayloadLost)
+      assertHttps(this.cfg.endpoint, t.s3Presigner)
       task.state = 'signing'
       task.progress = 0.1
       this.emit()
@@ -130,12 +132,12 @@ export class UploadQueue {
           size: task.bytes,
         }),
       })
-      if (!res.ok) throw new Error(`Échec de la pré-signature : HTTP ${res.status}`)
+      if (!res.ok) throw new Error(t.s3PresignFailed(res.status))
       const reply = (await res.json()) as PresignReply
       const uploadUrl = reply.upload_url ?? reply.uploadUrl
       const publicUrl = reply.public_url ?? reply.publicUrl
-      if (!uploadUrl) throw new Error('Le service de pré-signature n’a pas renvoyé upload_url')
-      assertHttps(uploadUrl, 'URL d’envoi')
+      if (!uploadUrl) throw new Error(t.s3NoUploadUrl)
+      assertHttps(uploadUrl, t.s3UploadUrl)
 
       task.state = 'uploading'
       task.progress = 0.5
@@ -145,7 +147,7 @@ export class UploadQueue {
         headers: { 'content-type': payload.contentType },
         body: payload.bytes as unknown as string,
       })
-      if (!put.ok) throw new Error(`Échec de l’envoi : HTTP ${put.status}`)
+      if (!put.ok) throw new Error(t.s3UploadStatus(put.status))
       task.state = 'done'
       task.progress = 1
       task.publicUrl = publicUrl ?? `${this.cfg.public_base}/${key}`
@@ -165,7 +167,7 @@ export class UploadQueue {
     const waiter = this.waiters.get(id)
     this.waiters.delete(id)
     if (!waiter) return
-    if (err || !url) waiter.reject(err ?? new Error('Échec de l’envoi'))
+    if (err || !url) waiter.reject(err ?? new Error(t.s3UploadFailed))
     else waiter.resolve(url)
   }
 
@@ -179,9 +181,9 @@ function assertHttps(url: string, label: string): void {
   try {
     parsed = new URL(url)
   } catch {
-    throw new Error(`${label} : adresse invalide`)
+    throw new Error(t.s3InvalidUrl(label))
   }
-  if (parsed.protocol !== 'https:') throw new Error(`${label} : https obligatoire`)
+  if (parsed.protocol !== 'https:') throw new Error(t.s3HttpsRequired(label))
 }
 
 /**
@@ -193,11 +195,11 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
   const bucket = cfg.bucket.trim()
   const region = cfg.region.trim()
   const publicBase = cfg.public_base.trim()
-  if (!endpoint) throw new Error('Renseignez d’abord l’URL du service de pré-signature')
-  if (!bucket) throw new Error('Renseignez d’abord le bucket')
-  if (!region) throw new Error('Renseignez d’abord la région')
-  assertHttps(endpoint, 'Service de pré-signature')
-  if (publicBase) assertHttps(publicBase, 'Préfixe d’URL publique')
+  if (!endpoint) throw new Error(t.s3NeedEndpoint)
+  if (!bucket) throw new Error(t.s3NeedBucket)
+  if (!region) throw new Error(t.s3NeedRegion)
+  assertHttps(endpoint, t.s3Presigner)
+  if (publicBase) assertHttps(publicBase, t.s3PublicBase)
 
   let res: Response
   try {
@@ -213,19 +215,19 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
       }),
     })
   } catch {
-    throw new Error('Service de pré-signature injoignable (erreur réseau ou restriction CORS)')
+    throw new Error(t.s3Unreachable)
   }
-  if (!res.ok) throw new Error(`Le service de pré-signature a répondu HTTP ${res.status}`)
+  if (!res.ok) throw new Error(t.s3Status(res.status))
   let reply: PresignReply
   try {
     reply = (await res.json()) as PresignReply
   } catch {
-    throw new Error('Le service de pré-signature n’a pas renvoyé de JSON')
+    throw new Error(t.s3NoJson)
   }
   const uploadUrl = reply.upload_url ?? reply.uploadUrl
-  if (!uploadUrl) throw new Error('Le service de pré-signature n’a pas renvoyé upload_url')
-  assertHttps(uploadUrl, 'URL d’envoi')
-  return `Service de pré-signature OK · ${new URL(endpoint).host}`
+  if (!uploadUrl) throw new Error(t.s3NoUploadUrl)
+  assertHttps(uploadUrl, t.s3UploadUrl)
+  return t.s3TestOk(new URL(endpoint).host)
 }
 
 const TEST_CFG: S3Config = {

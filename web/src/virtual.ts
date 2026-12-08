@@ -571,7 +571,7 @@ export class Virtualizer {
         best = kind
       }
     }
-    if (best < 0) return 'aucun'
+    if (best < 0) return 'aucun' // i18n: diagnostic
     const name = Object.keys(KIND).find((k) => (KIND as never as Record<string, number>)[k] === best)
     return `${name} ${sum.toFixed(0)} px`
   }
@@ -587,7 +587,7 @@ export class Virtualizer {
       const meta = this.meta[j]
       if (!meta) continue
       out.push(
-        `#${j} k${meta.kind} l${meta.lines} c${meta.chars} estimé ${estimateHeight(meta, this.charsPerLine, this.scale)} réel ${el.offsetHeight}`,
+        `#${j} k${meta.kind} l${meta.lines} c${meta.chars} estimé ${estimateHeight(meta, this.charsPerLine, this.scale)} réel ${el.offsetHeight}`, // i18n: diagnostic
       )
     }
     return out
@@ -649,7 +649,7 @@ export class Virtualizer {
       const jump = Math.abs(el.getBoundingClientRect().top - b)
       if (jump > this.maxDrift) {
         this.maxDrift = jump
-        this.driftInfo = `bloc #${i} | ancre #${anchor} | ${measured.length} blocs mesurés (bloc de référence ${touched.has(i) ? 'mesuré' : 'non mesuré'} cette fois) | défilement ${Math.round(scrollBefore)}→${Math.round(this.scroller.scrollTop)} px`
+        this.driftInfo = `bloc #${i} | ancre #${anchor} | ${measured.length} blocs mesurés (bloc de référence ${touched.has(i) ? 'mesuré' : 'non mesuré'} cette fois) | défilement ${Math.round(scrollBefore)}→${Math.round(this.scroller.scrollTop)} px` // i18n: diagnostic
       }
     }
   }

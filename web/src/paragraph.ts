@@ -7,6 +7,8 @@
  * 这一层是**纯函数**：输入块内源码，输出替换文本，不碰 DOM。
  */
 
+import { t } from './i18n'
+
 /** 段落命令 id。 */
 export type BlockCommand =
   | 'h1'
@@ -36,26 +38,26 @@ export type BlockCommandItem = {
 
 /** 段落命令表（顺序 = 菜单顺序）。 */
 export const BLOCK_COMMANDS: BlockCommandItem[] = [
-  { cmd: 'h1', label: 'Titre 1', hint: 'Ctrl+1' },
-  { cmd: 'h2', label: 'Titre 2', hint: 'Ctrl+2' },
-  { cmd: 'h3', label: 'Titre 3', hint: 'Ctrl+3' },
-  { cmd: 'h4', label: 'Titre 4', hint: 'Ctrl+4' },
-  { cmd: 'h5', label: 'Titre 5', hint: 'Ctrl+5' },
-  { cmd: 'h6', label: 'Titre 6', hint: 'Ctrl+6' },
-  { cmd: 'p', label: 'Corps de texte', hint: 'Ctrl+0' },
-  { cmd: 'quote', label: 'Citation' },
-  { cmd: 'ul', label: 'Liste à puces' },
-  { cmd: 'ol', label: 'Liste numérotée' },
-  { cmd: 'task', label: 'Liste de tâches' },
-  { cmd: 'code', label: 'Bloc de code' },
-  { cmd: 'math', label: 'Bloc de formule' },
-  { cmd: 'callout', label: 'Encadré d’alerte' },
-  { cmd: 'hr', label: 'Séparateur' },
-  { cmd: 'table', label: 'Tableau' },
+  { cmd: 'h1', label: t.paraHeading(1), hint: 'Ctrl+1' },
+  { cmd: 'h2', label: t.paraHeading(2), hint: 'Ctrl+2' },
+  { cmd: 'h3', label: t.paraHeading(3), hint: 'Ctrl+3' },
+  { cmd: 'h4', label: t.paraHeading(4), hint: 'Ctrl+4' },
+  { cmd: 'h5', label: t.paraHeading(5), hint: 'Ctrl+5' },
+  { cmd: 'h6', label: t.paraHeading(6), hint: 'Ctrl+6' },
+  { cmd: 'p', label: t.paraText, hint: 'Ctrl+0' },
+  { cmd: 'quote', label: t.paraQuote },
+  { cmd: 'ul', label: t.paraBulletList },
+  { cmd: 'ol', label: t.paraOrderedList },
+  { cmd: 'task', label: t.paraTaskList },
+  { cmd: 'code', label: t.paraCode },
+  { cmd: 'math', label: t.paraMath },
+  { cmd: 'callout', label: t.paraCallout },
+  { cmd: 'hr', label: t.paraRule },
+  { cmd: 'table', label: t.paraTable },
 ]
 
 /** 插入的表格模板。 */
-const TABLE_TEMPLATE = ['| Colonne 1 | Colonne 2 |', '| --- | --- |', '|  |  |'].join('\n')
+const TABLE_TEMPLATE = [`| ${t.paraColumn(1)} | ${t.paraColumn(2)} |`, '| --- | --- |', '|  |  |'].join('\n')
 
 /** 行首结构：缩进 + 块标记 + 正文。 */
 type Head = { indent: string; marker: string; text: string }

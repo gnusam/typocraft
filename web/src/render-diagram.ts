@@ -6,6 +6,7 @@
  * （项目核心诉求是「大文件不卡」）。
  */
 import type { Mermaid } from 'mermaid'
+import { t } from './i18n'
 
 /** 已增强过的节点（幂等靠它，避免重复渲染）。 */
 const DONE = 'data-md-enhanced'
@@ -107,7 +108,7 @@ function degrade(old: Element, src: string, err: unknown): void {
 
   const msg = document.createElement('div')
   msg.className = 'md-mermaid-error-msg'
-  msg.textContent = `Échec du rendu du diagramme : ${err instanceof Error ? err.message : String(err)}`
+  msg.textContent = t.diagRenderFailed(err instanceof Error ? err.message : String(err))
   box.appendChild(msg)
 
   const pre = document.createElement('pre')
@@ -268,9 +269,9 @@ export async function runDiagramSelfTest(): Promise<string> {
     })
     root.remove()
     check(
-      'timeline : écart entre les lignes',
+      'timeline : écart entre les lignes', // i18n: diagnostic
       'au moins 0,9 hauteur de glyphe',
-      gaps.map((g) => g.toFixed(2)).join(' ') || 'aucune ligne',
+      gaps.map((g) => g.toFixed(2)).join(' ') || 'aucune ligne', // i18n: diagnostic
       gaps.length > 0 && gaps.every((g) => g >= 0.9),
     )
   }
@@ -288,9 +289,9 @@ export async function runDiagramSelfTest(): Promise<string> {
     ])
     root.remove()
     check(
-      'flowchart : libellé long non rogné',
-      'contenu pas plus large que sa boîte',
-      widths.map((w) => w.join('/')).join(' ') || 'aucun libellé',
+      'flowchart : libellé long non rogné', // i18n: diagnostic
+      'contenu pas plus large que sa boîte', // i18n: diagnostic
+      widths.map((w) => w.join('/')).join(' ') || 'aucun libellé', // i18n: diagnostic
       widths.length > 0 && widths.every(([content, box]) => content <= box + 1),
     )
   }

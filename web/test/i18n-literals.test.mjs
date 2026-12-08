@@ -11,14 +11,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 /** Fichiers pas encore migrés. Chaque étape retire les siens. */
 const EN_ATTENTE = [
   'web/index.html',
-  'web/src/exporter.ts',
-  'web/src/library.ts',
   'web/src/main.ts',
-  'web/src/paragraph.ts',
-  'web/src/render-diagram.ts',
-  'web/src/s3.ts',
   'web/src/ui.ts',
-  'web/src/virtual.ts',
   'src-tauri/src/doc/edit_fuzz.rs',
   'src-tauri/src/lib.rs',
 ]

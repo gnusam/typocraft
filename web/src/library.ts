@@ -1,5 +1,7 @@
 /** 笔记库：全部笔记 / 无标签 / 星标 / 标签。正文仍由编辑器打开。 */
 
+import { locale, t } from './i18n'
+
 export type NoteCard = {
   path: string
   title: string
@@ -28,11 +30,11 @@ export function createLibrary(h: Handlers) {
   const el = document.createElement('aside')
   el.id = 'library'
   el.innerHTML = `
-    <nav id="lib-nav" aria-label="Catégories de notes"></nav>
+    <nav id="lib-nav" aria-label="${t.libCategories}"></nav>
     <section id="lib-list">
       <header class="lib-list-head">
-        <strong id="lib-title">Toutes les notes</strong>
-        <button type="button" id="lib-new" class="lib-text">Nouveau</button>
+        <strong id="lib-title">${t.libAllNotes}</strong>
+        <button type="button" id="lib-new" class="lib-text">${t.libNew}</button>
       </header>
       <div id="lib-tags" class="lib-tags"></div>
       <div id="lib-cards"></div>
@@ -59,7 +61,7 @@ export function createLibrary(h: Handlers) {
 
   const paint = () => {
     const current = filter
-    const tags = [...new Set(notes.flatMap((n) => n.tags))].sort((a, b) => a.localeCompare(b, 'fr-FR'))
+    const tags = [...new Set(notes.flatMap((n) => n.tags))].sort((a, b) => a.localeCompare(b, locale))
     nav.replaceChildren()
     const addBtn = (label: string, count: number, on: boolean, click: () => void) => {
       const b = document.createElement('button')
@@ -72,24 +74,24 @@ export function createLibrary(h: Handlers) {
     if (!root) {
       const empty = document.createElement('div')
       empty.className = 'lib-empty'
-      empty.innerHTML = `<p>Choisissez un dossier comme bibliothèque de notes. Ses fichiers Markdown seront listés ici, sans que leur contenu soit modifié.</p>`
+      empty.innerHTML = `<p>${t.libEmptyRoot}</p>`
       const pick = document.createElement('button')
       pick.type = 'button'
       pick.className = 'lib-pick'
-      pick.textContent = 'Choisir le dossier'
+      pick.textContent = t.libPickRoot
       pick.onclick = () => h.onPickRoot()
       empty.appendChild(pick)
       nav.appendChild(empty)
     } else {
-      addBtn('Toutes', notes.length, filter.kind === 'all', () => setFilter({ kind: 'all' }))
+      addBtn(t.libAll, notes.length, filter.kind === 'all', () => setFilter({ kind: 'all' }))
       addBtn(
-        'Sans tag',
+        t.libUntagged,
         notes.filter((n) => n.tags.length === 0).length,
         filter.kind === 'untagged',
         () => setFilter({ kind: 'untagged' }),
       )
       addBtn(
-        'Favoris',
+        t.libStarred,
         notes.filter((n) => n.starred).length,
         filter.kind === 'starred',
         () => setFilter({ kind: 'starred' }),
@@ -97,13 +99,13 @@ export function createLibrary(h: Handlers) {
       const trash = document.createElement('button')
       trash.type = 'button'
       trash.className = 'lib-nav-btn'
-      trash.innerHTML = `<span>Corbeille</span>`
+      trash.innerHTML = `<span>${t.trashTitle}</span>`
       trash.onclick = () => h.onTrash()
       nav.appendChild(trash)
       if (tags.length) {
         const cap = document.createElement('p')
         cap.className = 'lib-cap'
-        cap.textContent = 'Tags'
+        cap.textContent = t.libTags
         nav.appendChild(cap)
         for (const tag of tags) {
           addBtn(
@@ -117,18 +119,18 @@ export function createLibrary(h: Handlers) {
       const change = document.createElement('button')
       change.type = 'button'
       change.className = 'lib-nav-btn faint'
-      change.textContent = 'Changer de dossier'
+      change.textContent = t.libChangeRoot
       change.onclick = () => h.onPickRoot()
       nav.appendChild(change)
     }
 
     title.textContent =
       current.kind === 'all'
-        ? 'Toutes les notes'
+        ? t.libAllNotes
         : current.kind === 'untagged'
-          ? 'Sans tag'
+          ? t.libUntagged
           : current.kind === 'starred'
-            ? 'Favoris'
+            ? t.libStarred
             : `#${current.tag}`
 
     const list = filtered()
@@ -141,7 +143,7 @@ export function createLibrary(h: Handlers) {
     if (list.length === 0) {
       const p = document.createElement('p')
       p.className = 'lib-empty'
-      p.textContent = notes.length === 0 ? 'Aucun fichier Markdown dans ce dossier.' : 'Aucune note dans cette catégorie.'
+      p.textContent = notes.length === 0 ? t.libNoFile : t.libNoNote
       cards.appendChild(p)
     }
     for (const note of list) {
@@ -151,14 +153,14 @@ export function createLibrary(h: Handlers) {
       const when = note.modified_ms ? fmt(note.modified_ms) : ''
       row.innerHTML = `<span class="lib-card-title"></span><span class="lib-card-preview"></span><span class="lib-card-meta"></span>`
       row.querySelector('.lib-card-title')!.textContent = note.title
-      row.querySelector('.lib-card-preview')!.textContent = note.preview || 'Pas d’autre contenu'
-      row.querySelector('.lib-card-meta')!.textContent = [note.tags.map((t) => `#${t}`).join(' '), when]
+      row.querySelector('.lib-card-preview')!.textContent = note.preview || t.libNoPreview
+      row.querySelector('.lib-card-meta')!.textContent = [note.tags.map((tag) => `#${tag}`).join(' '), when]
         .filter(Boolean)
         .join('  ·  ')
       const star = document.createElement('span')
       star.className = 'lib-star' + (note.starred ? ' on' : '')
       star.textContent = note.starred ? '★' : '☆'
-      star.title = note.starred ? 'Retirer des favoris' : 'Ajouter aux favoris'
+      star.title = note.starred ? t.libUnstar : t.libStar
       star.onclick = (e) => {
         e.stopPropagation()
         h.onToggleStar(note)
@@ -180,7 +182,7 @@ export function createLibrary(h: Handlers) {
     tagRow.hidden = false
     const label = document.createElement('span')
     label.className = 'lib-tag-label'
-    label.textContent = 'Tags de la note'
+    label.textContent = t.libNoteTags
     tagRow.appendChild(label)
     for (const tag of cur.tags) {
       const chip = document.createElement('button')
@@ -192,7 +194,7 @@ export function createLibrary(h: Handlers) {
     }
     const input = document.createElement('input')
     input.className = 'lib-tag-input'
-    input.placeholder = 'Ajouter un tag'
+    input.placeholder = t.libAddTag
     input.onkeydown = (e) => {
       if (e.key !== 'Enter') return
       const tag = input.value.trim().replace(/^#/, '')
