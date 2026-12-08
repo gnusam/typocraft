@@ -90,20 +90,20 @@ The Rust side owns the document: source text, block index and undo stack. The we
 flowchart TB
     subgraph WEB["Web view, TypeScript"]
         direction TB
-        V["Virtual<br/>scroller"]:::node
-        I["Input and<br/>caret"]:::node
-        P["Panels, diagrams<br/>and math"]:::node
+        V["Virtual<br/>scroller"]:::worker
+        I["Input and<br/>caret"]:::worker
+        P["Panels, diagrams<br/>and math"]:::worker
     end
     IPC["Tauri IPC"]:::bridge
     subgraph CORE["Rust"]
         direction TB
-        M["Document model<br/>and rendering"]:::node
-        S["Files, history,<br/>trash and notes"]:::node
-        X["HTML export<br/>and S3 sync"]:::node
+        M["Document model<br/>and rendering"]:::worker
+        S["Files, history,<br/>trash and notes"]:::worker
+        X["HTML export<br/>and S3 sync"]:::worker
     end
     WEB <--> IPC
     IPC <--> CORE
-    classDef node fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
+    classDef worker fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
     classDef bridge fill:#F5A623,stroke:#333333,color:#333333,stroke-width:2px;
 ```
 
