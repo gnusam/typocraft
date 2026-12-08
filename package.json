@@ -7,9 +7,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/laoertongxue/MarkEditor.git"
+    "url": "https://github.com/gnusam/typocraft"
   },
-  "homepage": "https://github.com/laoertongxue/MarkEditor",
+  "homepage": "https://github.com/gnusam/typocraft",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
