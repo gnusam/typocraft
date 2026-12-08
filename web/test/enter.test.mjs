@@ -56,6 +56,8 @@ assert.deepEqual(at(KIND.LIST, fenced, 16), { text: '- a\n  ```\n  code\n  \n  `
 assert.deepEqual(at(KIND.LIST, '- ```\n  x\n  ```', 5), { text: '- ```\n  \n  x\n  ```', caret: 8, tail: '' })
 // Après la clôture : point suivant, comme ailleurs dans la liste.
 assert.deepEqual(at(KIND.LIST, fenced), { text: fenced, caret: fenced.length, tail: '\n- ' })
+// Code en ligne entre ``` en tête de point : pas une clôture, Entrée ouvre le point suivant.
+assert.deepEqual(at(KIND.LIST, '- ```x``` y'), { text: '- ```x``` y', caret: 11, tail: '\n- ' })
 // Même chose dans une citation : la ligne garde son `>`.
 assert.deepEqual(at(KIND.QUOTE, '> ```\n> code\n> ```', 12), { text: '> ```\n> code\n> \n> ```', caret: 15, tail: '' })
 

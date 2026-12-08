@@ -30,8 +30,8 @@ const QUOTE = /^[ \t]{0,3}(?:>[ \t]?)+/
 const FENCE = /^[ \t]*(`{3,}|~{3,}|-{3,})[ \t]*$/
 /** Devant le contenu d'une ligne : `>` de citation, puis retrait ou puce de liste. */
 const LEAD = /^([ \t]{0,3}(?:>[ \t]?)*)([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)/
-/** Ouverture d'un bloc de code clôturé (la suite peut porter la langue). */
-const OPEN = /^(`{3,}|~{3,})/
+/** Ouverture d'un bloc de code clôturé (la suite peut porter la langue, sans accent grave après ```). */
+const OPEN = /^(`{3,}(?=[^`]*$)|~{3,})/
 /** Début de ligne qui ouvre un bloc (puce, titre, code, citation, filet, tableau) : pas une suite de paragraphe. */
 const BLOCK_START = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|\||(?:[-*_][ \t]*){3,}$)/
 
