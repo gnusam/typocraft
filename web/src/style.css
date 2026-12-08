@@ -1862,6 +1862,14 @@ html[data-theme='dark'] .settings-test-result.err {
   z-index: 6;
 }
 
+/* Ligne vide de la marque d'Entrée en attente (main.ts `pendingLine`) : le curseur s'y pose. */
+.md-pending-caret {
+  display: inline-block;
+  width: 0;
+  height: 1.2em;
+  vertical-align: text-bottom;
+}
+
 /* 代理 textarea：透明、1px 宽，贴在 caret 处。
    Windows 的输入法候选窗锚在 textarea 自身的 caret 上，贴对了候选窗才不跑偏。 */
 .md-proxy {

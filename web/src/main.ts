@@ -25,6 +25,7 @@ import {
 } from './proxy'
 import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
+import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
 import { coalesce } from './coalesce'
 import { renderMath, runMathSelfTest } from './render-math'
@@ -196,6 +197,16 @@ let lastKeyDown = 0
 let lastTypedAt = 0
 /** 最近一次编辑的 promise（自检要 await 它）。 */
 let lastEdit: Promise<void> | null = null
+/**
+ * Marque d'Entrée en attente (voir `enter.ts`) : le proxy vaut `base + tail`, curseur au bout,
+ * et rien n'est envoyé avant la première frappe. Périmée dès que le proxy change autrement.
+ */
+let pending: { base: string; tail: string } | null = null
+/** Ligne affichée pour la marque en attente, et son bloc. */
+let pendingEl: HTMLElement | null = null
+let pendingBlock = -1
+/** Génération des saisies : celles d'avant un report de frappes (`rebaseTyping`) sont ignorées. */
+let inputGen = 0
 /** 每个标签一条队列：下一笔差分用上一笔已经确认的源码。 */
 const editTail = new Map<string, Promise<void>>()
 /** Éditions en attente ou en cours par onglet : le rechargement silencieux attend une file vide. */
@@ -431,15 +442,18 @@ function docLabel(): string {
 
 
 const proxy = new Proxy(overlay, {
-  onInput: (value, _sel) => {
+  onInput: (value, sel) => {
     const tab = tid()
     const block = activeBlock
     const whole = wholeDoc
+    const gen = inputGen
     const now = performance.now()
     const t0 = lastKeyDown > 0 && now - lastKeyDown < 200 ? lastKeyDown : now
     lastKeyDown = 0
     lastTypedAt = now
-    lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, whole, value, t0))
+    // La marque en attente fait partie de la valeur : elle part avec cette frappe.
+    pending = null
+    lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, whole, value, t0, sel, gen))
   },
   onKey: (e) => onKey(e),
   onSelection: () => {
@@ -2185,9 +2199,19 @@ function beginEmptyEdit(focus = true) {
  * 用这一笔执行时已经确认的源码做差分。
  * 全文模式替换的是差分区间，不能拿插入的那几个字去盖掉整篇。
  */
-async function commitInput(tab: string, block: number, whole: boolean, value: string, t0: number) {
+async function commitInput(
+  tab: string,
+  block: number,
+  whole: boolean,
+  value: string,
+  t0: number,
+  sel?: number,
+  gen = inputGen,
+) {
   const t = tabs.find((x) => x.id === tab)
   if (!t) return
+  // Frappe déjà reportée dans un autre bloc par `rebaseTyping`.
+  if (gen !== inputGen) return
   if (!whole && block < 0) return
   const onScreen = tab === curId
   const baseRaw = whole ? t.fullRaw : onScreen ? activeRaw : t.activeRaw
@@ -2215,11 +2239,53 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
   if (whole) t.fullRaw = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
   const tInvoke = performance.now()
   applyEdit(out, false, tab, value)
+  if (tab === curId && !whole && sel !== undefined) {
+    if (proxy.ta.value !== activeNorm && activeBlock !== block) {
+      rebaseTyping(value, sel)
+    } else if (activeBlock === block && proxy.ta.value === activeNorm && sel <= activeNorm.length) {
+      // Même bloc : le curseur reste où la saisie l'a laissé (une insertion répétée comme
+      // `\n- ` dans une liste se place de plusieurs façons ; Rust prend la dernière).
+      caretRaw = normToRaw(activeRaw, sel)
+      t.caretRaw = caretRaw
+      proxy.ta.setSelectionRange(sel, sel)
+      drawCaret()
+    }
+  }
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
   if (tab === curId && showDiag) {
     renderStats(`frappe → affichage ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
   }
+}
+
+/**
+ * Des frappes sont arrivées pendant une édition qui a changé de bloc actif (Entrée puis la
+ * première lettre du nouveau paragraphe, tapées très vite) : elles sont dans le proxy en
+ * coordonnées de l'ancien bloc, et leurs éditions en file aussi. Rejouées telles quelles, elles
+ * écriraient dans l'ancien bloc à de mauvais offsets. On les reporte dans le nouveau bloc et on
+ * les renvoie en une fois ; les éditions en file, périmées, sont ignorées (`inputGen`).
+ */
+function rebaseTyping(expect: string, sel: number) {
+  if (proxy.ime.isComposing) return
+  inputGen++
+  const shift = sel - rawToNorm(activeRaw, caretRaw)
+  const extra = diff(expect, proxy.ta.value)
+  const caret = (proxy.ta.selectionStart ?? 0) - shift
+  if (!extra || extra.start < shift || extra.end - shift > activeNorm.length || caret < 0) {
+    // Hors du nouveau bloc : on s'en tient au texte confirmé.
+    proxy.ime.writeBack(activeNorm)
+    proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
+    drawCaret()
+    return
+  }
+  const next = activeNorm.slice(0, extra.start - shift) + extra.text + activeNorm.slice(extra.end - shift)
+  proxy.ime.writeBack(next)
+  proxy.ta.setSelectionRange(caret, caret)
+  const tab = tid()
+  const block = activeBlock
+  const gen = inputGen
+  lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, false, next, performance.now(), caret, gen))
+  drawCaret()
 }
 
 /** 源码模式：差分对着上一笔已确认的全文，成功后才改 srcRaw 和待保存。 */
@@ -2567,6 +2633,20 @@ function onKey(e: KeyboardEvent): boolean {
       spanSel && !mod && !e.altKey && (e.key.length === 1 || k === 'backspace' || k === 'delete' || k === 'enter')
     if (spanEdit || (mod && (k === 'z' || k === 'y'))) return true
   }
+  if (pendingNow()) {
+    // Retour arrière : la marque disparaît, le curseur revient au bout du bloc.
+    if (e.key === 'Backspace' && !mod) {
+      cancelPending()
+      return true
+    }
+    if (!keepsPending(e)) cancelPending()
+  }
+  if (e.key === 'Enter' && !mod && !e.altKey && !spanSel && !srcModeOn && !wholeDoc && activeBlock >= 0) {
+    // Pendant une composition, Entrée choisit le mot (ImeGuard l'a déjà bloquée).
+    if (e.isComposing || e.keyCode === 229 || proxy.ime.isComposing) return false
+    onEnter(e.shiftKey)
+    return true
+  }
   if (mod && e.key.toLowerCase() === 'c' && spanSel) {
     void copySpan()
     return true
@@ -2606,6 +2686,91 @@ function onKey(e: KeyboardEvent): boolean {
   return false
 }
 
+function enterSort(kind: number): EnterSort {
+  switch (kind) {
+    case KIND.CODE:
+      return 'code'
+    case KIND.HTML:
+    case KIND.OTHER:
+      return 'verbatim'
+    case KIND.TABLE:
+      return 'table'
+    case KIND.LIST:
+      return 'list'
+    case KIND.QUOTE:
+    case KIND.ALERT:
+      return 'quote'
+    case KIND.RULE:
+      return 'rule'
+    case KIND.H1:
+    case KIND.H2:
+    case KIND.H3:
+    case KIND.H4:
+      return 'heading'
+    default:
+      return 'paragraph'
+  }
+}
+
+/** Touches qui laissent la marque en attente : frappe, coller, enregistrer, modificateurs, IME. */
+function keepsPending(e: KeyboardEvent): boolean {
+  if (e.isComposing || e.keyCode === 229 || e.key === 'Enter' || e.key === 'Dead' || e.key === 'Process') return true
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'].includes(e.key)) return true
+  if (e.ctrlKey || e.metaKey) return ['s', 'v'].includes(e.key.toLowerCase())
+  return e.key.length === 1
+}
+
+/** La marque en attente, si le proxy la tient toujours. */
+function pendingNow(): { base: string; tail: string } | null {
+  if (pending && (wholeDoc || srcModeOn || activeBlock < 0 || proxy.ta.value !== pending.base + pending.tail)) {
+    pending = null
+  }
+  return pending
+}
+
+function setPending(base: string, tail: string) {
+  pending = tail ? { base, tail } : null
+  proxy.setValue(base + tail, base.length + tail.length)
+  drawCaret()
+}
+
+function cancelPending() {
+  const p = pending
+  pending = null
+  if (!p) return
+  proxy.setValue(p.base, p.base.length)
+  drawCaret()
+}
+
+/**
+ * Entrée / Maj+Entrée dans le bloc actif (voir `enter.ts`). Une marque sans contenu en fin de
+ * bloc reste en attente dans le proxy ; un changement du bloc part comme une saisie, curseur
+ * compris, et l'éventuelle marque suit une fois le bloc confirmé.
+ */
+function onEnter(shift: boolean) {
+  if (proxy.ta.readOnly) return
+  const meta = v.metaAt(activeBlock)
+  if (!meta) return
+  const p = pendingNow()
+  const base = p ? p.base : proxy.ta.value
+  const plan = planEnter(enterSort(meta.kind), base, p ? p.tail : '', proxy.ta.selectionStart ?? 0, proxy.ta.selectionEnd ?? 0, shift)
+  if (!plan) return
+  lastTypedAt = performance.now()
+  if (plan.text === base) {
+    setPending(base, plan.tail)
+    return
+  }
+  pending = null
+  proxy.setValue(plan.text, plan.caret)
+  const tab = tid()
+  const block = activeBlock
+  const gen = inputGen
+  lastEdit = enqueueTabEdit(tab, async () => {
+    await commitInput(tab, block, false, plan.text, performance.now(), plan.caret, gen)
+    if (plan.tail && tab === curId && proxy.ta.value === activeNorm) setPending(activeNorm, plan.tail)
+  })
+}
+
 async function doUndo() {
   const tab = tid()
   lastEdit = enqueueTabEdit(tab, async () => {
@@ -2631,10 +2796,16 @@ function drawCaret() {
   applyFocusMark()
   const blk = v?.nodeAt(activeBlock)
   if (!blk || wholeDoc) {
+    clearPendingLine()
     caretEl.style.display = 'none'
     return
   }
-  const rect = caretRect(blk, activeRaw, caretRaw)
+  let rect: DOMRect | null
+  if (pendingNow()) rect = pendingLine(blk, pending!.tail)
+  else {
+    clearPendingLine()
+    rect = caretRect(blk, activeRaw, caretRaw)
+  }
   if (!rect) {
     caretEl.style.display = 'none'
     return
@@ -2649,6 +2820,65 @@ function drawCaret() {
   const ta = proxy.ta.getBoundingClientRect()
   caretDev = { dx: Math.abs(ta.left - rect.left), dy: Math.abs(ta.top - rect.top) }
   void drawSpan()
+}
+
+/**
+ * Ligne vide montrée pour la marque d'Entrée en attente, là où ira le texte : paragraphe sous
+ * le bloc, point de liste, paragraphe de citation, ou nouvelle ligne (Maj+Entrée, bloc de code).
+ * Elle n'existe que dans le DOM ; le bloc est remesuré pour pousser la suite. Rend le rectangle
+ * du curseur.
+ */
+function pendingLine(blk: HTMLElement, tail: string): DOMRect | null {
+  const key = `${activeBlock}:${tail}`
+  if (!pendingEl?.isConnected || pendingEl.dataset.key !== key || !blk.contains(pendingEl)) {
+    clearPendingLine()
+    const last = (sel: string) => {
+      const all = blk.querySelectorAll<HTMLElement>(sel)
+      return all.length ? all[all.length - 1] : null
+    }
+    const lines = tail.split('\n').length - 1
+    const lastLine = tail.slice(tail.lastIndexOf('\n') + 1)
+    let el: HTMLElement
+    if (/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lastLine) && last('li')) {
+      el = document.createElement('li')
+      el.innerHTML = '<br>'
+      last('li')!.after(el)
+    } else if (lines === 2 && lastLine.startsWith('>') && last('blockquote')) {
+      el = document.createElement('p')
+      el.innerHTML = '<br>'
+      last('blockquote')!.appendChild(el)
+    } else if (lines === 1) {
+      // Même paragraphe (ou même bloc de code), ligne suivante.
+      el = document.createElement('span')
+      const code = last('pre code')
+      el.innerHTML = code ? '<span class="md-pending-caret"></span>' : '<br><span class="md-pending-caret"></span>'
+      ;(code ?? last('p, li, h1, h2, h3, h4, h5, h6') ?? blk).appendChild(el)
+    } else {
+      el = document.createElement('p')
+      el.innerHTML = '<br>'
+      blk.appendChild(el)
+    }
+    el.classList.add('md-pending')
+    el.dataset.key = key
+    pendingEl = el
+    pendingBlock = activeBlock
+    v.remeasure(activeBlock)
+  }
+  const target = pendingEl.querySelector<HTMLElement>('.md-pending-caret') ?? pendingEl
+  const r = target.getBoundingClientRect()
+  const lh = parseFloat(getComputedStyle(target).lineHeight)
+  const h = Number.isFinite(lh) && lh > 0 ? Math.min(lh, r.height || lh) : r.height
+  const pad = parseFloat(getComputedStyle(target).paddingLeft) || 0
+  return new DOMRect(r.left + pad, r.top, 0, h || 16)
+}
+
+function clearPendingLine() {
+  if (!pendingEl) return
+  const was = pendingEl.isConnected
+  pendingEl.remove()
+  pendingEl = null
+  if (was) v?.remeasure(pendingBlock)
+  pendingBlock = -1
 }
 
 // --- 源码模式（逃生开关）------------------------------------------------

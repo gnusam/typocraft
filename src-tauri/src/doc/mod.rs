@@ -26,6 +26,9 @@ use comrak::Options;
 /// - raw HTML：**渲染**（Typora 对齐，comrak 默认会替换成 `<!-- raw HTML omitted -->`）。
 ///   风险是恶意 .md 里的 `<script>` 会执行 → 靠 Tauri 的 CSP 禁掉 inline script 兜底
 ///   （见 tauri.conf.json 的 security.csp）。
+/// - Retour simple de la source : affiché comme un retour à la ligne (`hardbreaks`), comme
+///   Typora avec « conserver les retours simples ». Option de rendu seulement : les octets du
+///   fichier ne changent pas, et Maj+Entrée (un `\n`) se voit aussitôt.
 pub fn options() -> Options<'static> {
     let mut o = Options::default();
     o.extension.table = true;
@@ -38,6 +41,7 @@ pub fn options() -> Options<'static> {
     o.extension.alerts = true;
     o.extension.footnotes = true;
     o.render.r#unsafe = true;
+    o.render.hardbreaks = true;
     o
 }
 

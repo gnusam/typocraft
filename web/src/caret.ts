@@ -130,6 +130,9 @@ function deepest(root: HTMLElement, offset: number): Element | null {
   let bestLen = Infinity
   const all = [root, ...Array.from(root.querySelectorAll('[data-src]'))]
   for (const el of all) {
+    // Un retour à la ligne (`<br>`, retours simples compris avec `hardbreaks`) porte son
+    // intervalle mais aucun texte : le curseur se place dans le texte qui l'entoure.
+    if (el.tagName === 'BR') continue
     const r = srcRange(el)
     if (!r) continue
     if (offset < r.s || offset > r.e) continue
