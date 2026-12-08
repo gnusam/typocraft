@@ -7,12 +7,13 @@
  */
 :root {
   --md-font-size: 16.5px;
-  --md-line-h: calc(var(--md-font-size) * 1.8);
+  --md-line-h: calc(var(--md-font-size) * 1.6);
   --md-code-size: 13.5px;
   --md-code-line-h: calc(var(--md-code-size) * 1.72);
   --md-gap: 18px;
   --md-col-w: 744px;
-  --md-font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  /* Open Sans embarquée (OFL) : sans elle, WebKitGTK ignore -apple-system et "Segoe UI" et tombe sur FreeSans. */
+  --md-font: "Open Sans Variable", -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;
   --md-mono: "Cascadia Code", Consolas, "Courier New", monospace;
 
@@ -1528,14 +1529,14 @@ html[data-theme='dark'] .settings-test-result.err {
 #content h2 {
   font-size: 21px;
   line-height: 1.4;
-  font-weight: 650;
+  font-weight: 700;
   margin: 22px 0 12px;
 }
 
 #content h3 {
   font-size: 18px;
   line-height: 1.45;
-  font-weight: 650;
+  font-weight: 700;
   margin: 18px 0 10px;
 }
 
@@ -1544,7 +1545,7 @@ html[data-theme='dark'] .settings-test-result.err {
 #content h6 {
   font-size: var(--md-font-size);
   line-height: var(--md-line-h);
-  font-weight: 650;
+  font-weight: 700;
   margin: 14px 0 10px;
 }
 
@@ -1593,7 +1594,7 @@ html[data-theme='dark'] .settings-test-result.err {
   padding: 2px 0 2px 18px;
   color: var(--fg-dim);
   font-size: 16px;
-  line-height: 1.8;
+  line-height: 1.6;
   border-left: 2px solid var(--quote);
 }
 

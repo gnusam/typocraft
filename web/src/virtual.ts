@@ -142,7 +142,7 @@ export type OnMount = (el: HTMLElement, index: number) => void
  * 否则它进视口时高度一改，视口里的内容被推走（实测跳动 168 px）。
  * 单块的估算误差实测可达 50 px、累积起来几百像素 → 600 px 不够，1500 px 才够。
  */
-const LINE_H = 28.8 // 16px × 1.8（--md-line-h = 16.5 × 1.8，由 scale 换算）
+const LINE_H = 25.6 // 16px × 1.6（--md-line-h = 16.5 × 1.6，由 scale 换算）
 const CODE_LINE_H = 23.2 // 13.5px × 1.72（--md-code-line-h）
 const GAP = 18 // --md-gap
 const OVERSCAN_PX = 1500 // 视口上下各多挂载多少 px

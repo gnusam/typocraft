@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import '@fontsource-variable/open-sans/wght.css'
+import '@fontsource-variable/open-sans/wght-italic.css'
 import './style.css'
 import {
   Virtualizer,
@@ -551,6 +553,8 @@ async function main() {
     v.relayout()
     updateDocStats()
   }, 400)
+  // La police embarquée charge ses variantes (italique, latin étendu) à la première utilisation.
+  document.fonts.addEventListener('loadingdone', relayoutSoon)
   window.addEventListener('load', () => {
     v.relayout()
     updateDocStats()
