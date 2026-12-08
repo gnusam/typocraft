@@ -13,7 +13,6 @@ const EN_ATTENTE = [
   'web/index.html',
   'web/src/main.ts',
   'src-tauri/src/doc/edit_fuzz.rs',
-  'src-tauri/src/lib.rs',
 ]
 
 const SIGNE = /[À-ÖØ-öø-ÿŒœŸ’«»]/

@@ -12,6 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use app::files::{canonical_key, DiskState, DocMeta, DocSession};
 use app::history;
+use app::i18n::L;
 use app::media::SavedImage;
 use app::notes::RootOrigin;
 use app::outline::OutlineItem;
@@ -48,7 +49,11 @@ pub struct AppState {
 /// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
 fn ensure_writable(state: &AppState) -> Result<(), String> {
     if state.read_only.load(Ordering::Relaxed) {
-        Err("Lecture seule : désactivez-la avant de modifier".to_string())
+        Err(tr!(
+            fr: "Lecture seule : désactivez-la avant de modifier",
+            en: "Read-only: turn it off before editing",
+            es: "Solo lectura: desactivarla antes de editar",
+        ))
     } else {
         Ok(())
     }
@@ -90,7 +95,11 @@ fn require_grant(state: &AppState, path: &str) -> Result<String, String> {
     if state.granted.lock().unwrap().contains(&key) {
         Ok(key)
     } else {
-        Err("Ce chemin ne vient ni d’un dialogue, ni d’une ouverture par le système, ni d’un glisser-déposer".to_string())
+        Err(tr!(
+            fr: "Ce chemin ne vient ni d’un dialogue, ni d’une ouverture par le système, ni d’un glisser-déposer",
+            en: "This path does not come from a dialog, a system open request or a drag and drop",
+            es: "Esta ruta no procede de un cuadro de diálogo, de una apertura por el sistema ni de arrastrar y soltar",
+        ))
     }
 }
 
@@ -106,7 +115,7 @@ fn with_doc<R>(
     let mut docs = state.docs.lock().unwrap();
     let session = docs
         .get_mut(tab)
-        .ok_or_else(|| format!("Onglet introuvable : {tab}"))?;
+        .ok_or_else(|| tr!(fr: "Onglet introuvable : {tab}", en: "Tab not found: {tab}", es: "No se encuentra la pestaña: {tab}"))?;
     Ok(f(session))
 }
 
@@ -146,7 +155,11 @@ fn canonical_path(path: String) -> Result<String, String> {
 #[tauri::command]
 fn debug_grant_path(path: String, state: tauri::State<AppState>) -> Result<(), String> {
     if !cfg!(debug_assertions) {
-        return Err("L’autorisation par chemin n’existe que dans les builds de debug".to_string());
+        return Err(tr!(
+            fr: "L’autorisation par chemin n’existe que dans les builds de debug",
+            en: "Authorization by path only exists in debug builds",
+            es: "La autorización por ruta solo existe en las builds de debug",
+        ));
     }
     grant(&state, &path)?;
     Ok(())
@@ -234,7 +247,7 @@ fn history_capture(
 async fn s3_sync_test(config: SyncConfig) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || app::s3_sync::test_connection(&config))
         .await
-        .map_err(|e| format!("Échec de la tâche de test : {e}"))?
+        .map_err(|e| tr!(fr: "Échec de la tâche de test : {e}", en: "Test task failed: {e}", es: "Error en la tarea de prueba: {e}"))?
 }
 
 /// 手动同步当前文件；冲突只生成 conflict 副本，不覆盖本地。
@@ -247,14 +260,18 @@ async fn sync_document(
         Ok::<(String, String), String>((s.path.clone(), s.editor.doc.text().to_string()))
     })??;
     if path.is_empty() {
-        return Err("Enregistrez ce document avant de le synchroniser".to_string());
+        return Err(tr!(
+            fr: "Enregistrez ce document avant de le synchroniser",
+            en: "Save this document before syncing it",
+            es: "Guardar este documento antes de sincronizarlo",
+        ));
     }
     let cfg = app::settings::load_settings().sync;
     tauri::async_runtime::spawn_blocking(move || {
         app::s3_sync::sync_file(&cfg, &path, text.as_bytes())
     })
     .await
-    .map_err(|e| format!("Échec de la synchronisation : {e}"))?
+    .map_err(|e| tr!(fr: "Échec de la synchronisation : {e}", en: "Sync failed: {e}", es: "Error en la sincronización: {e}"))?
 }
 
 /// Dossier de bibliothèque pour un onglet, et son origine. Il vient toujours de Rust,
@@ -277,11 +294,15 @@ fn grant_listing(state: &AppState, origin: RootOrigin, notes: &[app::notes::Note
     }
 }
 
+fn no_notes_root() -> String {
+    tr!(fr: "Choisissez d’abord un dossier de notes", en: "Choose a notes folder first", es: "Elegir primero una carpeta de notas")
+}
+
 /// Note ouverte depuis la bibliothèque : revérifiée contre le dossier de l'onglet, puis autorisée.
 fn claim_note(state: &AppState, tab: &str, path: &str) -> Result<String, String> {
     let (root, _) = library_root(state, tab);
     if root.is_empty() {
-        return Err("Choisissez d’abord un dossier de notes".to_string());
+        return Err(no_notes_root());
     }
     let key = app::notes::note_in_root(&root, path)?;
     grant(state, &key)
@@ -303,7 +324,7 @@ async fn list_notes(
     let scan = root.clone();
     let notes = tauri::async_runtime::spawn_blocking(move || app::notes::list(&scan))
         .await
-        .map_err(|e| format!("Échec de la lecture du dossier : {e}"))??;
+        .map_err(|e| tr!(fr: "Échec de la lecture du dossier : {e}", en: "Failed to read the folder: {e}", es: "Error al leer la carpeta: {e}"))??;
     grant_listing(&state, origin, &notes);
     Ok(app::notes::Library { root, origin, notes })
 }
@@ -329,7 +350,7 @@ fn set_note_meta(
 ) -> Result<app::notes::NoteCard, String> {
     let (root, _) = library_root(&state, &tab);
     if root.is_empty() {
-        return Err("Choisissez d’abord un dossier de notes".to_string());
+        return Err(no_notes_root());
     }
     app::notes::set_meta(&root, &path, tags, starred)
 }
@@ -350,7 +371,7 @@ fn create_note(
 fn create_library_note(state: &AppState, tab: &str, confirmed: Option<&str>) -> Result<String, String> {
     let (root, origin) = library_root(state, tab);
     if root.is_empty() {
-        return Err("Choisissez d’abord un dossier de notes".to_string());
+        return Err(no_notes_root());
     }
     if origin == RootOrigin::Document && confirmed != Some(root.as_str()) {
         return Err(format!("confirm-create:{root}"));
@@ -394,7 +415,7 @@ async fn sync_root(open_paths: Vec<String>) -> Result<app::s3_sync::SyncRootResu
     let cfg = app::settings::load_settings().sync;
     tauri::async_runtime::spawn_blocking(move || app::s3_sync::sync_root(&cfg, &open_paths))
         .await
-        .map_err(|e| format!("Échec de la synchronisation : {e}"))?
+        .map_err(|e| tr!(fr: "Échec de la synchronisation : {e}", en: "Sync failed: {e}", es: "Error en la sincronización: {e}"))?
 }
 
 /// 把文件移入应用回收站（软删除）。
@@ -570,7 +591,9 @@ fn reload_document(
 #[tauri::command]
 fn keep_local_version(tab: String, state: tauri::State<AppState>) -> Result<(), String> {
     with_doc(&state, &tab, |s| {
-        let disk = std::fs::read(&s.path).map_err(|e| format!("Échec de la lecture de {} : {e}", s.path))?;
+        let disk = std::fs::read(&s.path).map_err(|e| {
+            tr!(fr: "Échec de la lecture de {} : {e}", en: "Failed to read {}: {e}", es: "Error al leer {}: {e}"; s.path)
+        })?;
         history::snapshot(&s.path, &disk, "externe-ecartee")?;
         s.keep_local()
     })?
@@ -584,13 +607,14 @@ async fn save_document_as(
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<String>, String> {
     let (default_name, current) = with_doc(&state, &tab, |s| {
+        let untitled = || tr!(fr: "Sans titre.md", en: "Untitled.md", es: "Sin título.md");
         let name = if s.path.is_empty() {
-            "Sans titre.md".to_string()
+            untitled()
         } else {
             Path::new(&s.path)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Sans titre.md".to_string())
+                .unwrap_or_else(untitled)
         };
         (name, s.path.clone())
     })?;
@@ -612,7 +636,11 @@ async fn save_document_as(
     {
         let docs = state.docs.lock().unwrap();
         if let Some((id, _)) = docs.iter().find(|(id, s)| s.path == key && *id != &tab) {
-            return Err(format!("Ce fichier est déjà ouvert dans l’onglet {id}"));
+            return Err(tr!(
+                fr: "Ce fichier est déjà ouvert dans l’onglet {id}",
+                en: "This file is already open in tab {id}",
+                es: "Este archivo ya está abierto en la pestaña {id}",
+            ));
         }
     }
     if Path::new(&key).exists() {
@@ -694,8 +722,8 @@ fn unique_pdf_path(base: PathBuf) -> PathBuf {
     let stem = base
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("Sans titre")
-        .to_string();
+        .map(str::to_string)
+        .unwrap_or_else(|| tr!(fr: "Sans titre", en: "Untitled", es: "Sin título"));
     let ext = base
         .extension()
         .and_then(|s| s.to_str())
@@ -717,21 +745,25 @@ fn pdf_output_path(app: &tauri::AppHandle, doc_path: &str) -> Result<PathBuf, St
         let dir = app
             .path()
             .document_dir()
-            .map_err(|e| format!("Dossier Documents introuvable : {e}"))?
+            .map_err(|e| tr!(fr: "Dossier Documents introuvable : {e}", en: "Documents folder not found: {e}", es: "No se encuentra la carpeta Documentos: {e}"))?
             .join("Typocraft");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| tr!(fr: "Impossible de créer le dossier : {e}", en: "Cannot create the folder: {e}", es: "No se puede crear la carpeta: {e}"))?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        return Ok(unique_pdf_path(dir.join(format!("Sans titre-{stamp}.pdf"))));
+        let name = tr!(fr: "Sans titre-{stamp}.pdf", en: "Untitled-{stamp}.pdf", es: "Sin título-{stamp}.pdf");
+        return Ok(unique_pdf_path(dir.join(name)));
     }
     let p = Path::new(doc_path);
-    let parent = p.parent().ok_or_else(|| "Le document n’a pas de dossier parent".to_string())?;
+    let parent = p.parent().ok_or_else(|| {
+        tr!(fr: "Le document n’a pas de dossier parent", en: "The document has no parent folder", es: "El documento no tiene carpeta superior")
+    })?;
     let stem = p
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("Sans titre");
+        .map(str::to_string)
+        .unwrap_or_else(|| tr!(fr: "Sans titre", en: "Untitled", es: "Sin título"));
     Ok(unique_pdf_path(parent.join(format!("{stem}.pdf"))))
 }
 
@@ -755,7 +787,7 @@ async fn export_pdf_file(
     let tx_setup = tx.clone();
     let window = app
         .get_webview_window("main")
-        .ok_or_else(|| "Fenêtre principale introuvable".to_string())?;
+        .ok_or_else(|| tr!(fr: "Fenêtre principale introuvable", en: "Main window not found", es: "No se encuentra la ventana principal"))?;
     window
         .with_webview(move |webview| {
             use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -798,7 +830,11 @@ async fn export_pdf_file(
                         let res = if hr.is_ok() && ok {
                             Ok(())
                         } else {
-                            Err(format!("Échec de l’impression WebView2 : {hr:?}"))
+                            Err(tr!(
+                                fr: "Échec de l’impression WebView2 : {hr:?}",
+                                en: "WebView2 printing failed: {hr:?}",
+                                es: "Error en la impresión de WebView2: {hr:?}",
+                            ))
                         };
                         let _ = tx_pdf.send(res);
                         Ok(())
@@ -819,7 +855,7 @@ async fn export_pdf_file(
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|_| "Délai dépassé pour l’export PDF".to_string())?;
+    .map_err(|_| tr!(fr: "Délai dépassé pour l’export PDF", en: "PDF export timed out", es: "Tiempo de espera agotado al exportar a PDF"))?;
     printed?;
     Ok(out_str)
 }
@@ -832,7 +868,11 @@ async fn export_pdf_file(
     _state: tauri::State<'_, AppState>,
     _tab: String,
 ) -> Result<String, String> {
-    Err("L’export PDF direct n’est pris en charge que sous Windows (WebView2 PrintToPdf)".to_string())
+    Err(tr!(
+        fr: "L’export PDF direct n’est pris en charge que sous Windows (WebView2 PrintToPdf)",
+        en: "Direct PDF export is only supported on Windows (WebView2 PrintToPdf)",
+        es: "La exportación directa a PDF solo es compatible con Windows (WebView2 PrintToPdf)",
+    ))
 }
 
 
@@ -929,86 +969,83 @@ fn close_main_window(app: tauri::AppHandle) {
 /// 快捷键沿用前端已有的键位（见 index.html 的 `<kbd>`）。注册成原生加速键后，
 /// Tauri 在 Windows 上会用 `TranslateAcceleratorW` 先吃掉按键（tauri/src/app.rs 的 msg_hook，
 /// tao 命中就不再 DispatchMessage），webview 收不到 keydown —— 前端那套监听只是兜底。
-type MenuGroup = (
-    &'static str,
-    &'static [(&'static str, &'static str, Option<&'static str>)],
-);
+type MenuGroup = (L, &'static [(&'static str, L, Option<&'static str>)]);
 const MENU: &[MenuGroup] = &[
     (
-        "Fichier",
+        L { fr: "Fichier", en: "File", es: "Archivo" },
         &[
-            ("new", "Nouveau document", Some("CmdOrCtrl+N")),
-            ("open", "Ouvrir…", Some("CmdOrCtrl+O")),
-            ("", "", None),
-            ("save", "Enregistrer", Some("CmdOrCtrl+S")),
-            ("save-as", "Enregistrer sous…", Some("CmdOrCtrl+Shift+S")),
-            ("save-all", "Tout enregistrer", Some("CmdOrCtrl+Alt+S")),
-            ("close-tab", "Fermer l’onglet", None),
-            ("", "", None),
-            ("quick-export", "Exporter au format par défaut", None),
-            ("export", "Exporter…", None),
+            ("new", L { fr: "Nouveau document", en: "New document", es: "Nuevo documento" }, Some("CmdOrCtrl+N")),
+            ("open", L { fr: "Ouvrir…", en: "Open…", es: "Abrir…" }, Some("CmdOrCtrl+O")),
+            ("", L::NONE, None),
+            ("save", L { fr: "Enregistrer", en: "Save", es: "Guardar" }, Some("CmdOrCtrl+S")),
+            ("save-as", L { fr: "Enregistrer sous…", en: "Save as…", es: "Guardar como…" }, Some("CmdOrCtrl+Shift+S")),
+            ("save-all", L { fr: "Tout enregistrer", en: "Save all", es: "Guardar todo" }, Some("CmdOrCtrl+Alt+S")),
+            ("close-tab", L { fr: "Fermer l’onglet", en: "Close tab", es: "Cerrar pestaña" }, None),
+            ("", L::NONE, None),
+            ("quick-export", L { fr: "Exporter au format par défaut", en: "Export in default format", es: "Exportar en el formato predeterminado" }, None),
+            ("export", L { fr: "Exporter…", en: "Export…", es: "Exportar…" }, None),
         ],
     ),
     (
-        "Édition",
+        L { fr: "Édition", en: "Edit", es: "Edición" },
         &[
-            ("undo", "Annuler", Some("CmdOrCtrl+Z")),
-            ("redo", "Rétablir", Some("CmdOrCtrl+Shift+Z")),
-            ("", "", None),
-            ("cut", "Couper", None),
-            ("copy", "Copier", Some("CmdOrCtrl+C")),
-            ("paste", "Coller", None),
-            ("select-all", "Tout sélectionner", Some("CmdOrCtrl+A")),
-            ("", "", None),
-            ("copy-plain", "Copier en texte brut", None),
-            ("copy-html", "Copier en HTML", None),
-            ("", "", None),
-            ("find", "Rechercher…", Some("CmdOrCtrl+F")),
+            ("undo", L { fr: "Annuler", en: "Undo", es: "Deshacer" }, Some("CmdOrCtrl+Z")),
+            ("redo", L { fr: "Rétablir", en: "Redo", es: "Rehacer" }, Some("CmdOrCtrl+Shift+Z")),
+            ("", L::NONE, None),
+            ("cut", L { fr: "Couper", en: "Cut", es: "Cortar" }, None),
+            ("copy", L { fr: "Copier", en: "Copy", es: "Copiar" }, Some("CmdOrCtrl+C")),
+            ("paste", L { fr: "Coller", en: "Paste", es: "Pegar" }, None),
+            ("select-all", L { fr: "Tout sélectionner", en: "Select all", es: "Seleccionar todo" }, Some("CmdOrCtrl+A")),
+            ("", L::NONE, None),
+            ("copy-plain", L { fr: "Copier en texte brut", en: "Copy as plain text", es: "Copiar como texto sin formato" }, None),
+            ("copy-html", L { fr: "Copier en HTML", en: "Copy as HTML", es: "Copiar como HTML" }, None),
+            ("", L::NONE, None),
+            ("find", L { fr: "Rechercher…", en: "Find…", es: "Buscar…" }, Some("CmdOrCtrl+F")),
         ],
     ),
     (
-        "Paragraphe",
+        L { fr: "Paragraphe", en: "Paragraph", es: "Párrafo" },
         &[
-            ("p", "Corps de texte", None),
-            ("h1", "Titre 1", None),
-            ("h2", "Titre 2", None),
-            ("h3", "Titre 3", None),
-            ("h4", "Titre 4", None),
-            ("h5", "Titre 5", None),
-            ("h6", "Titre 6", None),
+            ("p", L { fr: "Corps de texte", en: "Body text", es: "Texto normal" }, None),
+            ("h1", L { fr: "Titre 1", en: "Heading 1", es: "Título 1" }, None),
+            ("h2", L { fr: "Titre 2", en: "Heading 2", es: "Título 2" }, None),
+            ("h3", L { fr: "Titre 3", en: "Heading 3", es: "Título 3" }, None),
+            ("h4", L { fr: "Titre 4", en: "Heading 4", es: "Título 4" }, None),
+            ("h5", L { fr: "Titre 5", en: "Heading 5", es: "Título 5" }, None),
+            ("h6", L { fr: "Titre 6", en: "Heading 6", es: "Título 6" }, None),
         ],
     ),
     (
-        "Affichage",
+        L { fr: "Affichage", en: "View", es: "Ver" },
         &[
-            ("source", "Mode source", Some("CmdOrCtrl+E")),
-            ("outline", "Plan", Some("CmdOrCtrl+Shift+O")),
-            ("library", "Bibliothèque de notes", None),
-            ("reading-settings", "Réglages de lecture…", None),
-            ("focus", "Mode concentration", Some("F8")),
-            ("read-only", "Lecture seule", None),
-            ("fullscreen", "Plein écran", Some("F11")),
-            ("zoom-in", "Zoom avant", Some("CmdOrCtrl+=")),
-            ("zoom-out", "Zoom arrière", Some("CmdOrCtrl+-")),
-            ("zoom-reset", "Taille réelle", Some("CmdOrCtrl+Alt+0")),
+            ("source", L { fr: "Mode source", en: "Source mode", es: "Modo código fuente" }, Some("CmdOrCtrl+E")),
+            ("outline", L { fr: "Plan", en: "Outline", es: "Esquema" }, Some("CmdOrCtrl+Shift+O")),
+            ("library", L { fr: "Bibliothèque de notes", en: "Notes library", es: "Biblioteca de notas" }, None),
+            ("reading-settings", L { fr: "Réglages de lecture…", en: "Reading settings…", es: "Ajustes de lectura…" }, None),
+            ("focus", L { fr: "Mode concentration", en: "Focus mode", es: "Modo concentración" }, Some("F8")),
+            ("read-only", L { fr: "Lecture seule", en: "Read-only", es: "Solo lectura" }, None),
+            ("fullscreen", L { fr: "Plein écran", en: "Full screen", es: "Pantalla completa" }, Some("F11")),
+            ("zoom-in", L { fr: "Zoom avant", en: "Zoom in", es: "Acercar" }, Some("CmdOrCtrl+=")),
+            ("zoom-out", L { fr: "Zoom arrière", en: "Zoom out", es: "Alejar" }, Some("CmdOrCtrl+-")),
+            ("zoom-reset", L { fr: "Taille réelle", en: "Actual size", es: "Tamaño real" }, Some("CmdOrCtrl+Alt+0")),
         ],
     ),
     (
-        "Synchro et historique",
+        L { fr: "Synchro et historique", en: "Sync and history", es: "Sincronización e historial" },
         &[
-            ("history", "Historique des versions…", None),
-            ("sync", "Synchroniser ce document", None),
-            ("sync-root", "Synchroniser tout le dossier de notes", None),
-            ("trash", "Corbeille…", None),
-            ("trash-file", "Mettre ce fichier à la corbeille", None),
+            ("history", L { fr: "Historique des versions…", en: "Version history…", es: "Historial de versiones…" }, None),
+            ("sync", L { fr: "Synchroniser ce document", en: "Sync this document", es: "Sincronizar este documento" }, None),
+            ("sync-root", L { fr: "Synchroniser tout le dossier de notes", en: "Sync the whole notes folder", es: "Sincronizar toda la carpeta de notas" }, None),
+            ("trash", L { fr: "Corbeille…", en: "Trash…", es: "Papelera…" }, None),
+            ("trash-file", L { fr: "Mettre ce fichier à la corbeille", en: "Move this file to trash", es: "Mover este archivo a la papelera" }, None),
         ],
     ),
     (
-        "Système",
+        L { fr: "Système", en: "System", es: "Sistema" },
         &[
-            ("command-palette", "Palette de commandes…", Some("CmdOrCtrl+K")),
-            ("app-settings", "Réglages…", Some("CmdOrCtrl+,")),
-            ("default", "Définir comme éditeur Markdown par défaut", None),
+            ("command-palette", L { fr: "Palette de commandes…", en: "Command palette…", es: "Paleta de comandos…" }, Some("CmdOrCtrl+K")),
+            ("app-settings", L { fr: "Réglages…", en: "Settings…", es: "Ajustes…" }, Some("CmdOrCtrl+,")),
+            ("default", L { fr: "Définir comme éditeur Markdown par défaut", en: "Set as default Markdown editor", es: "Establecer como editor Markdown predeterminado" }, None),
         ],
     ),
 ];
@@ -1037,18 +1074,19 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     }
 
     for (title, items) in MENU {
-        let mut group = SubmenuBuilder::new(app, *title);
+        let mut group = SubmenuBuilder::new(app, title.get());
         for (id, label, accel) in *items {
+            let label = label.get();
             group = match *id {
                 "" => group.separator(),
                 // 剪切/粘贴前端没有实现，交给系统预置项：点它 = 给当前焦点发 Ctrl+X / Ctrl+V。
                 // 预置项只把快捷键写进文字，不进加速键表（muda 只有 set_accelerator 才入表），
                 // 所以 Ctrl+X / Ctrl+V 不会被菜单抢走，输入框里照常可用。
-                "cut" => group.item(&PredefinedMenuItem::cut(app, Some(*label))?),
-                "copy" => group.item(&PredefinedMenuItem::copy(app, Some(*label))?),
-                "paste" => group.item(&PredefinedMenuItem::paste(app, Some(*label))?),
+                "cut" => group.item(&PredefinedMenuItem::cut(app, Some(label))?),
+                "copy" => group.item(&PredefinedMenuItem::copy(app, Some(label))?),
+                "paste" => group.item(&PredefinedMenuItem::paste(app, Some(label))?),
                 _ => {
-                    let mut item = MenuItemBuilder::with_id(*id, *label);
+                    let mut item = MenuItemBuilder::with_id(*id, label);
                     if let Some(accel) = accel {
                         item = item.accelerator(*accel);
                     }
@@ -1061,7 +1099,8 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 
     #[cfg(target_os = "macos")]
     {
-        let window_menu = SubmenuBuilder::new(app, "Fenêtre")
+        let title = L { fr: "Fenêtre", en: "Window", es: "Ventana" };
+        let window_menu = SubmenuBuilder::new(app, title.get())
             .minimize()
             .fullscreen()
             .separator()
@@ -1127,6 +1166,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(app::i18n::plugin())
         .manage(AppState {
             pending: Mutex::new(pending),
             docs: Mutex::new(HashMap::new()),
@@ -1433,6 +1473,23 @@ mod tests {
         assert!(create_library_note(&st, "t", None).is_ok());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Chaque libellé du menu existe en trois langues, et en/es ne recopient pas le français.
+    #[test]
+    fn menu_traduit_en_trois_langues() {
+        // Libellés qui s'écrivent comme en français.
+        const IDENTIQUES: &[&str] = &[];
+        let labels = MENU.iter().flat_map(|(title, items)| {
+            let items = items.iter().filter(|(id, _, _)| !id.is_empty());
+            std::iter::once(title).chain(items.map(|(_, label, _)| label))
+        });
+        for l in labels {
+            assert!(!l.fr.is_empty() && !l.en.is_empty() && !l.es.is_empty(), "libellé vide : {l:?}");
+            if !IDENTIQUES.contains(&l.fr) {
+                assert!(l.en != l.fr && l.es != l.fr, "libellé non traduit : {l:?}");
+            }
+        }
     }
 
     /// 原生菜单的 id 必须都能在前端找到对应的命令。
