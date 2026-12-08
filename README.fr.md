@@ -8,6 +8,8 @@
 
 [English](README.md) | Français | [Español](README.es.md)
 
+<img src="docs/screenshots/fr.png" alt="Typocraft affiche la bibliothèque de notes, le plan et un document rendu avec un diagramme, un tableau, un encadré, des tâches et une formule">
+
 </div>
 
 ## Fonctionnalités
@@ -110,7 +112,7 @@ flowchart TB
 
 ## État du projet
 
-L'interface est en français pour le moment ; l'anglais et l'espagnol sont en cours. Linux est la seule plateforme sur laquelle ce fork est utilisé et essayé. Le code macOS et Windows hérité de l'amont est toujours là, mais n'a pas été essayé ici. L'export PDF direct n'existe que dans le code Windows et ne fonctionne pas sous Linux.
+L'interface existe en français, en anglais et en espagnol. Elle suit la langue du système, et passe en anglais pour toute autre langue ; vous pouvez en choisir une dans les réglages, le changement s'applique au prochain démarrage de Typocraft. Linux est la seule plateforme sur laquelle ce fork est utilisé et essayé. Le code macOS et Windows hérité de l'amont est toujours là, mais n'a pas été essayé ici. L'export PDF direct n'existe que dans le code Windows et ne fonctionne pas sous Linux.
 
 ## Crédits et licence
 

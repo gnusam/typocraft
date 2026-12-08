@@ -8,6 +8,8 @@ Escriba sobre la página ya renderizada y conserve archivos `.md` simples. Const
 
 [English](README.md) | [Français](README.fr.md) | Español
 
+<img src="docs/screenshots/es.png" alt="Typocraft muestra la biblioteca de notas, el esquema y un documento renderizado con un diagrama, una tabla, un aviso, tareas y una fórmula">
+
 </div>
 
 ## Funciones
@@ -110,7 +112,7 @@ flowchart TB
 
 ## Estado del proyecto
 
-Por ahora la interfaz está en francés; el inglés y el español están en camino. Linux es la única plataforma en la que este fork se usa y se ha probado. El código para macOS y Windows heredado del proyecto original sigue ahí, pero no se ha probado aquí. La exportación directa a PDF solo existe en el código de Windows y no funciona en Linux.
+La interfaz está disponible en español, inglés y francés. Sigue el idioma del sistema y usa el inglés para cualquier otro idioma; puede elegir uno en los ajustes, y el cambio se aplica la próxima vez que se inicie Typocraft. Linux es la única plataforma en la que este fork se usa y se ha probado. El código para macOS y Windows heredado del proyecto original sigue ahí, pero no se ha probado aquí. La exportación directa a PDF solo existe en el código de Windows y no funciona en Linux.
 
 ## Créditos y licencia
 

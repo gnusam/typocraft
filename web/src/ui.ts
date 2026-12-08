@@ -476,6 +476,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   // La langue ne change qu'au prochain démarrage : les panneaux posent leur texte à leur création.
   const gLanguage = group(t.setLanguage)
   const langSel = document.createElement('select')
+  langSel.className = 'settings-lang'
   for (const [value, label] of [
     ['', t.setLangAuto],
     ['fr', t.setLangFr],

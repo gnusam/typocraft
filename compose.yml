@@ -6,6 +6,7 @@
 #   docker compose up build                  binaire debug : src-tauri/target/debug/typocraft
 #   docker compose up release                binaire optimisé : src-tauri/target/release/typocraft
 #   docker compose up e2e                    binaire debug puis vraies frappes sur un écran X virtuel, à 84 et 144 dpi (web/e2e)
+#   docker compose up screenshots            binaire release puis captures des README (docs/screenshots)
 #
 # Tout reste sur le réseau de l'hôte : aucun réseau docker n'est créé.
 # Libs requises sur l'hôte (paquets Arch) : webkit2gtk-4.1, gtk3, libsoup3, glib2, cairo, gdk-pixbuf2, dbus, wayland ;
@@ -54,6 +55,13 @@ services:
     environment:
       TYPOCRAFT_LANG: fr
     command: sh -c "npm ci --ignore-scripts && npx tauri build --debug --no-bundle -- --locked && web/e2e/run.sh"
+
+  screenshots:
+    <<: *dev
+    profiles: [screenshots]
+    environment:
+      SHOTS_EXTRA: ${SHOTS_EXTRA:-}
+    command: sh -c "npm ci --ignore-scripts && npx tauri build --no-bundle -- --locked && scripts/screenshots.sh"
 
 volumes:
   cargo-registry:

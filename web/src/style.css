@@ -738,11 +738,14 @@ html[data-mode='minimal'] #statusbar {
   color: var(--fg);
   border-radius: 0;
   padding: 2px 0;
-  font: inherit;
+  font-family: inherit;
 }
 
+/* Prend la place restante, ou passe à la ligne : le texte indicatif espagnol reste entier. */
 .lib-tag-input {
-  width: 72px;
+  flex: 1;
+  min-width: 124px;
+  width: 0;
   outline: none;
 }
 
@@ -1028,6 +1031,11 @@ html[data-mode='minimal'] #settings-panel:not([hidden]) {
 .settings-row input:focus,
 .settings-row select:focus {
   border-color: var(--accent);
+}
+
+/* « Automatique (langue du système) » et ses traductions tiennent en entier. */
+.settings-row select.settings-lang {
+  max-width: 240px;
 }
 
 .settings-seg {

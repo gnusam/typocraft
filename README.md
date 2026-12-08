@@ -8,6 +8,8 @@ Write on the rendered page, keep plain `.md` files. Built with Tauri 2 and Rust.
 
 English | [Français](README.fr.md) | [Español](README.es.md)
 
+<img src="docs/screenshots/en.png" alt="Typocraft showing the notes library, the outline and a rendered document with a diagram, a table, a callout, tasks and a formula">
+
 </div>
 
 ## Features
@@ -110,7 +112,7 @@ flowchart TB
 
 ## Status
 
-The interface is in French for now; English and Spanish are in progress. Linux is the only platform this fork is developed and tested on. The macOS and Windows code inherited from upstream is still there, but is untested here. Direct PDF export exists only in the Windows code and does not work on Linux.
+The interface is available in English, French and Spanish. It follows the system language, and falls back to English for any other language; you can pick one in the settings, and the change applies the next time Typocraft starts. Linux is the only platform this fork is developed and tested on. The macOS and Windows code inherited from upstream is still there, but is untested here. Direct PDF export exists only in the Windows code and does not work on Linux.
 
 ## Credits and license
 
