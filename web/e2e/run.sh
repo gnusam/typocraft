@@ -33,7 +33,9 @@ status=0
 for dpi in ${E2E_DPI:-84 144}; do
   work=$(mktemp -d)
   n=$(free_display)
-  Xvfb :$n -screen 0 ${size}x24 -dpi "$dpi" -nolisten tcp >"$work/xvfb.log" 2>&1 &
+  # -noreset : sans lui, Xvfb se réinitialise quand son dernier client part (xdpyinfo, xrdb),
+  # efface les ressources posées et peut couper i3 en plein démarrage.
+  Xvfb :$n -screen 0 ${size}x24 -dpi "$dpi" -nolisten tcp -noreset >"$work/xvfb.log" 2>&1 &
   xvfb=$!
   export DISPLAY=:$n
   ok=0
@@ -50,23 +52,36 @@ for dpi in ${E2E_DPI:-84 144}; do
     kill $xvfb 2>/dev/null || true
     exit 2
   fi
+  # Comme sur le poste : GTK, donc la webview, prend son échelle (dpi / 96) dans Xft.dpi.
   echo "Xft.dpi: $dpi" | xrdb -merge
   mkdir -p "$work/home" "$work/run"
   chmod 700 "$work/run"
   printf '# i3 config file (v4)\nfont pango:DejaVu Sans 8\n' >"$work/i3.conf"
   echo "== DPI $dpi, écran :$n"
-  if ! HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
+  # i3 met plusieurs secondes au premier lancement (fontconfig remplit son cache dans le HOME
+  # neuf) et abandonne parfois au démarrage (« Failed to intern the WM_Sn atom ») : trois essais.
+  i3pid=
+  for _ in 1 2 3; do
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CACHE_HOME="$work/home/.cache" \
+      i3 -c "$work/i3.conf" >>"$work/i3.log" 2>&1 &
+    i3pid=$!
+    for _ in $(seq 300); do
+      xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window && break 2
+      kill -0 $i3pid 2>/dev/null || break
+      sleep 0.1
+    done
+    kill $i3pid 2>/dev/null || true
+  done
+  if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window; then
+    echo "i3 ne démarre pas, traces dans $work" >&2
+    status=1
+  elif ! HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
     XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" NO_AT_BRIDGE=1 \
-    E2E_DPI="$dpi" E2E_WORK="$work" \
-    dbus-run-session -- sh -c "i3 -c '$work/i3.conf' >'$work/i3.log' 2>&1 &
-      # Plusieurs secondes au premier lancement : fontconfig remplit son cache dans le HOME neuf.
-      for _ in \$(seq 300); do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window && break; sleep 0.1; done
-      xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window || { echo 'i3 ne démarre pas' >&2; exit 1; }
-      exec node '$here/edition.mjs'"; then
+    E2E_DPI="$dpi" E2E_WORK="$work" dbus-run-session -- node "$here/edition.mjs"; then
     status=1
     echo "échec à $dpi dpi, traces dans $work" >&2
   fi
-  kill $xvfb 2>/dev/null || true
-  wait $xvfb 2>/dev/null || true
+  kill $i3pid $xvfb 2>/dev/null || true
+  wait $i3pid $xvfb 2>/dev/null || true
 done
 exit $status

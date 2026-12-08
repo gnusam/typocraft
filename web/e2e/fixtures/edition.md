@@ -1,14 +1,14 @@
-Premier paragraphe du document de test, écrit assez long pour couvrir plusieurs lignes à l'écran quelle que soit la résolution, afin que le clic du test tombe dedans à coup sûr, même en grand affichage.
-
-Ligne une du second paragraphe
-ligne deux après un retour simple
-
 ```mermaid
 flowchart LR
   A[Saisie] --> B[Rendu] --> C[Enregistrement]
 ```
 
 Sous le schéma.
+
+Premier paragraphe du document de test, écrit assez long pour couvrir plusieurs lignes à l'écran quelle que soit la résolution, afin que le clic du test tombe dedans à coup sûr, même en grand affichage.
+
+Ligne une du second paragraphe
+ligne deux après un retour simple
 
 - premier point
 - second point

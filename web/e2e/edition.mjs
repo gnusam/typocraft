@@ -14,9 +14,20 @@ import { join } from 'node:path'
 const bin = process.env.E2E_BIN
 const work = process.env.E2E_WORK
 const fixture = new URL('./fixtures/edition.md', import.meta.url)
-const CARET = '#0969DA'
 /** Fond des nœuds mermaid (thème par défaut) : le schéma est dessiné. */
-const MERMAID = '#ECECFF'
+const MERMAID = ['-fill', 'black', '+opaque', '#ECECFF', '-fill', 'white', '-opaque', '#ECECFF']
+/**
+ * Pixels nettement bleus (bleu moins rouge > 35 %) : le curseur (#0969DA), y compris lissé sur
+ * fond blanc à une échelle fractionnaire. Le texte gris et le schéma mermaid n'y passent pas.
+ */
+const CARET = ['-color-matrix', '-1 0 1 -1 0 1 -1 0 1', '-threshold', '35%']
+/**
+ * Haut de la zone observée : sous la barre de titre d'i3, le menu et la barre d'outils (dont le
+ * libellé « Édition » est bleu), qui grandissent avec l'échelle. Bords de fenêtre d'i3 exclus :
+ * son indicateur de partage est bleu lui aussi.
+ */
+const TOP = Math.max(100, Math.round((110 * Number(process.env.E2E_DPI || 96)) / 96))
+const AREA = `1590x${990 - TOP}+0+${TOP}`
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8' })
@@ -29,25 +40,34 @@ function shot() {
   return file
 }
 
-/** Rectangle des pixels de couleur `color` sous la barre d'outils, ou null. */
-function box(file, color) {
-  const out = execFileSync('convert', [
-    file, '-crop', '+0+100', '+repage',
-    '-fill', 'black', '+opaque', color, '-fill', 'white', '-opaque', color,
-    '-format', '%@', 'info:',
-  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+/** Rectangle des pixels blancs après le masque `mask` (noir ailleurs) dans `AREA`, ou null. */
+function box(file, mask) {
+  const out = execFileSync('convert', [file, '-crop', AREA, '+repage', ...mask, '-format', '%@', 'info:'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   const m = /^(\d+)x(\d+)\+(\d+)\+(\d+)$/.exec(out)
   if (!m || m[1] === '0' || m[2] === '0') return null
-  return { x: Number(m[3]), y: Number(m[4]) + 100, w: Number(m[1]), h: Number(m[2]) }
+  return { x: Number(m[3]), y: Number(m[4]) + TOP, w: Number(m[1]), h: Number(m[2]) }
 }
 
 /**
- * Le curseur. Quand le proxy a le focus, WebKitGTK dessine aussi son cadre de la même couleur :
- * le curseur en est le bord gauche.
+ * Le curseur : la plus grande tache bleue de sa forme. Quand le proxy a le focus, WebKitGTK
+ * dessine aussi son cadre de la même couleur, dont le curseur est le bord gauche. À une échelle
+ * fractionnaire, WebKitGTK laisse parfois un filet d'un pixel là où le curseur était, jusqu'au
+ * prochain repeint : c'est une tache plus petite, écartée.
  */
 function caretBox(file) {
-  const b = box(file, CARET)
-  return b && b.w <= 12 && b.h >= 8 ? b : null
+  const out = execFileSync('convert', [
+    file, '-crop', AREA, '+repage', ...CARET,
+    '-define', 'connected-components:verbose=true', '-connected-components', '8', 'null:',
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  let best = null
+  for (const line of out.split('\n')) {
+    const m = /^\s*\d+: (\d+)x(\d+)\+(\d+)\+(\d+) \S+ (\d+) srgb\(255,255,255\)/.exec(line)
+    if (!m) continue
+    const b = { x: Number(m[3]), y: Number(m[4]) + TOP, w: Number(m[1]), h: Number(m[2]), area: Number(m[5]) }
+    if (b.w <= 20 && b.h >= 8 && (!best || b.area > best.area)) best = b
+  }
+  return best && { x: best.x, y: best.y, w: best.w, h: best.h }
 }
 
 async function waitCaret() {
@@ -152,23 +172,29 @@ async function main() {
   try {
     const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
     xdo('windowfocus', '--sync', win)
-    // Rendu initial terminé : le schéma est dessiné et trois captures se suivent identiques.
-    const page = { x: 420, y: 100, w: 1170, h: 890 }
-    let prev = shot()
-    let stable = 0
-    for (let i = 0; i < 80 && stable < 2; i++) {
-      await sleep(250)
-      const next = shot()
-      stable = box(next, MERMAID) && sameArea(prev, next, page) ? stable + 1 : 0
-      prev = next
+    // Rendu terminé : le schéma est dessiné et trois captures se suivent identiques.
+    const page = { x: 420, y: TOP, w: 1170, h: 990 - TOP }
+    const settled = async () => {
+      let prev = shot()
+      let stable = 0
+      for (let i = 0; i < 80 && stable < 2; i++) {
+        await sleep(250)
+        const next = shot()
+        stable = box(next, MERMAID) && sameArea(prev, next, page) ? stable + 1 : 0
+        prev = next
+      }
     }
+    await settled()
 
     // Entrée sous le schéma, frappe rapide derrière : ce qui est au-dessus n'est ni effacé ni
-    // redessiné (pas de clignotement). Fait en premier, à l'ouverture : la vue ne défile pas.
+    // redessiné (pas de clignotement). La recherche peut faire défiler la vue : retour en haut
+    // à la molette (le pointeur est sur la page), schéma entier à l'écran.
     await clickOn('Sous le')
+    xdo('click', '--repeat', '10', '--delay', '30', '4')
+    await settled()
     await key('End')
     const c = await waitCaret()
-    const above = { x: 420, y: 110, w: 1170, h: Math.max(10, c.y - 140) }
+    const above = { x: 420, y: TOP + 10, w: 1170, h: Math.max(10, c.y - 40 - TOP) }
     const before = shot()
     // Nouveau bloc, puis retour simple dans ce bloc (même nombre de blocs : c'est ce cas qui
     // faisait reconstruire toute la vue).
@@ -202,16 +228,28 @@ async function main() {
     await sleep(300)
     await key('End')
     await type(' AAA')
+    // Le curseur passe aussitôt au début d'une nouvelle ligne, sous la précédente (8.png : il
+    // restait sur la même ligne). Le cadre du proxy, quand il est dessiné, élargit la mesure de
+    // quelques pixels vers la gauche.
+    const lineStart = (c, prev) => Math.abs(c.x - l1.x) <= 6 && c.y > prev.y + 5
+    const endAAA = await waitCaret()
     await key('Return')
+    const afterEnter = await waitCaret()
     await type('BBB', 1)
+    const endBBB = await waitCaret()
     await key('shift+Return')
+    const afterBreak = await waitCaret()
     await type('CCC')
+    check(lineStart(afterEnter, endAAA) && lineStart(afterBreak, endBBB) && endBBB.y >= afterEnter.y - 3,
+      'curseur à la ligne dès l’Entrée et la Maj+Entrée', JSON.stringify({ endAAA, afterEnter, endBBB, afterBreak }))
     text = text.replace('même en grand affichage.\n', 'même en grand affichage. AAA\n\nBBB\nCCC\n')
     text = await saved(doc, text, 'Entrée puis Maj+Entrée en fin de paragraphe')
 
-    // Entrée sans rien taper puis clic ailleurs : aucune ligne vide ne s'accumule.
+    // Entrée sans rien taper puis clic ailleurs : aucune ligne vide ne s'accumule. La vue a pu
+    // défiler en suivant le curseur : la position du paragraphe se reprend.
     await key('Return', 'Return')
-    xdo('mousemove', String(p.x + 40), String(p.y + Math.floor(p.h / 2)), 'click', '1')
+    const q = await caretAt('assez long')
+    xdo('mousemove', String(q.x + 40), String(q.y + Math.floor(q.h / 2)), 'click', '1')
     await sleep(300)
     await key('End')
     await type('Z')
