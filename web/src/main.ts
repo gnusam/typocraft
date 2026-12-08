@@ -28,7 +28,8 @@ import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragr
 import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
 import { coalesce } from './coalesce'
-import { applyStatic } from './i18n'
+// `i18n` plutôt que `t` : dans ce fichier, `t` désigne l'onglet.
+import { applyStatic, locale, t as i18n } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
@@ -314,6 +315,7 @@ let settings: Settings = {
   },
   recent: [],
   notes_root: '',
+  language: '',
 }
 
 // --- 前端本地偏好（窗口模式 / 版心 / 拼写 / 粘贴上传 / 大纲）-------------
@@ -439,7 +441,7 @@ function applyReading(r: ReadingView): void {
 /** 当前文档在设置面板里的标题。 */
 function docLabel(): string {
   const t = cur()
-  if (!t?.path) return 'Document sans titre'
+  if (!t?.path) return i18n.appUntitledDocument
   return t.path.split(/[\\/]/).pop() || t.path
 }
 
@@ -541,7 +543,7 @@ async function main() {
   try {
     meta = path ? await openDoc(path, false) : await newDoc()
   } catch (e) {
-    renderStats(`Ouverture impossible : ${String(e)}`)
+    renderStats(i18n.appOpenFailed(String(e)))
     meta = await newDoc()
   }
   const tMeta = performance.now()
@@ -632,15 +634,15 @@ async function main() {
   const elements = elementsOf()
   baseParts = [
     `${(meta.byte_len / 1024).toFixed(0)} KB`,
-    `${meta.block_count} blocs`,
-    `montés : ${v.mountedCount()} blocs / ${elements} éléments`,
+    `${meta.block_count} blocs`, // i18n: diagnostic
+    `montés : ${v.mountedCount()} blocs / ${elements} éléments`, // i18n: diagnostic
     `index ${(tMeta - t0).toFixed(1)} ms`,
-    `1er écran ${(tFirst - tMeta).toFixed(1)} ms (layout ${v.firstLayoutMs().toFixed(1)} ms)`,
+    `1er écran ${(tFirst - tMeta).toFixed(1)} ms (layout ${v.firstLayoutMs().toFixed(1)} ms)`, // i18n: diagnostic
     `total ${(tFirst - t0).toFixed(1)} ms`,
     // 首屏高度校正的位移：估算高度换成真实高度时，视口里的块挪了多远。
-    `correction 1er écran ${v.driftPx().toFixed(1)} px`,
-    `${v.calibratedCharsPerLine().toFixed(0)} car./ligne`,
-    `écart d’estimation ${v.worstKind()}`,
+    `correction 1er écran ${v.driftPx().toFixed(1)} px`, // i18n: diagnostic
+    `${v.calibratedCharsPerLine().toFixed(0)} car./ligne`, // i18n: diagnostic
+    `écart d’estimation ${v.worstKind()}`, // i18n: diagnostic
   ]
   renderStats()
   // 样式/字体已就绪：用真实的正文字号重新校准一次（生产构建里 JS 可能先于 CSS 生效）。
@@ -650,14 +652,14 @@ async function main() {
   if (params.has('all')) {
     const m = await v.measureAll()
     baseParts.push(
-      `hauteur estimée ${(m.estimated / 1000).toFixed(1)}k px / réelle ${(m.real / 1000).toFixed(1)}k px / erreur ${m.errorPct.toFixed(2)} %`,
+      `hauteur estimée ${(m.estimated / 1000).toFixed(1)}k px / réelle ${(m.real / 1000).toFixed(1)}k px / erreur ${m.errorPct.toFixed(2)} %`, // i18n: diagnostic
     )
   }
   // ?bench=N → M1.2 验收：程序化滚动 N 步，收集帧间隔
   if (params.has('bench')) {
     const b = await v.benchScroll(Number(params.get('bench')) || 120)
     baseParts.push(
-      `défilement médiane ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / saut ${v.driftPx().toFixed(1)} px`,
+      `défilement médiane ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / saut ${v.driftPx().toFixed(1)} px`, // i18n: diagnostic
     )
   }
   renderStats()
@@ -670,7 +672,7 @@ async function main() {
     } catch (e) {
       // 自检挂掉要**看得见**：之前异常被 promise 吞掉，状态栏一直停在基线数据，
       // 看起来像"自检没跑"（多标签改造漏传 tab 就是这样被藏住的）。
-      renderStats(`Exception pendant l’autotest : ${String(e)}`)
+      renderStats(`Exception pendant l’autotest : ${String(e)}`) // i18n: diagnostic
     }
   }
   // ?verify=1 → 总验收：滚动 + 编辑 + 定位（含"滚动中输入"）
@@ -688,15 +690,15 @@ async function main() {
       W.__verifyStage = 'selftest'
       const r = await runSelfTest()
       renderStats(
-        `défilement médiane ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / saut ${d1}` +
-          ` | saisie en défilant médiane ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms (n=${st.length}) / saut ${d2}` +
+        `défilement médiane ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / saut ${d1}` + // i18n: diagnostic
+          ` | saisie en défilant médiane ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms (n=${st.length}) / saut ${d2}` + // i18n: diagnostic
           ` | ${r}`,
       )
       W.__verifyStage = 'done'
     } catch (e) {
       const stage = W.__verifyStage
       W.__verifyStage = 'error'
-      renderStats(`Exception pendant la vérification (${stage}) : ${String(e)}`)
+      renderStats(`Exception pendant la vérification (${stage}) : ${String(e)}`) // i18n: diagnostic
     }
   }
 }
@@ -754,7 +756,7 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     activeRaw: '',
     activeNorm: '',
     caretRaw: 0,
-    titleBase: `Typocraft ${meta.block_count} blocs`,
+    titleBase: i18n.appBlocksTitle(meta.block_count),
     rev: 0,
     fullRaw: '',
     whole: false,
@@ -785,7 +787,7 @@ async function newDoc(): Promise<DocMeta> {
     activeRaw: '',
     activeNorm: '',
     caretRaw: 0,
-    titleBase: 'Typocraft (document vide)',
+    titleBase: i18n.appEmptyTitle,
     rev: 0,
     fullRaw: '',
     whole: false,
@@ -927,13 +929,13 @@ async function saveTab(t: Tab): Promise<boolean> {
       // Sans modification locale il n'y a pas de conflit : on recharge.
       if (t.dirty) onDiskConflict(t)
       else void enqueueTabEdit(t.id, async () => void (await reloadTab(t, false)))
-    } else renderStats(`Échec de l’enregistrement : ${String(e)}`)
+    } else renderStats(i18n.appSaveFailed(String(e)))
     return false
   }
 }
 
 function tabTitle(t: Tab): string {
-  return t.path ? t.path.split(/[\\/]/).pop()! : 'Sans titre'
+  return t.path ? t.path.split(/[\\/]/).pop()! : i18n.commonUntitled
 }
 
 type SaveChoice = 'save' | 'discard' | 'cancel'
@@ -946,7 +948,7 @@ function askSave(name: string): Promise<SaveChoice> {
     const box = document.createElement('div')
     box.className = 'modal-box'
     const text = document.createElement('p')
-    text.textContent = `« ${name} » contient des modifications non enregistrées.`
+    text.textContent = i18n.appUnsavedPrompt(name)
     const actions = document.createElement('div')
     actions.className = 'modal-actions'
     const finish = (choice: SaveChoice) => {
@@ -954,9 +956,9 @@ function askSave(name: string): Promise<SaveChoice> {
       resolve(choice)
     }
     for (const [label, choice] of [
-      ['Enregistrer', 'save'],
-      ['Ne pas enregistrer', 'discard'],
-      ['Annuler', 'cancel'],
+      [i18n.commonSave, 'save'],
+      [i18n.appDontSave, 'discard'],
+      [i18n.commonCancel, 'cancel'],
     ] as const) {
       const btn = document.createElement('button')
       btn.type = 'button'
@@ -1005,10 +1007,10 @@ let statsTimer = 0
 const showDiag = /[?&](selftest|verify|all|diag)(?:=|&|$)/.test(location.search)
 
 function humanStatus(): string {
-  const bits = [lastCharText, `Ligne ${lineOfCaret()}`]
-  if (dirty) bits.push('Non enregistré')
-  else if (lastSavedAt > 0) bits.push(`Enregistré à ${fmtTime(lastSavedAt)}`)
-  else bits.push('Enregistré')
+  const bits = [lastCharText, i18n.appLine(lineOfCaret())]
+  if (dirty) bits.push(i18n.appUnsaved)
+  else if (lastSavedAt > 0) bits.push(i18n.appSavedAt(fmtTime(lastSavedAt)))
+  else bits.push(i18n.htmlSaved)
   return bits.join('  ·  ')
 }
 
@@ -1054,7 +1056,7 @@ const ui = {
 let lastSavedAt = 0
 let docCharsCache = -1
 let docInfoTimer = 0
-let lastCharText = '0 car.'
+let lastCharText = i18n.htmlNoChars
 
 function docChars(): number {
   if (docCharsCache >= 0) return docCharsCache
@@ -1062,7 +1064,7 @@ function docChars(): number {
   let n = 0
   for (let i = 0, c = v.metaCount(); i < c; i++) n += v.metaAt(i)?.chars ?? 0
   docCharsCache = n
-  lastCharText = `${n.toLocaleString('fr-FR')} car.`
+  lastCharText = i18n.appChars(n.toLocaleString(locale))
   return n
 }
 
@@ -1090,7 +1092,7 @@ function updateCrumb(): void {
   const stem = file.replace(/\.(md|markdown|mdown)$/i, '')
   ui.crumb.textContent = ''
   const name = document.createElement('b')
-  name.textContent = titled || stem || 'Sans titre'
+  name.textContent = titled || stem || i18n.commonUntitled
   ui.crumb.appendChild(name)
 }
 
@@ -1102,16 +1104,16 @@ function lineOfCaret(): number {
 }
 
 function updateDirtyUI(): void {
-  if (ui.line) ui.line.textContent = `Ligne ${lineOfCaret()}`
+  if (ui.line) ui.line.textContent = i18n.appLine(lineOfCaret())
   if (ui.savedText) {
     ui.savedText.textContent = dirty
-      ? 'Non enregistré'
+      ? i18n.appUnsaved
       : lastSavedAt > 0
-        ? `Enregistré · ${fmtTime(lastSavedAt)}`
-        : 'Enregistré'
+        ? i18n.appSavedTime(fmtTime(lastSavedAt))
+        : i18n.htmlSaved
   }
   ui.saved?.classList.toggle('dirty', dirty)
-  if (ui.saveState) ui.saveState.textContent = `${lastCharText} · ${dirty ? 'Non enregistré' : 'Enregistré'}`
+  if (ui.saveState) ui.saveState.textContent = `${lastCharText} · ${dirty ? i18n.appUnsaved : i18n.htmlSaved}`
   outlinePanel.setCurrent(activeBlock >= 0 ? activeBlock : (v?.viewportBlock() ?? 0))
   if (!showDiag && !statsExtra) paintStats()
 }
@@ -1119,7 +1121,7 @@ function updateDirtyUI(): void {
 function updateDocInfo(): void {
   if (typeof v === 'undefined') return
   const chars = docChars()
-  lastCharText = `${chars.toLocaleString('fr-FR')} car.`
+  lastCharText = i18n.appChars(chars.toLocaleString(locale))
   if (ui.chars) ui.chars.textContent = lastCharText
   updateDirtyUI()
   updateCrumb()
@@ -1131,11 +1133,11 @@ function updateDocStats(): void {
   const t = cur()
   if (!t) return
   baseParts[0] = `${Math.round((t.byteLen || 0) / 1024)} KB`
-  baseParts[1] = `${v.metaCount()} blocs`
-  baseParts[2] = `montés : ${v.mountedCount()} blocs / ${elementsOf()} éléments`
+  baseParts[1] = `${v.metaCount()} blocs` // i18n: diagnostic
+  baseParts[2] = `montés : ${v.mountedCount()} blocs / ${elementsOf()} éléments` // i18n: diagnostic
   if (baseParts.length >= 9) {
-    baseParts[7] = `${v.calibratedCharsPerLine().toFixed(0)} car./ligne`
-    baseParts[8] = `écart d’estimation ${v.worstKind()}`
+    baseParts[7] = `${v.calibratedCharsPerLine().toFixed(0)} car./ligne` // i18n: diagnostic
+    baseParts[8] = `écart d’estimation ${v.worstKind()}` // i18n: diagnostic
   }
   paintStats()
 }
@@ -1204,7 +1206,7 @@ function renderTabBar() {
   const host = document.querySelector<HTMLElement>('#tabs')!
   const infos: TabInfo[] = tabs.map((t) => ({
     id: t.id,
-    title: t.path ? t.path.split(/[\\/]/).pop()! : 'Sans titre',
+    title: t.path ? t.path.split(/[\\/]/).pop()! : i18n.commonUntitled,
     dirty: t.dirty,
     conflict: t.conflict,
   }))
@@ -1259,7 +1261,7 @@ async function runAutosave() {
     if (!t.dirty || !t.path || t.conflict) continue
     if (await saveTab(t)) saved++
   }
-  if (saved > 0) renderStats(`Documents enregistrés automatiquement : ${saved}`)
+  if (saved > 0) renderStats(i18n.appAutosaved(saved))
 }
 
 // --- Fichiers modifiés par un autre programme ---------------------------
@@ -1300,7 +1302,7 @@ async function pollDisk() {
       const t = tabs.find((x) => x.id === c.tab)
       if (!t || t.conflict) continue
       if (c.state === 'missing') {
-        noticeOnce(t, 'missing', `« ${tabTitle(t)} » n’existe plus sur le disque (supprimé ou déplacé par un autre programme)`)
+        noticeOnce(t, 'missing', i18n.appDiskMissing(tabTitle(t)))
       } else if (!c.clean) {
         onDiskConflict(t)
       } else if (!reloadQueued.has(t.id) && (t.id !== curId || typingIdle())) {
@@ -1326,7 +1328,7 @@ function onDiskConflict(t: Tab) {
     renderTabBar()
   }
   if (t.id === curId) askConflict(t)
-  else noticeOnce(t, 'conflict', `« ${tabTitle(t)} » a été modifié par un autre programme ; vos modifications non enregistrées sont conservées`)
+  else noticeOnce(t, 'conflict', i18n.appConflictBehind(tabTitle(t)))
 }
 
 /**
@@ -1342,7 +1344,7 @@ function askConflict(t: Tab) {
   box.className = 'modal-box'
   box.tabIndex = -1
   const text = document.createElement('p')
-  text.textContent = `« ${tabTitle(t)} » a été modifié par un autre programme. Vos modifications non enregistrées sont conservées tant que vous n’avez pas choisi.`
+  text.textContent = i18n.appConflict(tabTitle(t))
   const error = document.createElement('p')
   error.className = 'modal-error'
   error.hidden = true
@@ -1381,12 +1383,12 @@ function askConflict(t: Tab) {
       updateTitle()
     }
     renderTabBar()
-    renderStats('L’enregistrement remplacera la version du disque, conservée dans l’historique')
+    renderStats(i18n.appKeptLocal)
     return null
   }
   for (const [label, action] of [
-    ['Recharger depuis le disque', reload],
-    ['Garder mes modifications', keep],
+    [i18n.appReload, reload],
+    [i18n.appKeepMine, keep],
   ] as const) {
     const btn = document.createElement('button')
     btn.type = 'button'
@@ -1405,7 +1407,7 @@ function askConflict(t: Tab) {
         close()
         return
       }
-      error.textContent = `Échec : ${failure} (Échap pour décider plus tard)`
+      error.textContent = i18n.appConflictFailed(failure)
       error.hidden = false
       for (const b of buttons) b.disabled = false
     }
@@ -1452,8 +1454,8 @@ function lockInput(on: boolean) {
  * Rend `null` si l'onglet a été rechargé, sinon la raison.
  */
 async function reloadTab(t: Tab, force: boolean): Promise<string | null> {
-  if (!tabs.includes(t)) return 'onglet fermé'
-  if (t.id === curId && !inputSettled(t.id, force)) return 'une saisie est en cours'
+  if (!tabs.includes(t)) return i18n.appTabClosed
+  if (t.id === curId && !inputSettled(t.id, force)) return i18n.appTypingInProgress
   // Verrou posé même pour un onglet en arrière-plan : il peut devenir l'onglet courant pendant l'IPC.
   lockInput(true)
   try {
@@ -1463,7 +1465,7 @@ async function reloadTab(t: Tab, force: boolean): Promise<string | null> {
     } catch (e) {
       const msg = String(e)
       if (msg === 'local-changes') onDiskConflict(t)
-      else noticeOnce(t, `erreur:${msg}`, `Échec du rechargement de « ${tabTitle(t)} » : ${msg}`)
+      else noticeOnce(t, `erreur:${msg}`, i18n.appReloadFailed(tabTitle(t), msg))
       return msg
     }
     if (!tabs.includes(t)) return null
@@ -1474,7 +1476,7 @@ async function reloadTab(t: Tab, force: boolean): Promise<string | null> {
       updateDocInfo()
       void refreshOutline()
     }
-    if (out) renderStats(`Rechargé depuis le disque : ${tabTitle(t)}`)
+    if (out) renderStats(i18n.appReloaded(tabTitle(t)))
     return null
   } finally {
     lockInput(false)
@@ -2271,7 +2273,7 @@ async function commitInput(
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
   if (tab === curId && showDiag) {
-    renderStats(`frappe → affichage ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
+    renderStats(`frappe → affichage ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`) // i18n: diagnostic
   }
 }
 
@@ -2611,7 +2613,7 @@ async function copySpan() {
   } catch {
     legacyCopy(slice)
   }
-  renderStats(`Copié : ${slice.length} car.`)
+  renderStats(i18n.appCopied(i18n.appChars(String(slice.length))))
 }
 
 function handleArrow(e: KeyboardEvent): boolean {
