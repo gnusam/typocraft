@@ -11,6 +11,8 @@ export type TabInfo = {
   /** 文件名（未命名的新文档用"未命名"）。 */
   title: string
   dirty: boolean
+  /** Fichier modifié par un autre programme, choix de l'utilisateur en attente. */
+  conflict: boolean
 }
 
 /** 渲染标签栏。 */
@@ -25,9 +27,15 @@ export function renderTabs(
   host.textContent = ''
   for (const t of tabs) {
     const el = document.createElement('div')
-    el.className = 'tab' + (t.id === curId ? ' cur' : '')
+    el.className = 'tab' + (t.id === curId ? ' cur' : '') + (t.conflict ? ' conflict' : '')
     el.dataset.tab = t.id
-    el.title = t.title + (t.dirty ? ' · modifications non enregistrées' : '')
+    el.title =
+      t.title +
+      (t.conflict
+        ? ' · modifié par un autre programme, en conflit avec vos modifications'
+        : t.dirty
+          ? ' · modifications non enregistrées'
+          : '')
     const name = document.createElement('span')
     name.className = 'tab-name'
     name.textContent = t.title

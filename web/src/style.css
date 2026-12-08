@@ -188,6 +188,11 @@ html[data-mode='detailed'] .save-state {
   text-overflow: ellipsis;
 }
 
+.tab.conflict .tab-name {
+  color: var(--accent);
+  text-decoration: underline wavy;
+}
+
 .tab-dot {
   width: 5px;
   height: 5px;
@@ -2138,8 +2143,16 @@ html[data-theme='dark'] .settings-test-result.err {
   box-shadow: 0 12px 32px var(--shadow);
 }
 
+.modal-box:focus {
+  outline: none;
+}
+
 .modal-box p {
   margin: 0 0 14px;
+}
+
+.modal-box .modal-error {
+  color: var(--accent);
 }
 
 .modal-actions {
@@ -2155,6 +2168,11 @@ html[data-theme='dark'] .settings-test-result.err {
   background: var(--bg);
   color: var(--fg);
   cursor: pointer;
+}
+
+.modal-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* --- 设置里的开关 / 大纲计数 / 源码模式位置 --- */

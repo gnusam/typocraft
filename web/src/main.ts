@@ -153,6 +153,8 @@ type Tab = {
   byteLen: number
   /** 当前文档的阅读排版；按文件路径持久化，切换标签各自保留。 */
   reading: ReadingView
+  /** Fichier modifié ailleurs et modifications locales : en attente du choix de l'utilisateur. */
+  conflict: boolean
 }
 
 const scroller = document.querySelector<HTMLElement>('#scroller')!
@@ -715,6 +717,7 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     savedAt: Date.now(),
     byteLen: meta.byte_len,
     reading: readingForPath(meta.path || key),
+    conflict: false,
   }
   const exist = tabs.findIndex((x) => x.id === id)
   if (exist >= 0) tabs[exist] = t
@@ -745,6 +748,7 @@ async function newDoc(): Promise<DocMeta> {
     savedAt: 0,
     byteLen: 0,
     reading: readingDefaults(),
+    conflict: false,
   }
   tabs.push(t)
   await gotoTab(id)
@@ -810,6 +814,8 @@ async function gotoTab(id: string): Promise<void> {
     const src = await sourceOf(target.activeBlock)
     await holdActive(target.activeBlock, src, target.caretRaw)
   }
+  // Différé : la fermeture enchaîne `gotoTab` puis `askSave`, dont la modale passe d'abord.
+  if (target.conflict) window.setTimeout(() => askConflict(target))
 }
 
 /** 关掉标签页。脏的先问保存 / 不保存 / 取消。 */
@@ -819,7 +825,10 @@ async function closeTab(id: string): Promise<boolean> {
   if (t.dirty) {
     if (t.id !== curId) await gotoTab(t.id)
     const choice = await askSave(tabTitle(t))
-    if (choice === 'cancel') return false
+    if (choice === 'cancel') {
+      askConflict(t)
+      return false
+    }
     if (choice === 'save') {
       const ok = await saveTab(t)
       if (!ok) return false
@@ -848,6 +857,7 @@ async function saveTab(t: Tab): Promise<boolean> {
   try {
     await invoke<string>('save_document', { tab: t.id })
     t.dirty = false
+    t.conflict = false
     t.savedAt = Date.now()
     if (t.id === curId) {
       dirty = false
@@ -866,7 +876,8 @@ async function saveTab(t: Tab): Promise<boolean> {
     }
     return true
   } catch (e) {
-    renderStats(`Échec de l’enregistrement : ${String(e)}`)
+    if (String(e).startsWith('disk-changed')) onDiskConflict(t)
+    else renderStats(`Échec de l’enregistrement : ${String(e)}`)
     return false
   }
 }
@@ -914,14 +925,18 @@ let closePrompt = false
 
 /** 关窗口：每个脏标签都走同一条三选一。全部处理完才销毁窗口。 */
 async function onCloseRequested() {
-  if (closePrompt) return
+  // Une modale déjà ouverte attend sa réponse : pas de seconde par-dessus.
+  if (closePrompt || document.querySelector('.modal-back')) return
   closePrompt = true
   try {
     for (const t of [...tabs]) {
       if (!tabs.includes(t) || !t.dirty) continue
       await gotoTab(t.id)
       const choice = await askSave(tabTitle(t))
-      if (choice === 'cancel') return
+      if (choice === 'cancel') {
+        askConflict(t)
+        return
+      }
       if (choice === 'save') {
         const ok = await saveTab(t)
         if (!ok) return
@@ -1141,6 +1156,7 @@ function renderTabBar() {
     id: t.id,
     title: t.path ? t.path.split(/[\\/]/).pop()! : 'Sans titre',
     dirty: t.dirty,
+    conflict: t.conflict,
   }))
   renderTabs(
     host,
@@ -1190,7 +1206,7 @@ function applyAutosave() {
 async function runAutosave() {
   let saved = 0
   for (const t of tabs) {
-    if (!t.dirty || !t.path) continue
+    if (!t.dirty || !t.path || t.conflict) continue
     if (await saveTab(t)) saved++
   }
   if (saved > 0) renderStats(`Documents enregistrés automatiquement : ${saved}`)
@@ -1232,7 +1248,7 @@ async function pollDisk() {
     for (const id of [...diskNotice.keys()]) if (!seen.has(id)) diskNotice.delete(id)
     for (const c of changes) {
       const t = tabs.find((x) => x.id === c.tab)
-      if (!t) continue
+      if (!t || t.conflict) continue
       if (c.state === 'missing') {
         noticeOnce(t, 'missing', `« ${tabTitle(t)} » n’existe plus sur le disque (supprimé ou déplacé par un autre programme)`)
       } else if (!c.clean) {
@@ -1240,7 +1256,7 @@ async function pollDisk() {
       } else if (!reloadQueued.has(t.id) && (t.id !== curId || typingIdle())) {
         reloadQueued.add(t.id)
         const done = () => void reloadQueued.delete(t.id)
-        void enqueueTabEdit(t.id, () => reloadTab(t, false)).then(done, done)
+        void enqueueTabEdit(t.id, async () => void (await reloadTab(t, false))).then(done, done)
       }
     }
   } catch {
@@ -1250,9 +1266,107 @@ async function pollDisk() {
   }
 }
 
-/** Fichier modifié ailleurs alors que l'onglet a des modifications locales : rien n'est rechargé. */
+/**
+ * Fichier modifié ailleurs alors que l'onglet a des modifications locales : rien n'est rechargé,
+ * on demande. Peut être rappelé sans effet de bord (sondage, enregistrement refusé).
+ */
 function onDiskConflict(t: Tab) {
-  noticeOnce(t, 'conflict', `« ${tabTitle(t)} » a été modifié par un autre programme ; vos modifications non enregistrées sont conservées`)
+  if (!t.conflict) {
+    t.conflict = true
+    renderTabBar()
+  }
+  if (t.id === curId) askConflict(t)
+  else noticeOnce(t, 'conflict', `« ${tabTitle(t)} » a été modifié par un autre programme ; vos modifications non enregistrées sont conservées`)
+}
+
+/**
+ * Modale du conflit de l'onglet courant ; une seule modale à la fois. Chaque choix envoie d'abord
+ * l'autre version dans l'historique : en cas d'échec rien ne change et la modale affiche l'erreur.
+ */
+function askConflict(t: Tab) {
+  if (!t.conflict || t.id !== curId || !tabs.includes(t) || document.querySelector('.modal-back')) return
+  const focused = document.activeElement as HTMLElement | null
+  const back = document.createElement('div')
+  back.className = 'modal-back'
+  const box = document.createElement('div')
+  box.className = 'modal-box'
+  box.tabIndex = -1
+  const text = document.createElement('p')
+  text.textContent = `« ${tabTitle(t)} » a été modifié par un autre programme. Vos modifications non enregistrées sont conservées tant que vous n’avez pas choisi.`
+  const error = document.createElement('p')
+  error.className = 'modal-error'
+  error.hidden = true
+  const actions = document.createElement('div')
+  actions.className = 'modal-actions'
+  const close = () => {
+    window.removeEventListener('keydown', onKeys, true)
+    back.remove()
+    // Rend le clavier à l'éditeur : Ctrl+Z annule le rechargement.
+    focused?.focus({ preventScroll: true })
+    const c = cur()
+    if (c && c !== t) askConflict(c)
+  }
+  // Les raccourcis du document (enregistrer, fermer, changer d'onglet) n'agissent pas sous la modale.
+  // Échap n'en sort qu'après un échec, pour ne pas y rester enfermé ; l'onglet reste en conflit.
+  const onKeys = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' && !e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.key === 'Escape' && !error.hidden) close()
+  }
+  const reload = async () => {
+    let failure = null as string | null
+    await enqueueTabEdit(t.id, async () => {
+      failure = await reloadTab(t, true)
+    })
+    return failure
+  }
+  const keep = async () => {
+    await invoke('keep_local_version', { tab: t.id })
+    t.conflict = false
+    // Le texte diffère maintenant du disque : à enregistrer, et la fermeture doit le demander.
+    t.dirty = true
+    if (t.id === curId) {
+      dirty = true
+      updateTitle()
+    }
+    renderTabBar()
+    renderStats('L’enregistrement remplacera la version du disque, conservée dans l’historique')
+    return null
+  }
+  for (const [label, action] of [
+    ['Recharger depuis le disque', reload],
+    ['Garder mes modifications', keep],
+  ] as const) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = label
+    btn.onclick = async () => {
+      const buttons = actions.querySelectorAll('button')
+      for (const b of buttons) b.disabled = true
+      let failure: string | null
+      try {
+        failure = await action()
+      } catch (e) {
+        failure = String(e)
+      }
+      if (failure === null || !tabs.includes(t)) {
+        diskNotice.delete(t.id)
+        close()
+        return
+      }
+      error.textContent = `Échec : ${failure} (Échap pour décider plus tard)`
+      error.hidden = false
+      for (const b of buttons) b.disabled = false
+    }
+    actions.appendChild(btn)
+  }
+  box.append(text, error, actions)
+  back.appendChild(box)
+  window.addEventListener('keydown', onKeys, true)
+  document.body.appendChild(back)
+  // Sur la boîte, pas sur un bouton : une frappe en cours ne doit rien choisir ni écrire.
+  box.focus()
 }
 
 /**
@@ -1285,10 +1399,11 @@ function lockInput(on: boolean) {
  * Recharge l'onglet depuis le disque par diff, en gardant le défilement et le curseur.
  * À lancer par `enqueueTabEdit`, dans la file de l'onglet. Sans `force`, renonce si l'utilisateur écrit :
  * le sondage suivant décidera, et Rust, voyant alors un texte modifié, signalera un conflit.
+ * Rend `null` si l'onglet a été rechargé, sinon la raison.
  */
-async function reloadTab(t: Tab, force: boolean): Promise<void> {
-  if (!tabs.includes(t)) return
-  if (t.id === curId && !inputSettled(t.id, force)) return
+async function reloadTab(t: Tab, force: boolean): Promise<string | null> {
+  if (!tabs.includes(t)) return 'onglet fermé'
+  if (t.id === curId && !inputSettled(t.id, force)) return 'une saisie est en cours'
   // Verrou posé même pour un onglet en arrière-plan : il peut devenir l'onglet courant pendant l'IPC.
   lockInput(true)
   try {
@@ -1299,9 +1414,9 @@ async function reloadTab(t: Tab, force: boolean): Promise<void> {
       const msg = String(e)
       if (msg === 'local-changes') onDiskConflict(t)
       else noticeOnce(t, `erreur:${msg}`, `Échec du rechargement de « ${tabTitle(t)} » : ${msg}`)
-      return
+      return msg
     }
-    if (!tabs.includes(t)) return
+    if (!tabs.includes(t)) return null
     if (!out) markClean(t)
     else if (t.id === curId) await applyReloadHere(t, out)
     else await applyReloadBehind(t, out)
@@ -1310,6 +1425,7 @@ async function reloadTab(t: Tab, force: boolean): Promise<void> {
       void refreshOutline()
     }
     if (out) renderStats(`Rechargé depuis le disque : ${tabTitle(t)}`)
+    return null
   } finally {
     lockInput(false)
   }
@@ -1321,6 +1437,7 @@ async function reloadTab(t: Tab, force: boolean): Promise<void> {
  */
 function markClean(t: Tab) {
   t.dirty = false
+  t.conflict = false
   t.savedAt = Date.now()
   if (t.id === curId) {
     dirty = false
@@ -2600,6 +2717,7 @@ async function doSaveAs(): Promise<boolean> {
     sessionStorage.setItem('md-path', p)
     dirty = false
     t.dirty = false
+    t.conflict = false
     t.savedAt = Date.now()
     lastSavedAt = t.savedAt
     updateTitle()
