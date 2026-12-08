@@ -83,7 +83,7 @@ docker compose up --exit-code-from e2e e2e      # vraies frappes sur un écran X
 
 ## Architecture
 
-La partie Rust détient le document : texte source, index des blocs et pile d'annulation. La webview ne dessine que les blocs à l'écran et renvoie les modifications.
+La partie Rust détient le document : texte source, index des blocs et historique d'annulation. La webview ne dessine que les blocs à l'écran et renvoie les modifications.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#333333", "primaryTextColor": "#ffffff", "primaryBorderColor": "#F5A623", "lineColor": "#F5A623", "clusterBkg": "#FFF8EC", "clusterBorder": "#F5A623", "titleColor": "#333333", "textColor": "#333333", "fontFamily": "system-ui, sans-serif"}}}%%
