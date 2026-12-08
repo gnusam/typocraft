@@ -207,6 +207,8 @@ let pendingEl: HTMLElement | null = null
 let pendingBlock = -1
 /** Génération des saisies : celles d'avant un report de frappes (`rebaseTyping`) sont ignorées. */
 let inputGen = 0
+/** Report de frappes attendu par une composition en cours ; exécuté à `compositionend`. */
+let deferredRebase: { expect: string; sel: number; at: number; block: number; tab: string } | null = null
 /** 每个标签一条队列：下一笔差分用上一笔已经确认的源码。 */
 const editTail = new Map<string, Promise<void>>()
 /** Éditions en attente ou en cours par onglet : le rechargement silencieux attend une file vide. */
@@ -443,6 +445,17 @@ function docLabel(): string {
 
 const proxy = new Proxy(overlay, {
   onInput: (value, sel) => {
+    // Fin d'une composition commencée avant le retour d'une Entrée : le texte composé est dans
+    // le proxy, en coordonnées de l'ancien texte ; il part avec le report de frappes.
+    const late = deferredRebase
+    if (late) {
+      deferredRebase = null
+      pending = null
+      lastTypedAt = performance.now()
+      if (late.tab === tid() && late.block === activeBlock) rebaseTyping(late.expect, late.sel, late.at)
+      else proxy.ime.writeBack(activeNorm)
+      return
+    }
     const tab = tid()
     const block = activeBlock
     const whole = wholeDoc
@@ -2240,7 +2253,9 @@ async function commitInput(
   const tInvoke = performance.now()
   applyEdit(out, false, tab, value)
   if (tab === curId && !whole && sel !== undefined) {
-    if (proxy.ta.value !== activeNorm && activeBlock !== block) {
+    // Le bloc confirmé n'est pas le texte envoyé (bloc coupé, curseur rendu dans un autre bloc ou
+    // dans le même à un autre endroit) et des frappes ont suivi : elles sont à reporter.
+    if (proxy.ta.value !== activeNorm && activeNorm !== value) {
       rebaseTyping(value, sel)
     } else if (activeBlock === block && proxy.ta.value === activeNorm && sel <= activeNorm.length) {
       // Même bloc : le curseur reste où la saisie l'a laissé (une insertion répétée comme
@@ -2259,22 +2274,29 @@ async function commitInput(
 }
 
 /**
- * Des frappes sont arrivées pendant une édition qui a changé de bloc actif (Entrée puis la
+ * Des frappes sont arrivées pendant une édition qui a changé le bloc actif (Entrée puis la
  * première lettre du nouveau paragraphe, tapées très vite) : elles sont dans le proxy en
- * coordonnées de l'ancien bloc, et leurs éditions en file aussi. Rejouées telles quelles, elles
- * écriraient dans l'ancien bloc à de mauvais offsets. On les reporte dans le nouveau bloc et on
- * les renvoie en une fois ; les éditions en file, périmées, sont ignorées (`inputGen`).
+ * coordonnées de l'ancien texte, et leurs éditions en file aussi. Rejouées telles quelles, elles
+ * écriraient à de mauvais offsets. On les reporte dans le bloc confirmé et on les renvoie en une
+ * fois ; les éditions en file, périmées, sont ignorées (`inputGen`).
+ *
+ * Pendant une composition (touche morte, IME), le proxy ne peut pas être réécrit : le report
+ * attend `compositionend` (voir `onInput`), avec le curseur confirmé relevé maintenant.
  */
-function rebaseTyping(expect: string, sel: number) {
-  if (proxy.ime.isComposing) return
+function rebaseTyping(expect: string, sel: number, at = rawToNorm(activeRaw, caretRaw)) {
   inputGen++
-  const shift = sel - rawToNorm(activeRaw, caretRaw)
+  if (proxy.ime.isComposing) {
+    deferredRebase = { expect, sel, at, block: activeBlock, tab: tid() }
+    return
+  }
+  const shift = sel - at
+  caretRaw = normToRaw(activeRaw, at)
   const extra = diff(expect, proxy.ta.value)
   const caret = (proxy.ta.selectionStart ?? 0) - shift
   if (!extra || extra.start < shift || extra.end - shift > activeNorm.length || caret < 0) {
     // Hors du nouveau bloc : on s'en tient au texte confirmé.
     proxy.ime.writeBack(activeNorm)
-    proxy.ta.setSelectionRange(rawToNorm(activeRaw, caretRaw), rawToNorm(activeRaw, caretRaw))
+    proxy.ta.setSelectionRange(at, at)
     drawCaret()
     return
   }
