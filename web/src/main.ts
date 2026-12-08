@@ -876,8 +876,11 @@ async function saveTab(t: Tab): Promise<boolean> {
     }
     return true
   } catch (e) {
-    if (String(e).startsWith('disk-changed')) onDiskConflict(t)
-    else renderStats(`Échec de l’enregistrement : ${String(e)}`)
+    if (String(e).startsWith('disk-changed')) {
+      // Sans modification locale il n'y a pas de conflit : on recharge.
+      if (t.dirty) onDiskConflict(t)
+      else void enqueueTabEdit(t.id, async () => void (await reloadTab(t, false)))
+    } else renderStats(`Échec de l’enregistrement : ${String(e)}`)
     return false
   }
 }
