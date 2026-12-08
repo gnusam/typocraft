@@ -14,5 +14,11 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile min
 # Les volumes de cache héritent du propriétaire de ces dossiers (node = uid 1000).
 RUN mkdir -p /usr/local/cargo/registry /home/node/.npm && chown -R node:node /usr/local/cargo /home/node/.npm
 
+# Tests de bout en bout (web/e2e) : écran X virtuel, i3 comme sur le poste, vraies frappes par xdotool.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xauth i3-wm xdotool x11-utils x11-xserver-utils imagemagick dbus dbus-x11 \
+      libgl1-mesa-dri fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 USER node
 WORKDIR /app

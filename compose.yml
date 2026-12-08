@@ -5,6 +5,7 @@
 #   docker compose up test                   tsc, build web, npm test, cargo test
 #   docker compose up build                  binaire debug : src-tauri/target/debug/typocraft
 #   docker compose up release                binaire optimisé : src-tauri/target/release/typocraft
+#   docker compose up e2e                    binaire debug puis vraies frappes sur un écran X virtuel, à 84 et 144 dpi (web/e2e)
 #
 # Tout reste sur le réseau de l'hôte : aucun réseau docker n'est créé.
 # Libs requises sur l'hôte (paquets Arch) : webkit2gtk-4.1, gtk3, libsoup3, glib2, cairo, gdk-pixbuf2, dbus, wayland ;
@@ -44,6 +45,11 @@ services:
     <<: *dev
     profiles: [release]
     command: sh -c "npm ci --ignore-scripts && npx tauri build --no-bundle -- --locked"
+
+  e2e:
+    <<: *dev
+    profiles: [e2e]
+    command: sh -c "npm ci --ignore-scripts && npx tauri build --debug --no-bundle -- --locked && web/e2e/run.sh"
 
 volumes:
   cargo-registry:
