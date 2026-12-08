@@ -52,6 +52,18 @@ function fixTspanEm(): void {
   }
 }
 
+/**
+ * Mermaid ne passe un libellé à la ligne que si sa largeur mesurée vaut exactement la largeur maximale.
+ * À Xft.dpi 84, WebKitGTK rend 120.0000076 pour 120 : le libellé restait sur une ligne, rogné.
+ */
+function fixLabelWidth(): void {
+  HTMLDivElement.prototype.getBoundingClientRect = function () {
+    const r = Element.prototype.getBoundingClientRect.call(this)
+    if (this.parentElement?.localName !== 'foreignObject') return r
+    return new DOMRect(r.x, r.y, Math.round(r.width * 1000) / 1000, r.height)
+  }
+}
+
 /** Export PNG : html2canvas fige la `font-size` réduite dans un SVG redessiné à l'échelle 1. */
 export function restoreSvgTextSize(root: Element): void {
   const scale = svgTextScale()
@@ -72,6 +84,8 @@ function loadMermaid(): Promise<Mermaid> {
         theme: 'default',
         // dagre comme mmdc (le rendu peut différer, mermaid 11 là-bas, 12 ici) ; un schéma peut demander elk.
         layout: 'dagre',
+        // 200 comme mmdc : mermaid 12 est passé à 120.
+        flowchart: { wrappingWidth: 200 },
         securityLevel: 'strict',
       })
       return m.default
@@ -123,6 +137,7 @@ export async function renderDiagrams(root: HTMLElement): Promise<void> {
     const id = `md-mermaid-${++seq}`
     try {
       fixTspanEm() // à chaque rendu : l'échelle suit le zoom
+      fixLabelWidth()
       const { svg, bindFunctions } = await mermaid.render(id, src)
       const box = document.createElement('div')
       box.className = 'md-mermaid'
@@ -257,6 +272,26 @@ export async function runDiagramSelfTest(): Promise<string> {
       'au moins 0,9 hauteur de glyphe',
       gaps.map((g) => g.toFixed(2)).join(' ') || 'aucune ligne',
       gaps.length > 0 && gaps.every((g) => g >= 0.9),
+    )
+  }
+
+  // 7. flowchart : un libellé trop long passe à la ligne au lieu d'être rogné
+  {
+    const root = document.createElement('div')
+    root.innerHTML =
+      '<pre><code class="language-mermaid">flowchart LR\n  A["semis sous abri et repiquage des jeunes plants au verger"] --> B\n</code></pre>'
+    document.body.appendChild(root)
+    await renderDiagrams(root)
+    const widths = [...root.querySelectorAll('foreignObject')].map((f) => [
+      f.firstElementChild?.scrollWidth ?? 0,
+      Number(f.getAttribute('width')),
+    ])
+    root.remove()
+    check(
+      'flowchart : libellé long non rogné',
+      'contenu pas plus large que sa boîte',
+      widths.map((w) => w.join('/')).join(' ') || 'aucun libellé',
+      widths.length > 0 && widths.every(([content, box]) => content <= box + 1),
     )
   }
 
