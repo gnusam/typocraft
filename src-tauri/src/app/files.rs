@@ -320,6 +320,16 @@ pub fn paths_in_args(args: &[String], cwd: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Premier dossier passé en argument : celui de la bibliothèque.
+pub fn dir_in_args(args: &[String], cwd: &Path) -> Option<String> {
+    args.iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(|a| cwd.join(a))
+        .find(|p| p.is_dir())
+        .and_then(|p| canonical_key(&p.to_string_lossy()).ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,6 +562,10 @@ mod tests {
         .map(String::from)
         .to_vec();
         let found = paths_in_args(&args, &cwd);
+        let dir = canonical_key(cwd.join("dossier").to_str().unwrap()).unwrap();
+        assert_eq!(dir_in_args(&args, &cwd), Some(dir));
+        // argv[0] ne compte pas, et sans dossier la bibliothèque suit le document
+        assert_eq!(dir_in_args(&args[..5], &cwd), None);
 
         assert!(found.iter().all(|p| Path::new(p).is_absolute()), "{found:?}");
         let found: Vec<_> = found.iter().map(|p| std::fs::canonicalize(p).unwrap()).collect();

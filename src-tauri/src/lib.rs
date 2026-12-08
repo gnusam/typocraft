@@ -40,6 +40,8 @@ pub struct AppState {
     /// （打字、粘贴、段落命令、任务勾选、查找替换、源码模式…）——只读要真管用，
     /// 就得在**一处**拦住，而不是每处都记得判一下。
     read_only: AtomicBool,
+    /// Dossier de bibliothèque choisi pour la session (ligne de commande ou dialogue).
+    library_root: Mutex<Option<String>>,
 }
 
 /// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
@@ -254,29 +256,47 @@ async fn sync_document(
     .map_err(|e| format!("Échec de la synchronisation : {e}"))?
 }
 
+/// Dossier de bibliothèque pour un onglet. Il vient toujours de Rust, jamais d'une
+/// chaîne du front, et le dossier du document n'est pas écrit dans les réglages.
+fn library_root(state: &AppState, tab: &str) -> String {
+    let doc = with_doc(state, tab, |s| s.path.clone()).unwrap_or_default();
+    let session = state.library_root.lock().unwrap().clone();
+    let saved = app::settings::load_settings().notes_root;
+    app::notes::effective_root(session.as_deref(), &doc, &saved)
+}
+
 /// 笔记库：列出选中目录里的 Markdown。这些路径是用户自己选的目录，记入本会话授权。
 #[tauri::command]
-fn list_notes(state: tauri::State<AppState>) -> Result<Vec<app::notes::NoteCard>, String> {
-    let root = app::settings::load_settings().notes_root;
-    if root.trim().is_empty() {
-        return Ok(Vec::new());
+async fn list_notes(
+    tab: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<app::notes::Library, String> {
+    let root = library_root(&state, &tab);
+    if root.is_empty() {
+        return Ok(Default::default());
     }
-    let cards = app::notes::list(&root)?;
-    for card in &cards {
+    // Hors du thread principal : un gros dossier ne doit pas figer la fenêtre.
+    let scan = root.clone();
+    let notes = tauri::async_runtime::spawn_blocking(move || app::notes::list(&scan))
+        .await
+        .map_err(|e| format!("Échec de la lecture du dossier : {e}"))??;
+    for card in &notes {
         let _ = grant(&state, &card.path);
     }
-    Ok(cards)
+    Ok(app::notes::Library { root, notes })
 }
 
 /// 给笔记库里的一篇记标签和星标。不改 Markdown 正文。
 #[tauri::command]
 fn set_note_meta(
+    tab: String,
     path: String,
     tags: Vec<String>,
     starred: bool,
+    state: tauri::State<AppState>,
 ) -> Result<app::notes::NoteCard, String> {
-    let root = app::settings::load_settings().notes_root;
-    if root.trim().is_empty() {
+    let root = library_root(&state, &tab);
+    if root.is_empty() {
         return Err("Choisissez d’abord un dossier de notes".to_string());
     }
     app::notes::set_meta(&root, &path, tags, starred)
@@ -284,9 +304,9 @@ fn set_note_meta(
 
 /// 在笔记目录里新建一篇空文档，并授权打开。
 #[tauri::command]
-fn create_note(state: tauri::State<AppState>) -> Result<String, String> {
-    let root = app::settings::load_settings().notes_root;
-    if root.trim().is_empty() {
+fn create_note(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
+    let root = library_root(&state, &tab);
+    if root.is_empty() {
         return Err("Choisissez d’abord un dossier de notes".to_string());
     }
     let path = app::notes::create(&root)?;
@@ -296,7 +316,10 @@ fn create_note(state: tauri::State<AppState>) -> Result<String, String> {
 
 /// 选择笔记库目录，写入设置。
 #[tauri::command]
-async fn pick_notes_root(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_notes_root(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
     let Some(folder) = app.dialog().file().blocking_pick_folder() else {
         return Ok(None);
     };
@@ -305,6 +328,7 @@ async fn pick_notes_root(app: tauri::AppHandle) -> Result<Option<String>, String
     let mut settings = app::settings::load_settings();
     settings.notes_root = key.clone();
     app::settings::save_settings(&settings)?;
+    *state.library_root.lock().unwrap() = Some(key.clone());
     Ok(Some(key))
 }
 
@@ -1005,7 +1029,9 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 
 pub fn run() {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>(), &cwd);
+    let args = std::env::args().collect::<Vec<_>>();
+    let pending = app::files::paths_in_args(&args, &cwd);
+    let library_root = app::files::dir_in_args(&args, &cwd);
     let mut granted = HashSet::new();
     for path in &pending {
         if let Ok(key) = canonical_key(path) {
@@ -1025,18 +1051,27 @@ pub fn run() {
     let app = tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            let files = app::files::paths_in_args(&argv, std::path::Path::new(&cwd));
-            if files.is_empty() {
+            let cwd = std::path::Path::new(&cwd);
+            let files = app::files::paths_in_args(&argv, cwd);
+            let dir = app::files::dir_in_args(&argv, cwd);
+            if files.is_empty() && dir.is_none() {
                 return;
             }
             let st = app.state::<AppState>();
-            for path in &files {
-                let _ = grant(&st, path);
+            if let Some(dir) = dir {
+                *st.library_root.lock().unwrap() = Some(dir);
+                // Événement à part : un dossier seul n'a rien à ouvrir.
+                let _ = app.emit("library-root", ());
             }
-            st.pending.lock().unwrap().extend(files.clone());
-            // 通知前端把文件打开：路径进队列还不够——前端只在启动时取一次，
-            // 不发事件的话"应用已运行时再双击 .md"什么都不会发生。
-            let _ = app.emit("open-request", files[0].clone());
+            if let Some(first) = files.first() {
+                for path in &files {
+                    let _ = grant(&st, path);
+                }
+                st.pending.lock().unwrap().extend(files.clone());
+                // 通知前端把文件打开：路径进队列还不够——前端只在启动时取一次，
+                // 不发事件的话"应用已运行时再双击 .md"什么都不会发生。
+                let _ = app.emit("open-request", first.clone());
+            }
             // 把已打开的窗口叫回来
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -1052,6 +1087,7 @@ pub fn run() {
             granted: Mutex::new(granted),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
+            library_root: Mutex::new(library_root),
         })
         .menu(build_menu)
         // 菜单条目不做任何事：把 id 发给前端，由前端的命令分发统一处理。
@@ -1188,6 +1224,7 @@ mod tests {
             granted: Mutex::new(HashSet::new()),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
+            library_root: Mutex::new(None),
         };
         assert!(ensure_writable(&st).is_ok(), "默认不是只读");
         st.read_only.store(true, Ordering::Relaxed);
@@ -1216,6 +1253,7 @@ mod tests {
             granted: Mutex::new(HashSet::new()),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
+            library_root: Mutex::new(None),
         };
         std::fs::write(chemin("propre"), "avant\napres\n").unwrap();
         std::fs::write(chemin("modifie"), "avant\napres\n").unwrap();

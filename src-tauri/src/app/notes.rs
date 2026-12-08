@@ -3,7 +3,7 @@
 //! 正文仍是文件本身（Model B）。标签和星标写在旁边的 `notes-meta.json`，
 //! 不改用户的源码字节。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,9 @@ use super::settings::settings_path;
 
 const MAX_NOTES: usize = 2000;
 const PREVIEW_BYTES: usize = 16 * 1024;
+const MAX_DEPTH: usize = 8;
+/// Entrées visitées au plus : le dossier d'un document peut être `~` ou `/tmp`.
+const MAX_ENTRIES: usize = 20_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 struct NoteMeta {
@@ -34,6 +37,25 @@ pub struct NoteCard {
     pub modified_ms: u64,
     pub tags: Vec<String>,
     pub starred: bool,
+}
+
+/// Ce que la bibliothèque affiche : le dossier retenu (vide s'il n'y en a pas) et ses notes.
+#[derive(Debug, Default, Serialize)]
+pub struct Library {
+    pub root: String,
+    pub notes: Vec<NoteCard>,
+}
+
+/// Dossier de la bibliothèque : le dernier choix explicite de la session (ligne de
+/// commande ou dialogue), sinon celui du document, sinon celui des réglages.
+pub fn effective_root(session: Option<&str>, doc: &str, saved: &str) -> String {
+    if let Some(root) = session {
+        return root.to_string();
+    }
+    match Path::new(doc).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_string_lossy().into_owned(),
+        _ => saved.trim().to_string(),
+    }
 }
 
 fn meta_path() -> PathBuf {
@@ -72,53 +94,59 @@ pub fn list(root: &str) -> Result<Vec<NoteCard>, String> {
     }
     let meta = load_meta();
     let mut out = Vec::new();
-    walk(&root_path, &root_key, &meta, 0, &mut out)?;
+    walk(&root_path, &root_key, &meta, &mut out)?;
     out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.title.cmp(&b.title)));
     Ok(out)
 }
 
+/// Parcours en largeur : quand la borne coupe, les notes les plus proches sont déjà là.
 fn walk(
-    dir: &Path,
+    root: &Path,
     root_key: &str,
     meta: &BTreeMap<String, NoteMeta>,
-    depth: usize,
     out: &mut Vec<NoteCard>,
 ) -> Result<(), String> {
-    if depth > 8 || out.len() >= MAX_NOTES {
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("Impossible de lire {} : {e}", dir.display()))?;
-    for entry in entries.flatten() {
-        if out.len() >= MAX_NOTES {
-            break;
-        }
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "node_modules" {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() {
-            if name.ends_with(".assets") {
+    let mut queue = VecDeque::from([(root.to_path_buf(), 0)]);
+    let mut seen = 0;
+    while let Some((dir, depth)) = queue.pop_front() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // Un sous-dossier illisible ne fait pas échouer toute la liste.
+            Err(_) if depth > 0 => continue,
+            Err(e) => return Err(format!("Impossible de lire {} : {e}", dir.display())),
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES || out.len() >= MAX_NOTES {
+                return Ok(());
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || name == "node_modules" {
                 continue;
             }
-            walk(&path, root_key, meta, depth + 1, out)?;
-            continue;
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if depth < MAX_DEPTH && !name.ends_with(".assets") {
+                    queue.push_back((path, depth + 1));
+                }
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+            if !matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown") {
+                continue;
+            }
+            let Some(path_str) = path.to_str() else { continue };
+            let Ok(key) = canonical_key(path_str) else { continue };
+            if !under_root(root_key, &key) {
+                continue;
+            }
+            out.push(card(&path, &key, meta.get(&key)));
         }
-        if !kind.is_file() {
-            continue;
-        }
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if !matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown") {
-            continue;
-        }
-        let Some(path_str) = path.to_str() else { continue };
-        let Ok(key) = canonical_key(path_str) else { continue };
-        if !under_root(root_key, &key) {
-            continue;
-        }
-        out.push(card(&path, &key, meta.get(&key)));
     }
     Ok(())
 }
@@ -285,6 +313,14 @@ mod tests {
         let (title, preview) = title_preview("只有正文\n", "周记");
         assert_eq!(title, "周记");
         assert_eq!(preview, "只有正文");
+    }
+
+    #[test]
+    fn dossier_de_session_puis_du_document_puis_des_reglages() {
+        assert_eq!(effective_root(Some("/choisi"), "/docs/a.md", "/notes"), "/choisi");
+        assert_eq!(effective_root(None, "/docs/a.md", "/notes"), "/docs");
+        assert_eq!(effective_root(None, "", "/notes"), "/notes");
+        assert_eq!(effective_root(None, "", ""), "");
     }
 
     #[test]

@@ -793,6 +793,7 @@ async function gotoTab(id: string): Promise<void> {
   updateDocInfo()
   updateDocStats()
   library.setActive(docPath)
+  if (dirOf(docPath) !== libraryDocDir) void refreshLibrary()
   updateCrumb()
   void refreshOutline()
   if (srcModeOn) {
@@ -2727,6 +2728,7 @@ async function doSaveAs(): Promise<boolean> {
     renderTabBar()
     renderStats(`Enregistré sous · ${p}`)
     rememberRecent(p)
+    void refreshLibrary()
     return true
   } catch (e) {
     renderStats(`Échec de l’enregistrement sous : ${String(e)}`)
@@ -2946,19 +2948,28 @@ const library = createLibrary({
   onTags: (note, tags) => void updateNote(note, { tags }),
 })
 
+/** Dossier listé, choisi par Rust selon l'onglet. Distinct de `settings.notes_root`, qui est persisté. */
+let libraryRoot = ''
+/** Un parcours lent ne doit pas écraser celui d'un onglet activé depuis. */
+let librarySeq = 0
+/** Dossier du document au dernier parcours : un onglet du même dossier n'en relance pas un. */
+let libraryDocDir: string | null = null
+const dirOf = (path: string) => path.replace(/[^\\/]*$/, '')
+
 async function refreshLibrary() {
-  library.setRoot(settings.notes_root || '')
+  const seq = ++librarySeq
+  libraryDocDir = dirOf(docPath)
   library.setActive(docPath)
-  if (!settings.notes_root) {
-    library.setNotes([])
-    updateCrumb()
-    return
-  }
+  let next: { root: string; notes: NoteCard[] } = { root: '', notes: [] }
   try {
-    library.setNotes(await invoke<NoteCard[]>('list_notes'))
+    next = await invoke('list_notes', { tab: tid() })
   } catch (e) {
     renderStats(`Bibliothèque de notes : ${String(e).replace(/^Error:\s*/, '')}`)
   }
+  if (seq !== librarySeq) return
+  libraryRoot = next.root
+  library.setRoot(next.root)
+  library.setNotes(next.notes)
   updateCrumb()
 }
 
@@ -2971,17 +2982,18 @@ async function pickNotesRoot() {
 }
 
 async function createLibraryNote() {
-  if (!settings.notes_root) {
+  if (!libraryRoot) {
     await pickNotesRoot()
-    if (!settings.notes_root) return
+    if (!libraryRoot) return
   }
-  const path = await invoke<string>('create_note')
+  const path = await invoke<string>('create_note', { tab: tid() })
   await openDoc(path, true)
   await refreshLibrary()
 }
 
 async function updateNote(note: NoteCard, patch: { tags?: string[]; starred?: boolean }) {
   const card = await invoke<NoteCard>('set_note_meta', {
+    tab: tid(),
     path: note.path,
     tags: patch.tags ?? note.tags,
     starred: patch.starred ?? note.starred,
@@ -4080,6 +4092,7 @@ async function listenOpenRequests(rest: string[]) {
       return paths.length ? paths : [event.payload]
     })
   })
+  await listen('library-root', () => void refreshLibrary())
   // macOS 的 Opened 事件可能早于前端监听注册；补取一次启动队列，
   // 否则冷启动用“打开方式”仍然没有反应。
   enqueueOpen(async () => [...rest, ...(await invoke<string[]>('take_pending_paths'))])
