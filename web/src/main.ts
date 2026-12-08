@@ -23,6 +23,7 @@ import {
 import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
 import { arrival, remapActive, remapCaret } from './reload'
+import { coalesce } from './coalesce'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
@@ -512,7 +513,7 @@ async function main() {
   const workarea = document.querySelector<HTMLElement>('#workarea')!
   workarea.insertBefore(outlinePanel.el, scroller)
   workarea.insertBefore(library.el, outlinePanel.el)
-  void refreshLibrary()
+  // Bibliothèque déjà demandée par le `gotoTab` du premier onglet : un second appel la reparcourrait.
   document.body.appendChild(settingsPanel.el)
   document.body.appendChild(readingPanel.el)
   if (readingDocked) applyReadingDock(true, false)
@@ -793,7 +794,8 @@ async function gotoTab(id: string): Promise<void> {
   updateDocInfo()
   updateDocStats()
   library.setActive(docPath)
-  if (dirOf(docPath) !== libraryDocDir) void refreshLibrary()
+  // Un dossier choisi pour la session ne dépend pas de l'onglet : rien à reparcourir.
+  if (libraryOrigin !== 'session' && dirOf(docPath) !== libraryDocDir) void refreshLibrary()
   updateCrumb()
   void refreshOutline()
   if (srcModeOn) {
@@ -2940,7 +2942,7 @@ async function jumpTo(block: number, globalU16: number, focus = true) {
 const outlinePanel = createOutlinePanel((block) => void jumpTo(block, 0))
 
 const library = createLibrary({
-  onOpen: (path) => void openDoc(path, true),
+  onOpen: (path) => void openLibraryNote(path),
   onToggleStar: (note) => void updateNote(note, { starred: !note.starred }),
   onPickRoot: () => void pickNotesRoot(),
   onCreate: () => void createLibraryNote(),
@@ -2950,27 +2952,39 @@ const library = createLibrary({
 
 /** Dossier listé, choisi par Rust selon l'onglet. Distinct de `settings.notes_root`, qui est persisté. */
 let libraryRoot = ''
-/** Un parcours lent ne doit pas écraser celui d'un onglet activé depuis. */
-let librarySeq = 0
+/** Origine de ce dossier : `session` (choisi pour la session), `document` ou `settings`. */
+let libraryOrigin = ''
 /** Dossier du document au dernier parcours : un onglet du même dossier n'en relance pas un. */
 let libraryDocDir: string | null = null
 const dirOf = (path: string) => path.replace(/[^\\/]*$/, '')
 
-async function refreshLibrary() {
-  const seq = ++librarySeq
+/** Un seul parcours à la fois (le dossier peut être `~`), relancé au plus une fois à la fin. */
+const refreshLibrary = coalesce(async (stale) => {
   libraryDocDir = dirOf(docPath)
   library.setActive(docPath)
-  let next: { root: string; notes: NoteCard[] } = { root: '', notes: [] }
+  let next: { root: string; origin: string; notes: NoteCard[] } = { root: '', origin: '', notes: [] }
   try {
     next = await invoke('list_notes', { tab: tid() })
   } catch (e) {
     renderStats(`Bibliothèque de notes : ${String(e).replace(/^Error:\s*/, '')}`)
   }
-  if (seq !== librarySeq) return
+  // Une demande arrivée pendant le parcours le relance : celui-ci est périmé.
+  if (stale()) return
   libraryRoot = next.root
+  libraryOrigin = next.origin
   library.setRoot(next.root)
   library.setNotes(next.notes)
   updateCrumb()
+})
+
+/** Note cliquée dans la bibliothèque : Rust revérifie le chemin avant de l'autoriser. */
+async function openLibraryNote(path: string) {
+  try {
+    const key = await invoke<string>('claim_library_note', { tab: tid(), path })
+    await openDoc(key, true)
+  } catch (e) {
+    renderStats(`Ouverture impossible : ${String(e)}`)
+  }
 }
 
 async function pickNotesRoot() {
@@ -2986,7 +3000,19 @@ async function createLibraryNote() {
     await pickNotesRoot()
     if (!libraryRoot) return
   }
-  const path = await invoke<string>('create_note', { tab: tid() })
+  let path: string | null = null
+  try {
+    path = await invoke<string>('create_note', { tab: tid(), confirmed: null }).catch((e) => {
+      // Dossier déduit du document : Rust n'y écrit qu'une fois ce dossier-là confirmé.
+      const ask = /confirm-create:(.+)$/s.exec(String(e))
+      if (!ask) throw e
+      if (!window.confirm(`Créer une note « Sans titre » dans le dossier du document ?\n\n${ask[1]}`)) return null
+      return invoke<string>('create_note', { tab: tid(), confirmed: ask[1] })
+    })
+  } catch (e) {
+    renderStats(`Création impossible : ${String(e)}`)
+  }
+  if (!path) return
   await openDoc(path, true)
   await refreshLibrary()
 }
@@ -3291,7 +3317,7 @@ function openCommandPalette(): void {
       group: 'Notes de la bibliothèque',
       label: `Fichier : ${note.title || pathLabel(note.path)}`,
       hint: note.path,
-      run: () => void openDoc(note.path, true),
+      run: () => void openLibraryNote(note.path),
     })
   }
 

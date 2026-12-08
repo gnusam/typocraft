@@ -39,23 +39,59 @@ pub struct NoteCard {
     pub starred: bool,
 }
 
+/// D'où vient le dossier de la bibliothèque.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RootOrigin {
+    /// Choisi pour la session : ligne de commande ou dialogue.
+    Session,
+    /// Déduit du document de l'onglet, sans choix de l'utilisateur.
+    Document,
+    #[default]
+    Settings,
+}
+
 /// Ce que la bibliothèque affiche : le dossier retenu (vide s'il n'y en a pas) et ses notes.
 #[derive(Debug, Default, Serialize)]
 pub struct Library {
     pub root: String,
+    pub origin: RootOrigin,
     pub notes: Vec<NoteCard>,
 }
 
 /// Dossier de la bibliothèque : le dernier choix explicite de la session (ligne de
 /// commande ou dialogue), sinon celui du document, sinon celui des réglages.
-pub fn effective_root(session: Option<&str>, doc: &str, saved: &str) -> String {
+pub fn effective_root(session: Option<&str>, doc: &str, saved: &str) -> (String, RootOrigin) {
     if let Some(root) = session {
-        return root.to_string();
+        return (root.to_string(), RootOrigin::Session);
     }
     match Path::new(doc).parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_string_lossy().into_owned(),
-        _ => saved.trim().to_string(),
+        Some(dir) if !dir.as_os_str().is_empty() => {
+            (dir.to_string_lossy().into_owned(), RootOrigin::Document)
+        }
+        _ => (saved.trim().to_string(), RootOrigin::Settings),
     }
+}
+
+fn is_note_ext(path: &Path) -> bool {
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown")
+}
+
+/// Chemin venu du front pour une note de la bibliothèque : une fois résolu (liens
+/// compris), un fichier Markdown sous le dossier. Comparaison par composants et casse
+/// exacte, `under_root` ignorant la casse.
+pub fn note_in_root(root: &str, path: &str) -> Result<String, String> {
+    let root_key = canonical_key(root)?;
+    let key = canonical_key(path)?;
+    let file = Path::new(&key);
+    if !file.starts_with(&root_key) {
+        return Err("Ce fichier n’est pas dans le dossier de la bibliothèque".to_string());
+    }
+    if !is_note_ext(file) || !file.is_file() {
+        return Err("Ce chemin n’est pas une note Markdown".to_string());
+    }
+    Ok(key)
 }
 
 fn meta_path() -> PathBuf {
@@ -133,11 +169,7 @@ fn walk(
                 }
                 continue;
             }
-            if !kind.is_file() {
-                continue;
-            }
-            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-            if !matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown") {
+            if !kind.is_file() || !is_note_ext(&path) {
                 continue;
             }
             let Some(path_str) = path.to_str() else { continue };
@@ -317,10 +349,11 @@ mod tests {
 
     #[test]
     fn dossier_de_session_puis_du_document_puis_des_reglages() {
-        assert_eq!(effective_root(Some("/choisi"), "/docs/a.md", "/notes"), "/choisi");
-        assert_eq!(effective_root(None, "/docs/a.md", "/notes"), "/docs");
-        assert_eq!(effective_root(None, "", "/notes"), "/notes");
-        assert_eq!(effective_root(None, "", ""), "");
+        use RootOrigin::*;
+        assert_eq!(effective_root(Some("/choisi"), "/docs/a.md", "/notes"), ("/choisi".into(), Session));
+        assert_eq!(effective_root(None, "/docs/a.md", "/notes"), ("/docs".into(), Document));
+        assert_eq!(effective_root(None, "", "/notes"), ("/notes".into(), Settings));
+        assert_eq!(effective_root(None, "", ""), (String::new(), Settings));
     }
 
     #[test]

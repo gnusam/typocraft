@@ -13,6 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 use app::files::{canonical_key, DiskState, DocMeta, DocSession};
 use app::history;
 use app::media::SavedImage;
+use app::notes::RootOrigin;
 use app::outline::OutlineItem;
 use app::search::SearchHit;
 use app::settings::{Settings, SyncConfig};
@@ -256,22 +257,45 @@ async fn sync_document(
     .map_err(|e| format!("Échec de la synchronisation : {e}"))?
 }
 
-/// Dossier de bibliothèque pour un onglet. Il vient toujours de Rust, jamais d'une
-/// chaîne du front, et le dossier du document n'est pas écrit dans les réglages.
-fn library_root(state: &AppState, tab: &str) -> String {
+/// Dossier de bibliothèque pour un onglet, et son origine. Il vient toujours de Rust,
+/// jamais d'une chaîne du front, et le dossier du document n'est pas écrit dans les réglages.
+fn library_root(state: &AppState, tab: &str) -> (String, RootOrigin) {
     let doc = with_doc(state, tab, |s| s.path.clone()).unwrap_or_default();
     let session = state.library_root.lock().unwrap().clone();
     let saved = app::settings::load_settings().notes_root;
     app::notes::effective_root(session.as_deref(), &doc, &saved)
 }
 
-/// 笔记库：列出选中目录里的 Markdown。这些路径是用户自己选的目录，记入本会话授权。
+/// Seul un dossier choisi pour la session vaut autorisation de toute sa liste. Celui du
+/// document ou des réglages n'autorise rien : chaque note passe par `claim_note`.
+fn grant_listing(state: &AppState, origin: RootOrigin, notes: &[app::notes::NoteCard]) {
+    if origin != RootOrigin::Session {
+        return;
+    }
+    for card in notes {
+        let _ = grant(state, &card.path);
+    }
+}
+
+/// Note ouverte depuis la bibliothèque : revérifiée contre le dossier de l'onglet, puis autorisée.
+fn claim_note(state: &AppState, tab: &str, path: &str) -> Result<String, String> {
+    let (root, _) = library_root(state, tab);
+    if root.is_empty() {
+        return Err("Choisissez d’abord un dossier de notes".to_string());
+    }
+    let key = app::notes::note_in_root(&root, path)?;
+    grant(state, &key)
+}
+
+/// 笔记库：列出选中目录里的 Markdown。
 #[tauri::command]
 async fn list_notes(
     tab: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<app::notes::Library, String> {
-    let root = library_root(&state, &tab);
+    // Origine lue avant le parcours : un dossier passé entre-temps par la ligne de
+    // commande ne doit pas faire autoriser la liste du dossier du document.
+    let (root, origin) = library_root(&state, &tab);
     if root.is_empty() {
         return Ok(Default::default());
     }
@@ -280,10 +304,18 @@ async fn list_notes(
     let notes = tauri::async_runtime::spawn_blocking(move || app::notes::list(&scan))
         .await
         .map_err(|e| format!("Échec de la lecture du dossier : {e}"))??;
-    for card in &notes {
-        let _ = grant(&state, &card.path);
-    }
-    Ok(app::notes::Library { root, notes })
+    grant_listing(&state, origin, &notes);
+    Ok(app::notes::Library { root, origin, notes })
+}
+
+/// Ouvrir une note de la bibliothèque : renvoie le chemin autorisé à passer à `open_document`.
+#[tauri::command]
+fn claim_library_note(
+    tab: String,
+    path: String,
+    state: tauri::State<AppState>,
+) -> Result<String, String> {
+    claim_note(&state, &tab, &path)
 }
 
 /// 给笔记库里的一篇记标签和星标。不改 Markdown 正文。
@@ -295,7 +327,7 @@ fn set_note_meta(
     starred: bool,
     state: tauri::State<AppState>,
 ) -> Result<app::notes::NoteCard, String> {
-    let root = library_root(&state, &tab);
+    let (root, _) = library_root(&state, &tab);
     if root.is_empty() {
         return Err("Choisissez d’abord un dossier de notes".to_string());
     }
@@ -303,14 +335,28 @@ fn set_note_meta(
 }
 
 /// 在笔记目录里新建一篇空文档，并授权打开。
+///
+/// Dans le dossier du document, rien ne s'écrit sans confirmation : sans `confirmed`
+/// égal à ce dossier, l'erreur `confirm-create:<dossier>` le fait demander au front.
 #[tauri::command]
-fn create_note(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
-    let root = library_root(&state, &tab);
+fn create_note(
+    tab: String,
+    confirmed: Option<String>,
+    state: tauri::State<AppState>,
+) -> Result<String, String> {
+    create_library_note(&state, &tab, confirmed.as_deref())
+}
+
+fn create_library_note(state: &AppState, tab: &str, confirmed: Option<&str>) -> Result<String, String> {
+    let (root, origin) = library_root(state, tab);
     if root.is_empty() {
         return Err("Choisissez d’abord un dossier de notes".to_string());
     }
+    if origin == RootOrigin::Document && confirmed != Some(root.as_str()) {
+        return Err(format!("confirm-create:{root}"));
+    }
     let path = app::notes::create(&root)?;
-    grant(&state, &path)?;
+    grant(state, &path)?;
     Ok(path)
 }
 
@@ -1125,6 +1171,7 @@ pub fn run() {
             sync_root,
             pick_sync_root,
             list_notes,
+            claim_library_note,
             set_note_meta,
             create_note,
             pick_notes_root,
@@ -1278,6 +1325,92 @@ mod tests {
         for nom in ["propre", "modifie", "intact"] {
             let _ = std::fs::remove_file(chemin(nom));
         }
+    }
+
+    /// Bibliothèque déduite du document : la liste n'autorise rien, l'ouverture d'une note
+    /// revérifie dossier, extension et fichier, et créer une note demande confirmation.
+    #[test]
+    fn bibliotheque_du_document_n_autorise_qu_a_l_ouverture() {
+        let base = std::env::temp_dir().join(format!("md_editor_lib_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("projet");
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::create_dir_all(dir.join("dossier.md")).unwrap();
+        std::fs::create_dir_all(base.join("voisin")).unwrap();
+        for (path, text) in [
+            (dir.join("lisez-moi.md"), "# Projet\n"),
+            (dir.join("idees.md"), "# Idées\n"),
+            (dir.join("sous").join("journal.md"), "# Journal\n"),
+            (dir.join("budget.txt"), "pas une note\n"),
+            (base.join("voisin").join("prive.md"), "# Privé\n"),
+        ] {
+            std::fs::write(path, text).unwrap();
+        }
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let mut docs = HashMap::new();
+        docs.insert("t".to_string(), DocSession::open(&s(&dir.join("lisez-moi.md"))).unwrap());
+        let st = AppState {
+            pending: Mutex::new(Vec::new()),
+            docs: Mutex::new(docs),
+            granted: Mutex::new(HashSet::new()),
+            close_ready: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
+            library_root: Mutex::new(None),
+        };
+
+        let (root, origin) = library_root(&st, "t");
+        assert_eq!(origin, RootOrigin::Document);
+        let notes = app::notes::list(&root).unwrap();
+        assert_eq!(notes.len(), 3);
+        grant_listing(&st, origin, &notes);
+        for card in &notes {
+            assert!(require_grant(&st, &card.path).is_err(), "autorisé par la liste : {}", card.path);
+        }
+
+        let idees = s(&dir.join("idees.md"));
+        assert_eq!(claim_note(&st, "t", &idees).unwrap(), canonical_key(&idees).unwrap());
+        assert!(require_grant(&st, &idees).is_ok());
+        assert!(claim_note(&st, "t", &s(&dir.join("sous").join("journal.md"))).is_ok());
+        for refuse in [
+            dir.join("budget.txt"),
+            dir.join("dossier.md"),
+            dir.join("absent.md"),
+            base.join("voisin").join("prive.md"),
+            dir.join("..").join("voisin").join("prive.md"),
+        ] {
+            assert!(claim_note(&st, "t", &s(&refuse)).is_err(), "accepté : {}", refuse.display());
+        }
+        #[cfg(unix)]
+        {
+            let lien = dir.join("raccourci.md");
+            std::os::unix::fs::symlink(base.join("voisin").join("prive.md"), &lien).unwrap();
+            assert!(claim_note(&st, "t", &s(&lien)).is_err(), "lien sortant du dossier accepté");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Voisin qui ne diffère que par la casse : un autre dossier sous Linux.
+            std::fs::create_dir_all(base.join("Projet")).unwrap();
+            std::fs::write(base.join("Projet").join("cache.md"), "# Caché\n").unwrap();
+            assert!(claim_note(&st, "t", &s(&base.join("Projet").join("cache.md"))).is_err());
+        }
+
+        // Créer une note : rien sans confirmation de ce dossier-là.
+        let err = create_library_note(&st, "t", None).unwrap_err();
+        assert_eq!(err, format!("confirm-create:{root}"));
+        assert!(create_library_note(&st, "t", Some(&s(&base))).is_err());
+        assert!(!dir.join("Sans titre.md").exists());
+        let cree = create_library_note(&st, "t", Some(&root)).unwrap();
+        assert!(require_grant(&st, &cree).is_ok());
+
+        // Dossier choisi pour la session : la liste vaut autorisation, la création est directe.
+        *st.library_root.lock().unwrap() = Some(root.clone());
+        let (root, origin) = library_root(&st, "t");
+        assert_eq!(origin, RootOrigin::Session);
+        grant_listing(&st, origin, &app::notes::list(&root).unwrap());
+        assert!(require_grant(&st, &s(&dir.join("lisez-moi.md"))).is_ok());
+        assert!(create_library_note(&st, "t", None).is_ok());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// 原生菜单的 id 必须都能在前端找到对应的命令。
