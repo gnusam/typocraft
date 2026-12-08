@@ -194,11 +194,16 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 /// 从命令行参数里挑出真实存在的文件路径。
 ///
 /// Windows/Linux 双击 .md 打开本应用时，路径就在 argv 里（M0.10）。
-pub fn paths_in_args(args: &[String]) -> Vec<String> {
+///
+/// Les chemins relatifs se résolvent contre le `cwd` de l'appelant, qui n'est pas
+/// celui du processus quand une seconde instance passe la main à la première.
+pub fn paths_in_args(args: &[String], cwd: &Path) -> Vec<String> {
     args.iter()
         .skip(1)
-        .filter(|a| std::path::Path::new(a).is_file())
-        .cloned()
+        .filter(|a| !a.starts_with('-'))
+        .map(|a| cwd.join(a))
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
         .collect()
 }
 
@@ -275,5 +280,39 @@ mod tests {
 
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn arguments_resolus_contre_le_cwd_de_l_appelant() {
+        let root = std::env::temp_dir().join(format!("md_editor_args_{}", std::process::id()));
+        let cwd = root.join("appelant");
+        std::fs::create_dir_all(cwd.join("dossier")).unwrap();
+        let a = cwd.join("argument_a.md");
+        let b = root.join("argument_b.md");
+        std::fs::write(&a, "a\n").unwrap();
+        std::fs::write(&b, "b\n").unwrap();
+        // une option et argv[0] restent écartés même s'ils désignent un fichier
+        std::fs::write(cwd.join("--foo"), "x\n").unwrap();
+
+        let args: Vec<String> = [
+            a.to_str().unwrap(),
+            "argument_a.md",
+            "../argument_b.md",
+            b.to_str().unwrap(),
+            "absent.md",
+            "dossier",
+            "--foo",
+        ]
+        .map(String::from)
+        .to_vec();
+        let found = paths_in_args(&args, &cwd);
+
+        assert!(found.iter().all(|p| Path::new(p).is_absolute()), "{found:?}");
+        let found: Vec<_> = found.iter().map(|p| std::fs::canonicalize(p).unwrap()).collect();
+        let a = std::fs::canonicalize(&a).unwrap();
+        let b = std::fs::canonicalize(&b).unwrap();
+        assert_eq!(found, vec![a, b.clone(), b]);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

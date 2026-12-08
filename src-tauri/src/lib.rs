@@ -944,7 +944,8 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 }
 
 pub fn run() {
-    let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>());
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let pending = app::files::paths_in_args(&std::env::args().collect::<Vec<_>>(), &cwd);
     let mut granted = HashSet::new();
     for path in &pending {
         if let Ok(key) = canonical_key(path) {
@@ -963,8 +964,8 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let files = app::files::paths_in_args(&argv);
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let files = app::files::paths_in_args(&argv, std::path::Path::new(&cwd));
             if files.is_empty() {
                 return;
             }

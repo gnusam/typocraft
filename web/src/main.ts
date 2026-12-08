@@ -558,7 +558,8 @@ async function main() {
     document.querySelector<HTMLElement>('#topbar')!,
   )
   // 应用已运行时再双击 .md → 单实例插件 → Rust 发事件 → 这里打开。
-  void listenOpenRequests()
+  // Au démarrage, seul le premier fichier est ouvert plus haut : les autres suivent ici.
+  void listenOpenRequests(pending.slice(1))
   void listenClose()
   // 拖进来的 .md 文件（FA.6）
   void listenDragDrop()
@@ -3642,17 +3643,34 @@ async function listenDragDrop() {
 
 // --- 热启动（应用已运行时再双击 .md）------------------------------------
 
-async function listenOpenRequests() {
+/** Ouvertures en file : deux demandes rapprochées ne s'entrelacent pas. */
+let openQueue: Promise<void> = Promise.resolve()
+
+function enqueueOpen(paths: () => Promise<string[]>) {
+  openQueue = openQueue.then(async () => {
+    for (const path of await paths()) {
+      // Un fichier en échec ne bloque pas les suivants.
+      try {
+        await openPath(path)
+      } catch (e) {
+        renderStats(`Ouverture impossible : ${String(e)}`)
+      }
+    }
+  })
+}
+
+async function listenOpenRequests(rest: string[]) {
   const { listen } = await import('@tauri-apps/api/event')
   await listen<string>('open-request', (event) => {
     // 队列也要清：不刷新页面会重开旧文件。
-    void invoke<string[]>('take_pending_paths')
-    void openPath(event.payload)
+    enqueueOpen(async () => {
+      const paths = await invoke<string[]>('take_pending_paths')
+      return paths.length ? paths : [event.payload]
+    })
   })
   // macOS 的 Opened 事件可能早于前端监听注册；补取一次启动队列，
   // 否则冷启动用“打开方式”仍然没有反应。
-  const pending = await invoke<string[]>('take_pending_paths')
-  for (const path of pending) void openPath(path)
+  enqueueOpen(async () => [...rest, ...(await invoke<string[]>('take_pending_paths'))])
 }
 
 async function listenClose() {
