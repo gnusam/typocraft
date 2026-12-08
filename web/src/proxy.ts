@@ -32,7 +32,7 @@ export class Proxy {
     ta.className = 'md-proxy'
     ta.spellcheck = false
     ta.setAttribute('autocomplete', 'off')
-    ta.setAttribute('aria-label', 'Markdown 编辑代理')
+    ta.setAttribute('aria-label', 'Zone de saisie Markdown')
     this.ta = ta
     this.overlay.appendChild(ta)
 

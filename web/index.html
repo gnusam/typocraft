@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN" data-mode="detailed">
+<html lang="fr" data-mode="detailed">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MarkEditor</title>
+    <title>Typocraft</title>
   </head>
   <body>
     <div id="app">
@@ -11,93 +11,93 @@
         <div id="tabs" class="tabs"></div>
         <div id="contextbar" class="contextbar" hidden>
           <div id="ctx-crumb" class="crumb"></div>
-          <span id="ctx-chars" class="ctx-stat">0 字</span>
-          <span id="ctx-line" class="ctx-stat">第 1 行</span>
-          <span id="ctx-saved" class="ctx-saved"><i></i><span id="ctx-saved-text">已保存</span></span>
-          <div id="src-switch" class="modeseg2" role="group" aria-label="编辑模式">
-            <button id="ctx-edit" type="button" class="on" title="渲染编辑（Ctrl+E 切换）">编辑</button>
-            <button id="ctx-source" type="button" title="源码模式（Ctrl+E 切换）">源码</button>
+          <span id="ctx-chars" class="ctx-stat">0 car.</span>
+          <span id="ctx-line" class="ctx-stat">Ligne 1</span>
+          <span id="ctx-saved" class="ctx-saved"><i></i><span id="ctx-saved-text">Enregistré</span></span>
+          <div id="src-switch" class="modeseg2" role="group" aria-label="Mode d’édition">
+            <button id="ctx-edit" type="button" class="on" title="Édition avec rendu (Ctrl+E pour basculer)">Édition</button>
+            <button id="ctx-source" type="button" title="Mode source (Ctrl+E pour basculer)">Source</button>
           </div>
         </div>
         <div class="topbar-spacer"></div>
         <div class="topbar-right">
           <span id="save-state" class="save-state"></span>
-          <div id="window-mode" class="modeseg" role="group" aria-label="窗口模式">
-            <button id="mode-minimal" type="button" data-mode="minimal" title="只留顶栏和多标签">极简模式</button>
-            <button id="mode-detailed" type="button" data-mode="detailed" title="展开大纲、上下文栏与状态栏">详细模式</button>
+          <div id="window-mode" class="modeseg" role="group" aria-label="Mode de fenêtre">
+            <button id="mode-minimal" type="button" data-mode="minimal" title="Ne garder que la barre du haut et les onglets">Épuré</button>
+            <button id="mode-detailed" type="button" data-mode="detailed" title="Afficher le plan, la barre de contexte et la barre d’état">Détaillé</button>
           </div>
           <span class="topbar-divider"></span>
-          <button id="icon-search" class="icon-btn" type="button" title="查找 (Ctrl+F)" aria-label="查找">
+          <button id="icon-search" class="icon-btn" type="button" title="Rechercher (Ctrl+F)" aria-label="Rechercher">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
           </button>
-          <button id="icon-reading" class="icon-btn reading-icon" type="button" title="阅读设置" aria-label="阅读设置" aria-haspopup="dialog" aria-controls="reading-popover" aria-expanded="false">
+          <button id="icon-reading" class="icon-btn reading-icon" type="button" title="Réglages de lecture" aria-label="Réglages de lecture" aria-haspopup="dialog" aria-controls="reading-popover" aria-expanded="false">
             <span aria-hidden="true">Aa</span>
           </button>
-          <button id="icon-history" class="icon-btn" type="button" title="版本历史" aria-label="版本历史">
+          <button id="icon-history" class="icon-btn" type="button" title="Historique des versions" aria-label="Historique des versions">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>
           </button>
-          <button id="icon-settings" class="icon-btn" type="button" title="应用设置 (Ctrl+,)" aria-label="应用设置">
+          <button id="icon-settings" class="icon-btn" type="button" title="Réglages (Ctrl+,)" aria-label="Réglages">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></svg>
           </button>
-          <button id="icon-theme" class="icon-btn" type="button" title="切换明暗主题" aria-label="切换主题">
+          <button id="icon-theme" class="icon-btn" type="button" title="Basculer entre thème clair et sombre" aria-label="Changer de thème">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>
           </button>
           <div class="more-wrap">
-            <button id="icon-more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false">
+            <button id="icon-more" class="icon-btn" type="button" title="Plus" aria-label="Plus" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>
             </button>
             <div id="more-menu" class="menu" hidden role="menu">
-              <p class="menu-label">文件</p>
-              <button type="button" data-cmd="new" role="menuitem">新建文档<kbd>Ctrl+N</kbd></button>
-              <button type="button" data-cmd="open" role="menuitem">打开…<kbd>Ctrl+O</kbd></button>
-              <button type="button" data-cmd="save" role="menuitem">保存<kbd>Ctrl+S</kbd></button>
-              <button type="button" data-cmd="save-as" role="menuitem">另存为…<kbd>Ctrl+Shift+S</kbd></button>
-              <button type="button" data-cmd="save-all" role="menuitem">保存所有<kbd>Ctrl+Alt+S</kbd></button>
-              <button type="button" data-cmd="quick-export" role="menuitem">按默认格式导出</button>
-              <button type="button" data-cmd="export" role="menuitem">导出…</button>
+              <p class="menu-label">Fichier</p>
+              <button type="button" data-cmd="new" role="menuitem">Nouveau document<kbd>Ctrl+N</kbd></button>
+              <button type="button" data-cmd="open" role="menuitem">Ouvrir…<kbd>Ctrl+O</kbd></button>
+              <button type="button" data-cmd="save" role="menuitem">Enregistrer<kbd>Ctrl+S</kbd></button>
+              <button type="button" data-cmd="save-as" role="menuitem">Enregistrer sous…<kbd>Ctrl+Shift+S</kbd></button>
+              <button type="button" data-cmd="save-all" role="menuitem">Tout enregistrer<kbd>Ctrl+Alt+S</kbd></button>
+              <button type="button" data-cmd="quick-export" role="menuitem">Exporter au format par défaut</button>
+              <button type="button" data-cmd="export" role="menuitem">Exporter…</button>
               <div class="menu-sep"></div>
-              <p class="menu-label">编辑</p>
-              <button type="button" data-cmd="copy-plain" role="menuitem">复制为纯文本</button>
-              <button type="button" data-cmd="copy-html" role="menuitem">复制为 HTML</button>
+              <p class="menu-label">Édition</p>
+              <button type="button" data-cmd="copy-plain" role="menuitem">Copier en texte brut</button>
+              <button type="button" data-cmd="copy-html" role="menuitem">Copier en HTML</button>
               <div class="menu-sep"></div>
-              <p class="menu-label">视图</p>
-              <button type="button" data-cmd="source" role="menuitem">源码模式</button>
-              <button type="button" data-cmd="outline" role="menuitem">大纲<kbd>Ctrl+Shift+O</kbd></button>
-              <button type="button" data-cmd="library" role="menuitem">笔记库</button>
-              <button type="button" data-cmd="reading-settings" role="menuitem">阅读设置…</button>
-              <button type="button" data-cmd="focus" role="menuitem">专注模式<kbd>F8</kbd></button>
-              <button type="button" data-cmd="read-only" role="menuitem">只读模式</button>
-              <button type="button" data-cmd="fullscreen" role="menuitem">全屏<kbd>F11</kbd></button>
-              <button type="button" data-cmd="zoom-in" role="menuitem">放大<kbd>Ctrl+=</kbd></button>
-              <button type="button" data-cmd="zoom-out" role="menuitem">缩小<kbd>Ctrl+-</kbd></button>
-              <button type="button" data-cmd="zoom-reset" role="menuitem">实际大小<kbd>Ctrl+Alt+0</kbd></button>
+              <p class="menu-label">Affichage</p>
+              <button type="button" data-cmd="source" role="menuitem">Mode source</button>
+              <button type="button" data-cmd="outline" role="menuitem">Plan<kbd>Ctrl+Shift+O</kbd></button>
+              <button type="button" data-cmd="library" role="menuitem">Bibliothèque de notes</button>
+              <button type="button" data-cmd="reading-settings" role="menuitem">Réglages de lecture…</button>
+              <button type="button" data-cmd="focus" role="menuitem">Mode concentration<kbd>F8</kbd></button>
+              <button type="button" data-cmd="read-only" role="menuitem">Lecture seule</button>
+              <button type="button" data-cmd="fullscreen" role="menuitem">Plein écran<kbd>F11</kbd></button>
+              <button type="button" data-cmd="zoom-in" role="menuitem">Zoom avant<kbd>Ctrl+=</kbd></button>
+              <button type="button" data-cmd="zoom-out" role="menuitem">Zoom arrière<kbd>Ctrl+-</kbd></button>
+              <button type="button" data-cmd="zoom-reset" role="menuitem">Taille réelle<kbd>Ctrl+Alt+0</kbd></button>
               <div class="menu-sep"></div>
-              <p class="menu-label">同步与历史</p>
-              <button type="button" data-cmd="history" role="menuitem">版本历史…</button>
-              <button type="button" data-cmd="sync" role="menuitem">同步当前文档</button>
-              <button type="button" data-cmd="sync-root" role="menuitem">同步整个笔记目录</button>
-              <button type="button" data-cmd="trash" role="menuitem">回收站…</button>
-              <button type="button" data-cmd="trash-file" role="menuitem">当前文件移入回收站</button>
+              <p class="menu-label">Synchro et historique</p>
+              <button type="button" data-cmd="history" role="menuitem">Historique des versions…</button>
+              <button type="button" data-cmd="sync" role="menuitem">Synchroniser ce document</button>
+              <button type="button" data-cmd="sync-root" role="menuitem">Synchroniser tout le dossier de notes</button>
+              <button type="button" data-cmd="trash" role="menuitem">Corbeille…</button>
+              <button type="button" data-cmd="trash-file" role="menuitem">Mettre ce fichier à la corbeille</button>
               <div class="menu-sep"></div>
-              <p class="menu-label">系统</p>
-              <button type="button" data-cmd="command-palette" role="menuitem">命令面板…<kbd>Ctrl+K</kbd></button>
-              <button type="button" data-cmd="app-settings" role="menuitem">应用设置…<kbd>Ctrl+,</kbd></button>
-              <button type="button" data-cmd="default" role="menuitem">设为默认 Markdown 编辑器</button>
+              <p class="menu-label">Système</p>
+              <button type="button" data-cmd="command-palette" role="menuitem">Palette de commandes…<kbd>Ctrl+K</kbd></button>
+              <button type="button" data-cmd="app-settings" role="menuitem">Réglages…<kbd>Ctrl+,</kbd></button>
+              <button type="button" data-cmd="default" role="menuitem">Éditeur Markdown par défaut</button>
             </div>
           </div>
         </div>
         <!-- 兼容旧快捷键 / 验收脚本的隐藏按钮；新顶栏用上面的图标入口 -->
         <div id="toolbar" hidden>
-          <button id="btn-new" type="button">新建</button>
-          <button id="btn-open" type="button">打开</button>
-          <button id="btn-save" type="button">保存</button>
-          <button id="btn-search" type="button">搜索</button>
-          <button id="btn-outline" type="button">大纲</button>
-          <button id="btn-export" type="button">导出</button>
-          <button id="btn-settings" type="button">设置</button>
-          <button id="btn-theme" type="button">主题</button>
-          <button id="srcmode-btn" type="button">源码模式</button>
-          <button id="setdefault-btn" type="button">设为默认</button>
+          <button id="btn-new" type="button">Nouveau</button>
+          <button id="btn-open" type="button">Ouvrir</button>
+          <button id="btn-save" type="button">Enregistrer</button>
+          <button id="btn-search" type="button">Rechercher</button>
+          <button id="btn-outline" type="button">Plan</button>
+          <button id="btn-export" type="button">Exporter</button>
+          <button id="btn-settings" type="button">Réglages</button>
+          <button id="btn-theme" type="button">Thème</button>
+          <button id="srcmode-btn" type="button">Mode source</button>
+          <button id="setdefault-btn" type="button">Par défaut</button>
         </div>
       </header>
 

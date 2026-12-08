@@ -55,23 +55,23 @@ fn read_entry(dir: &Path) -> Option<TrashEntry> {
 pub fn trash_path(path: &str) -> Result<TrashEntry, String> {
     let src = Path::new(path)
         .canonicalize()
-        .map_err(|e| format!("文件不存在：{e}"))?;
+        .map_err(|e| format!("Fichier introuvable : {e}"))?;
     if !src.is_file() {
-        return Err("只能移入回收站一个普通文件".to_string());
+        return Err("Seul un fichier ordinaire peut aller à la corbeille".to_string());
     }
     let size = fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
     let now = now_ms();
     let name = src
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "未命名".to_string());
+        .unwrap_or_else(|| "Sans titre".to_string());
     let id = format!("{now}-{}", sanitize(&name));
     let dir = entry_dir(&id);
-    fs::create_dir_all(&dir).map_err(|e| format!("创建回收站目录失败：{e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier de la corbeille : {e}"))?;
     let dest = dir.join("content");
     if fs::rename(&src, &dest).is_err() {
-        fs::copy(&src, &dest).map_err(|e| format!("移入回收站失败：{e}"))?;
-        fs::remove_file(&src).map_err(|e| format!("删除原文件失败：{e}"))?;
+        fs::copy(&src, &dest).map_err(|e| format!("Échec de la mise à la corbeille : {e}"))?;
+        fs::remove_file(&src).map_err(|e| format!("Impossible de supprimer le fichier d’origine : {e}"))?;
     }
     let original = src.to_string_lossy();
     let original = original.strip_prefix(r"\\?\").unwrap_or(&original).to_string();
@@ -121,13 +121,13 @@ pub fn list() -> Vec<TrashEntry> {
 
 pub fn restore(id: &str) -> Result<String, String> {
     if !safe_id(id) {
-        return Err("回收站条目编号不合法".to_string());
+        return Err("Identifiant d’élément de corbeille invalide".to_string());
     }
     let dir = entry_dir(id);
-    let entry = read_entry(&dir).ok_or_else(|| "回收站条目不存在".to_string())?;
+    let entry = read_entry(&dir).ok_or_else(|| "Élément introuvable dans la corbeille".to_string())?;
     let src = dir.join("content");
     if !src.exists() {
-        return Err("回收站内容已丢失".to_string());
+        return Err("Le contenu de cet élément de la corbeille est perdu".to_string());
     }
     let mut dest = PathBuf::from(&entry.original_path);
     if dest.exists() {
@@ -141,13 +141,13 @@ pub fn restore(id: &str) -> Result<String, String> {
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        dest = parent.join(format!("{stem} (恢复 {stamp}){ext}"));
+        dest = parent.join(format!("{stem} (restauré {stamp}){ext}"));
     }
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+        fs::create_dir_all(parent).map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
     }
     if fs::rename(&src, &dest).is_err() {
-        fs::copy(&src, &dest).map_err(|e| format!("恢复失败：{e}"))?;
+        fs::copy(&src, &dest).map_err(|e| format!("Échec de la restauration : {e}"))?;
         let _ = fs::remove_file(&src);
     }
     let _ = fs::remove_dir_all(&dir);
@@ -156,13 +156,13 @@ pub fn restore(id: &str) -> Result<String, String> {
 
 pub fn purge(id: &str) -> Result<(), String> {
     if !safe_id(id) {
-        return Err("回收站条目编号不合法".to_string());
+        return Err("Identifiant d’élément de corbeille invalide".to_string());
     }
     let dir = entry_dir(id);
     if !dir.exists() {
-        return Err("回收站条目不存在".to_string());
+        return Err("Élément introuvable dans la corbeille".to_string());
     }
-    fs::remove_dir_all(dir).map_err(|e| format!("彻底删除失败：{e}"))
+    fs::remove_dir_all(dir).map_err(|e| format!("Échec de la suppression définitive : {e}"))
 }
 
 #[cfg(test)]

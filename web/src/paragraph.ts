@@ -36,26 +36,26 @@ export type BlockCommandItem = {
 
 /** 段落命令表（顺序 = 菜单顺序）。 */
 export const BLOCK_COMMANDS: BlockCommandItem[] = [
-  { cmd: 'h1', label: '标题 1', hint: 'Ctrl+1' },
-  { cmd: 'h2', label: '标题 2', hint: 'Ctrl+2' },
-  { cmd: 'h3', label: '标题 3', hint: 'Ctrl+3' },
-  { cmd: 'h4', label: '标题 4', hint: 'Ctrl+4' },
-  { cmd: 'h5', label: '标题 5', hint: 'Ctrl+5' },
-  { cmd: 'h6', label: '标题 6', hint: 'Ctrl+6' },
-  { cmd: 'p', label: '正文', hint: 'Ctrl+0' },
-  { cmd: 'quote', label: '引用' },
-  { cmd: 'ul', label: '无序列表' },
-  { cmd: 'ol', label: '有序列表' },
-  { cmd: 'task', label: '任务列表' },
-  { cmd: 'code', label: '代码块' },
-  { cmd: 'math', label: '公式块' },
-  { cmd: 'callout', label: '警告框' },
-  { cmd: 'hr', label: '分割线' },
-  { cmd: 'table', label: '表格' },
+  { cmd: 'h1', label: 'Titre 1', hint: 'Ctrl+1' },
+  { cmd: 'h2', label: 'Titre 2', hint: 'Ctrl+2' },
+  { cmd: 'h3', label: 'Titre 3', hint: 'Ctrl+3' },
+  { cmd: 'h4', label: 'Titre 4', hint: 'Ctrl+4' },
+  { cmd: 'h5', label: 'Titre 5', hint: 'Ctrl+5' },
+  { cmd: 'h6', label: 'Titre 6', hint: 'Ctrl+6' },
+  { cmd: 'p', label: 'Corps de texte', hint: 'Ctrl+0' },
+  { cmd: 'quote', label: 'Citation' },
+  { cmd: 'ul', label: 'Liste à puces' },
+  { cmd: 'ol', label: 'Liste numérotée' },
+  { cmd: 'task', label: 'Liste de tâches' },
+  { cmd: 'code', label: 'Bloc de code' },
+  { cmd: 'math', label: 'Bloc de formule' },
+  { cmd: 'callout', label: 'Encadré d’alerte' },
+  { cmd: 'hr', label: 'Séparateur' },
+  { cmd: 'table', label: 'Tableau' },
 ]
 
 /** 插入的表格模板。 */
-const TABLE_TEMPLATE = ['| 列 1 | 列 2 |', '| --- | --- |', '|  |  |'].join('\n')
+const TABLE_TEMPLATE = ['| Colonne 1 | Colonne 2 |', '| --- | --- |', '|  |  |'].join('\n')
 
 /** 行首结构：缩进 + 块标记 + 正文。 */
 type Head = { indent: string; marker: string; text: string }

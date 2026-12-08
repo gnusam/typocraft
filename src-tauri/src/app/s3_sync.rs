@@ -113,18 +113,18 @@ struct S3Client {
 impl S3Client {
     fn new(cfg: &SyncConfig) -> Result<Self, String> {
         if cfg.endpoint.trim().is_empty() {
-            return Err("请填写 S3 地址".to_string());
+            return Err("Renseignez l’endpoint S3".to_string());
         }
         let endpoint = reqwest::Url::parse(cfg.endpoint.trim())
-            .map_err(|e| format!("S3 地址不合法：{e}"))?;
+            .map_err(|e| format!("Endpoint S3 invalide : {e}"))?;
         if endpoint.scheme() != "https" && endpoint.scheme() != "http" {
-            return Err("S3 地址必须是 http(s)".to_string());
+            return Err("L’endpoint S3 doit être en http(s)".to_string());
         }
         if cfg.bucket.trim().is_empty() {
-            return Err("请填写 bucket".to_string());
+            return Err("Renseignez le bucket".to_string());
         }
         if cfg.region.trim().is_empty() {
-            return Err("请填写 region".to_string());
+            return Err("Renseignez la région".to_string());
         }
         let mut secret = cfg.secret_key.clone();
         if secret.is_empty() {
@@ -133,7 +133,7 @@ impl S3Client {
             }
         }
         if cfg.access_key.trim().is_empty() || secret.is_empty() {
-            return Err("请填写 Access Key / Secret Key".to_string());
+            return Err("Renseignez l’Access Key et la Secret Key".to_string());
         }
         let http = Client::builder()
             .timeout(Duration::from_secs(30))
@@ -226,17 +226,17 @@ impl S3Client {
                 .header("content-type", "text/markdown; charset=utf-8")
                 .body(body);
         }
-        req.send().map_err(|e| format!("S3 请求失败：{e}"))
+        req.send().map_err(|e| format!("Échec de la requête S3 : {e}"))
     }
 
     fn test(&self) -> Result<String, String> {
         let url = self.bucket_url()?;
         let res = self.request(Method::HEAD, url, &[], Vec::new())?;
         if res.status().is_success() {
-            Ok(format!("S3 连接正常 · {} / {}", self.endpoint.host_str().unwrap_or(""), self.bucket))
+            Ok(format!("Connexion S3 OK · {} / {}", self.endpoint.host_str().unwrap_or(""), self.bucket))
         } else {
             Err(format!(
-                "S3 返回 HTTP {}（检查地址、bucket、region、Access Key 和策略）",
+                "S3 a répondu HTTP {} (vérifiez l’endpoint, le bucket, la région, l’Access Key et la policy)",
                 res.status().as_u16()
             ))
         }
@@ -249,7 +249,7 @@ impl S3Client {
             return Ok(None);
         }
         if !res.status().is_success() {
-            return Err(format!("读取远端失败：HTTP {}", res.status().as_u16()));
+            return Err(format!("Échec de la lecture distante : HTTP {}", res.status().as_u16()));
         }
         Ok(Some(res.bytes().map_err(|e| e.to_string())?.to_vec()))
     }
@@ -258,7 +258,7 @@ impl S3Client {
         let url = self.object_url(key)?;
         let res = self.request(Method::PUT, url, &[], body.to_vec())?;
         if !res.status().is_success() {
-            return Err(format!("上传远端失败：HTTP {}", res.status().as_u16()));
+            return Err(format!("Échec de l’envoi : HTTP {}", res.status().as_u16()));
         }
         Ok(())
     }
@@ -270,7 +270,7 @@ impl S3Client {
         if res.status().is_success() || res.status() == reqwest::StatusCode::NOT_FOUND {
             Ok(())
         } else {
-            Err(format!("删除远端失败：HTTP {}", res.status().as_u16()))
+            Err(format!("Échec de la suppression distante : HTTP {}", res.status().as_u16()))
         }
     }
 
@@ -290,7 +290,7 @@ impl S3Client {
             let res = self.request(Method::GET, url, &query, Vec::new())?;
             if !res.status().is_success() {
                 return Err(format!(
-                    "列取远端失败：HTTP {}（需要 ListBucket 权限）",
+                    "Échec du listing distant : HTTP {} (la permission ListBucket est requise)",
                     res.status().as_u16()
                 ));
             }
@@ -305,7 +305,7 @@ impl S3Client {
             };
             token = Some(next);
         }
-        Err("远端对象超过单次同步上限（100,000 个）".to_string())
+        Err("Le nombre d’objets distants dépasse la limite d’une synchronisation (100 000)".to_string())
     }
 }
 
@@ -339,7 +339,7 @@ fn parse_list_xml(xml: &str) -> Result<(Vec<String>, bool, Option<String>), Stri
                 text.clear();
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(format!("解析远端列表失败：{e}")),
+            Err(e) => return Err(format!("Liste distante illisible : {e}")),
             _ => {}
         }
         buf.clear();
@@ -350,13 +350,13 @@ fn parse_list_xml(xml: &str) -> Result<(Vec<String>, bool, Option<String>), Stri
 fn relative_key(cfg: &SyncConfig, path: &str) -> Result<String, String> {
     let root = Path::new(cfg.root.trim())
         .canonicalize()
-        .map_err(|e| format!("同步根目录不可用：{e}"))?;
+        .map_err(|e| format!("Dossier racine de synchronisation inaccessible : {e}"))?;
     let file = Path::new(path)
         .canonicalize()
-        .map_err(|e| format!("文件路径不可用：{e}"))?;
+        .map_err(|e| format!("Chemin du fichier inaccessible : {e}"))?;
     let rel = file
         .strip_prefix(&root)
-        .map_err(|_| "当前文件不在同步根目录下".to_string())?;
+        .map_err(|_| "Ce fichier n’est pas sous le dossier racine de synchronisation".to_string())?;
     let rel = rel
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
@@ -373,7 +373,7 @@ fn relative_key(cfg: &SyncConfig, path: &str) -> Result<String, String> {
 /// 同步一个文件；冲突时只写 conflict 副本，不覆盖本地。
 pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResult, String> {
     if !cfg.enabled {
-        return Err("S3 同步未启用".to_string());
+        return Err("La synchronisation S3 n’est pas activée".to_string());
     }
     let client = S3Client::new(cfg)?;
     let key = relative_key(cfg, path)?;
@@ -392,7 +392,7 @@ pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResul
         save_state(&state)?;
         return Ok(SyncResult {
             action: "uploaded".to_string(),
-            message: "远端没有这个文件，已上传".to_string(),
+            message: "Fichier absent à distance, envoyé".to_string(),
             remote_key: key,
             conflict_path: None,
             remote_text: None,
@@ -404,7 +404,7 @@ pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResul
         save_state(&state)?;
         return Ok(SyncResult {
             action: "in_sync".to_string(),
-            message: "本地与远端一致".to_string(),
+            message: "Versions locale et distante identiques".to_string(),
             remote_key: key,
             conflict_path: None,
             remote_text: None,
@@ -418,7 +418,7 @@ pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResul
         save_state(&state)?;
         return Ok(SyncResult {
             action: "uploaded".to_string(),
-            message: "本地较新，已上传".to_string(),
+            message: "Version locale plus récente, envoyée".to_string(),
             remote_key: key,
             conflict_path: None,
             remote_text: None,
@@ -430,7 +430,7 @@ pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResul
         if let Ok(text) = String::from_utf8(remote.clone()) {
             return Ok(SyncResult {
                 action: "downloaded".to_string(),
-                message: "远端有新版本，已取回并写盘".to_string(),
+                message: "Nouvelle version distante récupérée et enregistrée".to_string(),
                 remote_key: key,
                 conflict_path: None,
                 remote_text: Some(text),
@@ -451,7 +451,7 @@ pub fn sync_file(cfg: &SyncConfig, path: &str, local: &[u8]) -> Result<SyncResul
     let action = "conflict";
     Ok(SyncResult {
         action: action.to_string(),
-        message: "本地和远端都改过，已另存为 conflict 副本；本地未覆盖".to_string(),
+        message: "Modifié des deux côtés : copie de conflit créée, fichier local non écrasé".to_string(),
         remote_key: key,
         conflict_path: Some(conflict_str),
         remote_text: None,
@@ -522,12 +522,12 @@ fn conflict_copy(path: &Path, bytes: &[u8], stamp: &str) -> Result<String, Strin
 ///   * 远端没了、本地改过 → 重新上传，避免误删。
 pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResult, String> {
     if !cfg.enabled {
-        return Err("S3 同步未启用".to_string());
+        return Err("La synchronisation S3 n’est pas activée".to_string());
     }
     let client = S3Client::new(cfg)?;
     let root = Path::new(cfg.root.trim())
         .canonicalize()
-        .map_err(|e| format!("同步根目录不可用：{e}"))?;
+        .map_err(|e| format!("Dossier racine de synchronisation inaccessible : {e}"))?;
     let open: HashSet<String> = open_paths
         .iter()
         .filter_map(|p| Path::new(p).canonicalize().ok())
@@ -597,7 +597,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                     result.deleted_remote += 1;
                     state.files.remove(&path);
                 }
-                Err(e) => result.errors.push(format!("{rel}：{e}")),
+                Err(e) => result.errors.push(format!("{rel} : {e}")),
             }
             continue;
         }
@@ -612,7 +612,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                         result.uploaded += 1;
                         state.files.insert(path.clone(), hash);
                     }
-                    Err(e) => result.errors.push(format!("{rel}：{e}")),
+                    Err(e) => result.errors.push(format!("{rel} : {e}")),
                 }
             } else if open.contains(&path) {
                 // 打开中的文件不静默移走。
@@ -623,7 +623,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                         result.trashed_local += 1;
                         state.files.remove(&path);
                     }
-                    Err(e) => result.errors.push(format!("{rel}：{e}")),
+                    Err(e) => result.errors.push(format!("{rel} : {e}")),
                 }
             }
         } else if !local_exists && !remote_exists {
@@ -638,7 +638,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
             continue;
         }
         let Ok(bytes) = std::fs::read(path) else {
-            result.errors.push(format!("{}：读取失败", path.display()));
+            result.errors.push(format!("{} : échec de la lecture", path.display()));
             continue;
         };
         match sync_file(cfg, &path_str, &bytes) {
@@ -669,7 +669,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                                     let _ = rel;
                                 }
                             }
-                            Err(e) => result.errors.push(format!("{}：{e}", path.display())),
+                            Err(e) => result.errors.push(format!("{} : {e}", path.display())),
                         }
                     }
                 }
@@ -681,7 +681,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                 }
                 _ => result.in_sync += 1,
             },
-            Err(e) => result.errors.push(format!("{}：{e}", path.display())),
+            Err(e) => result.errors.push(format!("{} : {e}", path.display())),
         }
     }
 
@@ -692,7 +692,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
             continue;
         }
         let Ok(remote_body) = client.get(key) else {
-            result.errors.push(format!("{key}：下载失败"));
+            result.errors.push(format!("{key} : échec du téléchargement"));
             continue;
         };
         let Some(bytes) = remote_body else {
@@ -721,7 +721,7 @@ pub fn sync_root(cfg: &SyncConfig, open_paths: &[String]) -> Result<SyncRootResu
                 );
                 let _ = save_state(&state);
             }
-            Err(e) => result.errors.push(format!("{}：{e}", local.display())),
+            Err(e) => result.errors.push(format!("{} : {e}", local.display())),
         }
     }
 

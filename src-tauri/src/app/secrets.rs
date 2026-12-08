@@ -8,14 +8,14 @@ const ACCOUNT: &str = "s3-sync-secret";
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("打开系统钥匙串失败：{e}"))
+    keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("Impossible d’ouvrir le trousseau système : {e}"))
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn set_secret(secret: &str) -> Result<(), String> {
     entry()?
         .set_password(secret)
-        .map_err(|e| format!("写入系统钥匙串失败：{e}"))
+        .map_err(|e| format!("Échec de l’écriture dans le trousseau système : {e}"))
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -23,7 +23,7 @@ pub fn get_secret() -> Result<Option<String>, String> {
     match entry()?.get_password() {
         Ok(s) => Ok(Some(s)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("读取系统钥匙串失败：{e}")),
+        Err(e) => Err(format!("Échec de la lecture du trousseau système : {e}")),
     }
 }
 

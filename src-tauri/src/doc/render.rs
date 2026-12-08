@@ -40,7 +40,7 @@ pub fn render_block(doc: &Document, block: &Block, defs: &DocDefs) -> String {
     let arena = Arena::new();
     let root = parse_document(&arena, &combined, &opts);
     let mut html = String::new();
-    comrak::format_html(root, &opts, &mut html).expect("写 HTML 失败");
+    comrak::format_html(root, &opts, &mut html).expect("échec de l’écriture du HTML");
 
     // 拼在后面的定义产生的 HTML 要切掉（脚注区 / 自引用）。
     cut_appended(&mut html, defs, block.start_byte, &used);

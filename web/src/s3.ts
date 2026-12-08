@@ -113,8 +113,8 @@ export class UploadQueue {
   private async run(task: UploadTask): Promise<void> {
     const payload = this.payloads.get(task.id)
     try {
-      if (!payload) throw new Error('上传内容丢了')
-      assertHttps(this.cfg.endpoint, '预签名服务')
+      if (!payload) throw new Error('Contenu à envoyer perdu')
+      assertHttps(this.cfg.endpoint, 'Service de pré-signature')
       task.state = 'signing'
       task.progress = 0.1
       this.emit()
@@ -130,12 +130,12 @@ export class UploadQueue {
           size: task.bytes,
         }),
       })
-      if (!res.ok) throw new Error(`预签名失败：HTTP ${res.status}`)
+      if (!res.ok) throw new Error(`Échec de la pré-signature : HTTP ${res.status}`)
       const reply = (await res.json()) as PresignReply
       const uploadUrl = reply.upload_url ?? reply.uploadUrl
       const publicUrl = reply.public_url ?? reply.publicUrl
-      if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
-      assertHttps(uploadUrl, '上传地址')
+      if (!uploadUrl) throw new Error('Le service de pré-signature n’a pas renvoyé upload_url')
+      assertHttps(uploadUrl, 'URL d’envoi')
 
       task.state = 'uploading'
       task.progress = 0.5
@@ -145,7 +145,7 @@ export class UploadQueue {
         headers: { 'content-type': payload.contentType },
         body: payload.bytes as unknown as string,
       })
-      if (!put.ok) throw new Error(`上传失败：HTTP ${put.status}`)
+      if (!put.ok) throw new Error(`Échec de l’envoi : HTTP ${put.status}`)
       task.state = 'done'
       task.progress = 1
       task.publicUrl = publicUrl ?? `${this.cfg.public_base}/${key}`
@@ -165,7 +165,7 @@ export class UploadQueue {
     const waiter = this.waiters.get(id)
     this.waiters.delete(id)
     if (!waiter) return
-    if (err || !url) waiter.reject(err ?? new Error('上传失败'))
+    if (err || !url) waiter.reject(err ?? new Error('Échec de l’envoi'))
     else waiter.resolve(url)
   }
 
@@ -179,9 +179,9 @@ function assertHttps(url: string, label: string): void {
   try {
     parsed = new URL(url)
   } catch {
-    throw new Error(`${label} 不是合法地址`)
+    throw new Error(`${label} : adresse invalide`)
   }
-  if (parsed.protocol !== 'https:') throw new Error(`${label} 必须是 https`)
+  if (parsed.protocol !== 'https:') throw new Error(`${label} : https obligatoire`)
 }
 
 /**
@@ -193,11 +193,11 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
   const bucket = cfg.bucket.trim()
   const region = cfg.region.trim()
   const publicBase = cfg.public_base.trim()
-  if (!endpoint) throw new Error('请先填写预签名服务地址')
-  if (!bucket) throw new Error('请先填写 bucket')
-  if (!region) throw new Error('请先填写 region')
-  assertHttps(endpoint, '预签名服务')
-  if (publicBase) assertHttps(publicBase, '公开访问 URL 前缀')
+  if (!endpoint) throw new Error('Renseignez d’abord l’URL du service de pré-signature')
+  if (!bucket) throw new Error('Renseignez d’abord le bucket')
+  if (!region) throw new Error('Renseignez d’abord la région')
+  assertHttps(endpoint, 'Service de pré-signature')
+  if (publicBase) assertHttps(publicBase, 'Préfixe d’URL publique')
 
   let res: Response
   try {
@@ -213,19 +213,19 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
       }),
     })
   } catch {
-    throw new Error('预签名服务不可达（网络错误或 CORS 限制）')
+    throw new Error('Service de pré-signature injoignable (erreur réseau ou restriction CORS)')
   }
-  if (!res.ok) throw new Error(`预签名服务返回 HTTP ${res.status}`)
+  if (!res.ok) throw new Error(`Le service de pré-signature a répondu HTTP ${res.status}`)
   let reply: PresignReply
   try {
     reply = (await res.json()) as PresignReply
   } catch {
-    throw new Error('预签名服务没有返回 JSON')
+    throw new Error('Le service de pré-signature n’a pas renvoyé de JSON')
   }
   const uploadUrl = reply.upload_url ?? reply.uploadUrl
-  if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
-  assertHttps(uploadUrl, '上传地址')
-  return `预签名服务正常 · ${new URL(endpoint).host}`
+  if (!uploadUrl) throw new Error('Le service de pré-signature n’a pas renvoyé upload_url')
+  assertHttps(uploadUrl, 'URL d’envoi')
+  return `Service de pré-signature OK · ${new URL(endpoint).host}`
 }
 
 const TEST_CFG: S3Config = {

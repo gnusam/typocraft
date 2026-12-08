@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MarkEditor",
+        "title": "Typocraft",
         "width": 1200,
         "height": 800,
         "minWidth": 640,
@@ -54,7 +54,7 @@
         "sidebarImage": "nsis/sidebar.bmp",
         "installerIcon": "icons/icon.ico",
         "installMode": "currentUser",
-        "languages": ["SimpChinese"]
+        "languages": ["French"]
       }
     }
   }

@@ -198,7 +198,7 @@ let dirty = false
 /** 自动同步进行中：防止同步触发保存、保存又触发同步。 */
 let autoSyncing = false
 /** 标题里的块数等信息（换文档后要重算）。 */
-let titleBase = 'MarkEditor'
+let titleBase = 'Typocraft'
 /** 自检要的全量样本。日常按键不往这里堆。 */
 const latencies: number[] = []
 /** 状态栏用的固定窗口。 */
@@ -395,7 +395,7 @@ function applyReading(r: ReadingView): void {
 /** 当前文档在设置面板里的标题。 */
 function docLabel(): string {
   const t = cur()
-  if (!t?.path) return '未命名文档'
+  if (!t?.path) return 'Document sans titre'
   return t.path.split(/[\\/]/).pop() || t.path
 }
 
@@ -481,7 +481,7 @@ async function main() {
   try {
     meta = path ? await openDoc(path, false) : await newDoc()
   } catch (e) {
-    renderStats(`没打开：${String(e)}`)
+    renderStats(`Ouverture impossible : ${String(e)}`)
     meta = await newDoc()
   }
   const tMeta = performance.now()
@@ -567,15 +567,15 @@ async function main() {
   const elements = elementsOf()
   baseParts = [
     `${(meta.byte_len / 1024).toFixed(0)} KB`,
-    `${meta.block_count} 块`,
-    `挂载 ${v.mountedCount()} 块 / ${elements} 元素`,
-    `取索引 ${(tMeta - t0).toFixed(1)} ms`,
-    `首屏 ${(tFirst - tMeta).toFixed(1)} ms（布局 ${v.firstLayoutMs().toFixed(1)} ms）`,
-    `总 ${(tFirst - t0).toFixed(1)} ms`,
+    `${meta.block_count} blocs`,
+    `montés : ${v.mountedCount()} blocs / ${elements} éléments`,
+    `index ${(tMeta - t0).toFixed(1)} ms`,
+    `1er écran ${(tFirst - tMeta).toFixed(1)} ms (layout ${v.firstLayoutMs().toFixed(1)} ms)`,
+    `total ${(tFirst - t0).toFixed(1)} ms`,
     // 首屏高度校正的位移：估算高度换成真实高度时，视口里的块挪了多远。
-    `首屏校正 ${v.driftPx().toFixed(1)} px`,
-    `每行 ${v.calibratedCharsPerLine().toFixed(0)} 字`,
-    `估算偏差 ${v.worstKind()}`,
+    `correction 1er écran ${v.driftPx().toFixed(1)} px`,
+    `${v.calibratedCharsPerLine().toFixed(0)} car./ligne`,
+    `écart d’estimation ${v.worstKind()}`,
   ]
   renderStats()
   // 样式/字体已就绪：用真实的正文字号重新校准一次（生产构建里 JS 可能先于 CSS 生效）。
@@ -585,14 +585,14 @@ async function main() {
   if (params.has('all')) {
     const m = await v.measureAll()
     baseParts.push(
-      `估算总高 ${(m.estimated / 1000).toFixed(1)}k px / 真实 ${(m.real / 1000).toFixed(1)}k px / 误差 ${m.errorPct.toFixed(2)}%`,
+      `hauteur estimée ${(m.estimated / 1000).toFixed(1)}k px / réelle ${(m.real / 1000).toFixed(1)}k px / erreur ${m.errorPct.toFixed(2)} %`,
     )
   }
   // ?bench=N → M1.2 验收：程序化滚动 N 步，收集帧间隔
   if (params.has('bench')) {
     const b = await v.benchScroll(Number(params.get('bench')) || 120)
     baseParts.push(
-      `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${v.driftPx().toFixed(1)} px`,
+      `défilement médiane ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / saut ${v.driftPx().toFixed(1)} px`,
     )
   }
   renderStats()
@@ -601,11 +601,11 @@ async function main() {
   if (params.has('selftest')) {
     try {
       const r = await runSelfTest()
-      renderStats(r + '｜' + (await runModuleSelfTests()))
+      renderStats(r + ' | ' + (await runModuleSelfTests()))
     } catch (e) {
       // 自检挂掉要**看得见**：之前异常被 promise 吞掉，状态栏一直停在基线数据，
       // 看起来像"自检没跑"（多标签改造漏传 tab 就是这样被藏住的）。
-      renderStats(`自检抛异常：${String(e)}`)
+      renderStats(`Exception pendant l’autotest : ${String(e)}`)
     }
   }
   // ?verify=1 → 总验收：滚动 + 编辑 + 定位（含"滚动中输入"）
@@ -623,15 +623,15 @@ async function main() {
       W.__verifyStage = 'selftest'
       const r = await runSelfTest()
       renderStats(
-        `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${d1}` +
-          `｜滚动中输入 中位 ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms（n=${st.length}）/ 跳动 ${d2}` +
-          `｜${r}`,
+        `défilement médiane ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / saut ${d1}` +
+          ` | saisie en défilant médiane ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms (n=${st.length}) / saut ${d2}` +
+          ` | ${r}`,
       )
       W.__verifyStage = 'done'
     } catch (e) {
       const stage = W.__verifyStage
       W.__verifyStage = 'error'
-      renderStats(`验收异常（${stage}）：${String(e)}`)
+      renderStats(`Exception pendant la vérification (${stage}) : ${String(e)}`)
     }
   }
 }
@@ -689,7 +689,7 @@ async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     activeRaw: '',
     activeNorm: '',
     caretRaw: 0,
-    titleBase: `MarkEditor ${meta.block_count}块`,
+    titleBase: `Typocraft ${meta.block_count} blocs`,
     rev: 0,
     fullRaw: '',
     whole: false,
@@ -719,7 +719,7 @@ async function newDoc(): Promise<DocMeta> {
     activeRaw: '',
     activeNorm: '',
     caretRaw: 0,
-    titleBase: 'MarkEditor 空文档',
+    titleBase: 'Typocraft (document vide)',
     rev: 0,
     fullRaw: '',
     whole: false,
@@ -848,13 +848,13 @@ async function saveTab(t: Tab): Promise<boolean> {
     }
     return true
   } catch (e) {
-    renderStats(`保存失败：${String(e)}`)
+    renderStats(`Échec de l’enregistrement : ${String(e)}`)
     return false
   }
 }
 
 function tabTitle(t: Tab): string {
-  return t.path ? t.path.split(/[\\/]/).pop()! : '未命名'
+  return t.path ? t.path.split(/[\\/]/).pop()! : 'Sans titre'
 }
 
 type SaveChoice = 'save' | 'discard' | 'cancel'
@@ -867,7 +867,7 @@ function askSave(name: string): Promise<SaveChoice> {
     const box = document.createElement('div')
     box.className = 'modal-box'
     const text = document.createElement('p')
-    text.textContent = `「${name}」有未保存的修改。`
+    text.textContent = `« ${name} » contient des modifications non enregistrées.`
     const actions = document.createElement('div')
     actions.className = 'modal-actions'
     const finish = (choice: SaveChoice) => {
@@ -875,9 +875,9 @@ function askSave(name: string): Promise<SaveChoice> {
       resolve(choice)
     }
     for (const [label, choice] of [
-      ['保存', 'save'],
-      ['不保存', 'discard'],
-      ['取消', 'cancel'],
+      ['Enregistrer', 'save'],
+      ['Ne pas enregistrer', 'discard'],
+      ['Annuler', 'cancel'],
     ] as const) {
       const btn = document.createElement('button')
       btn.type = 'button'
@@ -922,10 +922,10 @@ let statsTimer = 0
 const showDiag = /[?&](selftest|verify|all|diag)(?:=|&|$)/.test(location.search)
 
 function humanStatus(): string {
-  const bits = [lastCharText, `第 ${lineOfCaret()} 行`]
-  if (dirty) bits.push('未保存')
-  else if (lastSavedAt > 0) bits.push(`已保存 ${fmtTime(lastSavedAt)}`)
-  else bits.push('已保存')
+  const bits = [lastCharText, `Ligne ${lineOfCaret()}`]
+  if (dirty) bits.push('Non enregistré')
+  else if (lastSavedAt > 0) bits.push(`Enregistré à ${fmtTime(lastSavedAt)}`)
+  else bits.push('Enregistré')
   return bits.join('  ·  ')
 }
 
@@ -971,7 +971,7 @@ const ui = {
 let lastSavedAt = 0
 let docCharsCache = -1
 let docInfoTimer = 0
-let lastCharText = '0 字'
+let lastCharText = '0 car.'
 
 function docChars(): number {
   if (docCharsCache >= 0) return docCharsCache
@@ -979,7 +979,7 @@ function docChars(): number {
   let n = 0
   for (let i = 0, c = v.metaCount(); i < c; i++) n += v.metaAt(i)?.chars ?? 0
   docCharsCache = n
-  lastCharText = `${n.toLocaleString('zh-CN')} 字`
+  lastCharText = `${n.toLocaleString('fr-FR')} car.`
   return n
 }
 
@@ -1007,7 +1007,7 @@ function updateCrumb(): void {
   const stem = file.replace(/\.(md|markdown|mdown)$/i, '')
   ui.crumb.textContent = ''
   const name = document.createElement('b')
-  name.textContent = titled || stem || '未命名'
+  name.textContent = titled || stem || 'Sans titre'
   ui.crumb.appendChild(name)
 }
 
@@ -1019,16 +1019,16 @@ function lineOfCaret(): number {
 }
 
 function updateDirtyUI(): void {
-  if (ui.line) ui.line.textContent = `第 ${lineOfCaret()} 行`
+  if (ui.line) ui.line.textContent = `Ligne ${lineOfCaret()}`
   if (ui.savedText) {
     ui.savedText.textContent = dirty
-      ? '有未保存的修改'
+      ? 'Non enregistré'
       : lastSavedAt > 0
-        ? `已保存 · ${fmtTime(lastSavedAt)}`
-        : '已保存'
+        ? `Enregistré · ${fmtTime(lastSavedAt)}`
+        : 'Enregistré'
   }
   ui.saved?.classList.toggle('dirty', dirty)
-  if (ui.saveState) ui.saveState.textContent = `${lastCharText} · ${dirty ? '未保存' : '已保存'}`
+  if (ui.saveState) ui.saveState.textContent = `${lastCharText} · ${dirty ? 'Non enregistré' : 'Enregistré'}`
   outlinePanel.setCurrent(activeBlock >= 0 ? activeBlock : (v?.viewportBlock() ?? 0))
   if (!showDiag && !statsExtra) paintStats()
 }
@@ -1036,7 +1036,7 @@ function updateDirtyUI(): void {
 function updateDocInfo(): void {
   if (typeof v === 'undefined') return
   const chars = docChars()
-  lastCharText = `${chars.toLocaleString('zh-CN')} 字`
+  lastCharText = `${chars.toLocaleString('fr-FR')} car.`
   if (ui.chars) ui.chars.textContent = lastCharText
   updateDirtyUI()
   updateCrumb()
@@ -1048,11 +1048,11 @@ function updateDocStats(): void {
   const t = cur()
   if (!t) return
   baseParts[0] = `${Math.round((t.byteLen || 0) / 1024)} KB`
-  baseParts[1] = `${v.metaCount()} 块`
-  baseParts[2] = `挂载 ${v.mountedCount()} 块 / ${elementsOf()} 元素`
+  baseParts[1] = `${v.metaCount()} blocs`
+  baseParts[2] = `montés : ${v.mountedCount()} blocs / ${elementsOf()} éléments`
   if (baseParts.length >= 9) {
-    baseParts[7] = `每行 ${v.calibratedCharsPerLine().toFixed(0)} 字`
-    baseParts[8] = `估算偏差 ${v.worstKind()}`
+    baseParts[7] = `${v.calibratedCharsPerLine().toFixed(0)} car./ligne`
+    baseParts[8] = `écart d’estimation ${v.worstKind()}`
   }
   paintStats()
 }
@@ -1121,7 +1121,7 @@ function renderTabBar() {
   const host = document.querySelector<HTMLElement>('#tabs')!
   const infos: TabInfo[] = tabs.map((t) => ({
     id: t.id,
-    title: t.path ? t.path.split(/[\\/]/).pop()! : '未命名',
+    title: t.path ? t.path.split(/[\\/]/).pop()! : 'Sans titre',
     dirty: t.dirty,
   }))
   renderTabs(
@@ -1175,7 +1175,7 @@ async function runAutosave() {
     if (!t.dirty || !t.path) continue
     if (await saveTab(t)) saved++
   }
-  if (saved > 0) renderStats(`已自动保存 ${saved} 个文档`)
+  if (saved > 0) renderStats(`Documents enregistrés automatiquement : ${saved}`)
 }
 
 /** 记住最近打开的文件。 */
@@ -1801,7 +1801,7 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
   if (tab === curId && showDiag) {
-    renderStats(`按键→上屏 ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
+    renderStats(`frappe → affichage ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
   }
 }
 
@@ -2100,7 +2100,7 @@ async function copySpan() {
   } catch {
     legacyCopy(slice)
   }
-  renderStats(`已复制 ${slice.length} 字符`)
+  renderStats(`Copié : ${slice.length} car.`)
 }
 
 function handleArrow(e: KeyboardEvent): boolean {
@@ -2283,7 +2283,7 @@ async function toggleSourceMode(on?: boolean) {
 
 /** 标题：文件名 + 脏标记（●）+ 块数。 */
 function updateTitle() {
-  const name = docPath ? docPath.split(/[\\/]/).pop()! : '未命名'
+  const name = docPath ? docPath.split(/[\\/]/).pop()! : 'Sans titre'
   document.title = `${dirty ? '● ' : ''}${name} · ${titleBase}`
 }
 
@@ -2314,11 +2314,11 @@ async function doSaveAs(): Promise<boolean> {
     lastSavedAt = t.savedAt
     updateTitle()
     renderTabBar()
-    renderStats(`已另存为 · ${p}`)
+    renderStats(`Enregistré sous · ${p}`)
     rememberRecent(p)
     return true
   } catch (e) {
-    renderStats(`另存为失败：${String(e)}`)
+    renderStats(`Échec de l’enregistrement sous : ${String(e)}`)
     return false
   }
 }
@@ -2341,7 +2341,7 @@ async function openPath(path: string) {
   if (t?.dirty) {
     const ok = await saveTab(t)
     if (!ok) {
-      renderStats('保存失败，没打开')
+      renderStats('Échec de l’enregistrement, fichier non ouvert')
       return
     }
   }
@@ -2399,7 +2399,7 @@ async function runSearch(query: string, keepIndex = 0) {
     searchPanel.setResults(
       hits.map((h, i) => ({
         title: h.preview,
-        detail: `行 ${h.line}`,
+        detail: `Ligne ${h.line}`,
         onPick: () => void selectHit(i),
       })),
       hits.length,
@@ -2409,7 +2409,7 @@ async function runSearch(query: string, keepIndex = 0) {
     }
     searchPanel.setCurrent(searchCur)
   } catch (e) {
-    renderStats(`搜索失败：${String(e)}`)
+    renderStats(`Échec de la recherche : ${String(e)}`)
   }
 }
 
@@ -2440,14 +2440,14 @@ async function replaceCurrent() {
       searchBind = null
       if (tab === curId) {
         await runSearch(query)
-        renderStats('查找结果已过期，已按当前文档重新搜索')
+        renderStats('Résultats périmés : recherche relancée sur le document actuel')
       }
       return
     }
     const h = searchHits[at]
     if (!h) return
     if (h.u16_end <= h.u16_start) {
-      renderStats('这条命中跨块空白（零宽），不替换')
+      renderStats('Occurrence de largeur nulle (entre deux blocs), non remplacée')
       return
     }
     const out = await invoke<EditOut>('edit', {
@@ -2484,7 +2484,7 @@ async function replaceAll() {
     try {
       hits = await invoke<SearchHit[]>('search_document', { tab, query, limit: 0 })
     } catch (e) {
-      renderStats(`替换失败：${String(e)}`)
+      renderStats(`Échec du remplacement : ${String(e)}`)
       return
     }
     if (tab !== curId) return
@@ -2506,7 +2506,7 @@ async function replaceAll() {
     await syncSourceView(tab)
     if (tab === curId) await runSearch(query)
     renderStats(
-      `已替换 ${n} 处${targets.length > capped.length ? `（命中 ${targets.length} 处，只替换了前 ${capped.length} 处）` : ''}`,
+      `Remplacements : ${n}${targets.length > capped.length ? ` (${targets.length} occurrences, seules les ${capped.length} premières remplacées)` : ''}`,
     )
   })
   await lastEdit
@@ -2546,7 +2546,7 @@ async function refreshLibrary() {
   try {
     library.setNotes(await invoke<NoteCard[]>('list_notes'))
   } catch (e) {
-    renderStats(`笔记库：${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(`Bibliothèque de notes : ${String(e).replace(/^Error:\s*/, '')}`)
   }
   updateCrumb()
 }
@@ -2556,7 +2556,7 @@ async function pickNotesRoot() {
   if (!path) return
   settings.notes_root = path
   await refreshLibrary()
-  renderStats('笔记目录已设置')
+  renderStats('Dossier de notes défini')
 }
 
 async function createLibraryNote() {
@@ -2594,7 +2594,7 @@ async function toggleOutline() {
     const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
     outlinePanel.setItems(items)
   } catch (e) {
-    renderStats(`大纲读取失败：${String(e)}`)
+    renderStats(`Impossible de lire le plan : ${String(e)}`)
   }
 }
 
@@ -2607,7 +2607,7 @@ async function openExport() {
 }
 
 async function doExport(kind: 'html' | 'pdf' | 'png') {
-  const base = (docPath || '未命名').replace(/\.md$/i, '')
+  const base = (docPath || 'Sans titre').replace(/\.md$/i, '')
   try {
     if (kind === 'html') {
       const p = await invoke<string | null>('export_html_file', {
@@ -2615,10 +2615,10 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
         defaultName: `${base}.html`,
       })
       if (!p) {
-        renderStats('已取消导出')
+        renderStats('Export annulé')
         return
       }
-      renderStats(`已导出 HTML · ${p}`)
+      renderStats(`HTML exporté · ${p}`)
       return
     }
     if (kind === 'pdf') {
@@ -2632,19 +2632,19 @@ async function doExport(kind: 'html' | 'pdf' | 'png') {
       bytes,
     })
     if (!p) {
-      renderStats('已取消导出')
+      renderStats('Export annulé')
       return
     }
-    renderStats(`已导出 PNG · ${p}`)
+    renderStats(`PNG exporté · ${p}`)
   } catch (e) {
-    renderStats(`导出失败：${String(e)}`)
+    renderStats(`Échec de l’export : ${String(e)}`)
   }
 }
 
 /**
  * 直接导出 PDF：把整篇摆到 `#content` 的打印舞台，切到浅色 + 打印布局，
  * 让 WebView2 的 PrintToPdf 直接写盘（不弹系统打印框）。路径由 Rust 决定：
- * 文档同目录同名 `.pdf`；未保存文档放「文档/MarkEditor/未命名-时间戳.pdf」。
+ * 文档同目录同名 `.pdf`；未保存文档放「文档/Typocraft/Sans titre-时间戳.pdf」。
  */
 async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup: () => void }> {
   const htmls = await invoke<string[]>('get_blocks_html', {
@@ -2684,11 +2684,11 @@ async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup: () =>
 async function exportPdfDirect(): Promise<void> {
   const { cleanup } = await preparePrintStage()
   try {
-    renderStats('正在生成 PDF…')
+    renderStats('Génération du PDF…')
     const p = await invoke<string>('export_pdf_file', { tab: tid() })
-    renderStats(`已导出 PDF · ${p}`)
+    renderStats(`PDF exporté · ${p}`)
   } catch (e) {
-    renderStats(`导出 PDF 失败：${String(e)}`)
+    renderStats(`Échec de l’export PDF : ${String(e)}`)
   } finally {
     cleanup()
   }
@@ -2725,7 +2725,7 @@ async function toggleTheme() {
   settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
   applySettings()
   await invoke('save_settings', { settings })
-  renderStats(`主题：${settings.theme}`)
+  renderStats(`Thème : ${settings.theme === 'dark' ? 'sombre' : 'clair'}`)
 }
 
 // --- M6.5 设置 ----------------------------------------------------------
@@ -2789,7 +2789,7 @@ const historyPanel = createHistoryPanel({
   capture: (path) => invoke('history_capture', { path }).then(() => undefined),
   current: async (path) => {
     const t = tabs.find((x) => x.path === path)
-    if (!t) throw new Error('这个文件已经不在标签里了')
+    if (!t) throw new Error('Ce fichier n’est plus ouvert dans un onglet')
     if (t.id !== curId) await gotoTab(t.id)
     return invoke<string>('get_document_text', { tab: t.id })
   },
@@ -2803,33 +2803,33 @@ const trashPanel = createTrashPanel({
 })
 
 const baseCommands: CommandItem[] = [
-  { id: 'settings', group: '应用', label: '应用设置', hint: 'Ctrl+,', run: () => void openSettings() },
-  { id: 'reading', group: '应用', label: '阅读设置（当前文档）', run: openReadingPanel },
-  { id: 'theme', group: '应用', label: '切换明暗主题', run: () => void toggleTheme() },
-  { id: 'mode', group: '应用', label: '切换极简/详细模式', hint: 'Ctrl+Shift+M', run: toggleMode },
-  { id: 'library', group: '视图', label: '笔记库', run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); library.el.querySelector<HTMLElement>('#lib-nav')?.focus() } },
-  { id: 'new', group: '文件', label: '新建文档', hint: 'Ctrl+N', run: () => void newDoc() },
-  { id: 'open', group: '文件', label: '打开文档', hint: 'Ctrl+O', run: () => void doOpen() },
-  { id: 'save', group: '文件', label: '保存', hint: 'Ctrl+S', run: () => void doSave() },
-  { id: 'save-as', group: '文件', label: '另存为', hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
-  { id: 'save-all', group: '文件', label: '保存所有', hint: 'Ctrl+Alt+S', run: () => void saveAll() },
-  { id: 'copy-plain', group: '编辑', label: '复制为纯文本', run: () => void copyPlainText() },
-  { id: 'copy-html', group: '编辑', label: '复制为 HTML', run: () => void copyHtml() },
-  { id: 'focus', group: '视图', label: '专注模式', hint: 'F8', run: toggleFocusMode },
-  { id: 'read-only', group: '视图', label: '只读模式', run: () => void setReadOnly(!readOnly) },
-  { id: 'fullscreen', group: '视图', label: '全屏', hint: 'F11', run: () => void toggleFullscreen() },
-  { id: 'zoom-in', group: '视图', label: '放大', hint: 'Ctrl+=', run: () => void applyZoom(viewZoom + 0.1) },
-  { id: 'zoom-out', group: '视图', label: '缩小', hint: 'Ctrl+-', run: () => void applyZoom(viewZoom - 0.1) },
-  { id: 'zoom-reset', group: '视图', label: '实际大小（100%）', hint: 'Ctrl+Alt+0', run: () => void applyZoom(1) },
-  { id: 'search', group: '编辑', label: '查找 / 替换', hint: 'Ctrl+F', run: () => void openSearch() },
-  { id: 'source', group: '编辑', label: '切换源码模式', hint: 'Ctrl+E', run: () => void toggleSourceMode() },
-  { id: 'outline', group: '编辑', label: '大纲', hint: 'Ctrl+Shift+O', run: () => void toggleOutline() },
-  { id: 'history', group: '同步与历史', label: '版本历史', run: () => void openHistory() },
-  { id: 'trash', group: '同步与历史', label: '回收站', run: () => trashPanel.show() },
-  { id: 'sync', group: '同步与历史', label: '同步当前文档', run: () => void syncCurrent() },
-  { id: 'sync-root', group: '同步与历史', label: '同步整个笔记目录', run: () => void syncRoot() },
-  { id: 'trash-file', group: '同步与历史', label: '当前文件移入回收站', run: () => void trashCurrentFile() },
-  { id: 'default', group: '系统', label: '设为默认 Markdown 编辑器', run: () => void setDefaultApp() },
+  { id: 'settings', group: 'Application', label: 'Réglages', hint: 'Ctrl+,', run: () => void openSettings() },
+  { id: 'reading', group: 'Application', label: 'Réglages de lecture (ce document)', run: openReadingPanel },
+  { id: 'theme', group: 'Application', label: 'Basculer entre thème clair et sombre', run: () => void toggleTheme() },
+  { id: 'mode', group: 'Application', label: 'Basculer entre mode épuré et détaillé', hint: 'Ctrl+Shift+M', run: toggleMode },
+  { id: 'library', group: 'Affichage', label: 'Bibliothèque de notes', run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); library.el.querySelector<HTMLElement>('#lib-nav')?.focus() } },
+  { id: 'new', group: 'Fichier', label: 'Nouveau document', hint: 'Ctrl+N', run: () => void newDoc() },
+  { id: 'open', group: 'Fichier', label: 'Ouvrir un document', hint: 'Ctrl+O', run: () => void doOpen() },
+  { id: 'save', group: 'Fichier', label: 'Enregistrer', hint: 'Ctrl+S', run: () => void doSave() },
+  { id: 'save-as', group: 'Fichier', label: 'Enregistrer sous', hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
+  { id: 'save-all', group: 'Fichier', label: 'Tout enregistrer', hint: 'Ctrl+Alt+S', run: () => void saveAll() },
+  { id: 'copy-plain', group: 'Édition', label: 'Copier en texte brut', run: () => void copyPlainText() },
+  { id: 'copy-html', group: 'Édition', label: 'Copier en HTML', run: () => void copyHtml() },
+  { id: 'focus', group: 'Affichage', label: 'Mode concentration', hint: 'F8', run: toggleFocusMode },
+  { id: 'read-only', group: 'Affichage', label: 'Lecture seule', run: () => void setReadOnly(!readOnly) },
+  { id: 'fullscreen', group: 'Affichage', label: 'Plein écran', hint: 'F11', run: () => void toggleFullscreen() },
+  { id: 'zoom-in', group: 'Affichage', label: 'Zoom avant', hint: 'Ctrl+=', run: () => void applyZoom(viewZoom + 0.1) },
+  { id: 'zoom-out', group: 'Affichage', label: 'Zoom arrière', hint: 'Ctrl+-', run: () => void applyZoom(viewZoom - 0.1) },
+  { id: 'zoom-reset', group: 'Affichage', label: 'Taille réelle (100 %)', hint: 'Ctrl+Alt+0', run: () => void applyZoom(1) },
+  { id: 'search', group: 'Édition', label: 'Rechercher / remplacer', hint: 'Ctrl+F', run: () => void openSearch() },
+  { id: 'source', group: 'Édition', label: 'Basculer en mode source', hint: 'Ctrl+E', run: () => void toggleSourceMode() },
+  { id: 'outline', group: 'Édition', label: 'Plan', hint: 'Ctrl+Shift+O', run: () => void toggleOutline() },
+  { id: 'history', group: 'Synchro et historique', label: 'Historique des versions', run: () => void openHistory() },
+  { id: 'trash', group: 'Synchro et historique', label: 'Corbeille', run: () => trashPanel.show() },
+  { id: 'sync', group: 'Synchro et historique', label: 'Synchroniser ce document', run: () => void syncCurrent() },
+  { id: 'sync-root', group: 'Synchro et historique', label: 'Synchroniser tout le dossier de notes', run: () => void syncRoot() },
+  { id: 'trash-file', group: 'Synchro et historique', label: 'Mettre ce fichier à la corbeille', run: () => void trashCurrentFile() },
+  { id: 'default', group: 'Système', label: 'Définir comme éditeur Markdown par défaut', run: () => void setDefaultApp() },
 ]
 
 const commandPalette = createCommandPalette(baseCommands)
@@ -2844,7 +2844,7 @@ function openRecentDocument(index: number): void {
       const path = await invoke<string | null>('claim_recent', { index })
       if (path) await openDoc(path, true)
     } catch (e) {
-      renderStats(`打开最近文档失败：${String(e)}`)
+      renderStats(`Impossible d’ouvrir le document récent : ${String(e)}`)
     }
   })()
 }
@@ -2855,9 +2855,9 @@ function openCommandPalette(): void {
   for (const t of tabs) {
     staticAndContext.push({
       id: `tab-${t.id}`,
-      group: '切换标签',
+      group: 'Changer d’onglet',
       label: tabTitle(t) + (t.dirty ? ' •' : ''),
-      hint: t.path ? pathLabel(t.path) : '未保存',
+      hint: t.path ? pathLabel(t.path) : 'Non enregistré',
       run: () => void gotoTab(t.id),
     })
   }
@@ -2865,8 +2865,8 @@ function openCommandPalette(): void {
   for (const note of library.getNotes().slice(0, 40)) {
     staticAndContext.push({
       id: `note-${note.path}`,
-      group: '笔记库文件',
-      label: `文件：${note.title || pathLabel(note.path)}`,
+      group: 'Notes de la bibliothèque',
+      label: `Fichier : ${note.title || pathLabel(note.path)}`,
       hint: note.path,
       run: () => void openDoc(note.path, true),
     })
@@ -2875,25 +2875,25 @@ function openCommandPalette(): void {
   settings.recent.slice(0, 12).forEach((path, index) => {
     staticAndContext.push({
       id: `recent-${index}`,
-      group: '最近打开',
-      label: `打开最近：${pathLabel(path)}`,
+      group: 'Récents',
+      label: `Ouvrir un récent : ${pathLabel(path)}`,
       hint: path,
       run: () => openRecentDocument(index),
     })
   })
 
   for (const [category, label] of [
-    ['appearance', '外观与工作区'],
-    ['editor', '编辑器'],
-    ['files', '文件与图片'],
-    ['sync', '同步'],
-    ['history', '版本与回收站'],
-    ['export', '导出'],
+    ['appearance', 'Apparence et espace de travail'],
+    ['editor', 'Éditeur'],
+    ['files', 'Fichiers et images'],
+    ['sync', 'Synchronisation'],
+    ['history', 'Versions et corbeille'],
+    ['export', 'Export'],
   ] as const) {
     staticAndContext.push({
       id: `settings-${category}`,
-      group: '设置直达',
-      label: `应用设置：${label}`,
+      group: 'Accès direct aux réglages',
+      label: `Réglages : ${label}`,
       run: () => openSettingsCategory(category),
     })
   }
@@ -2910,8 +2910,8 @@ function openCommandPalette(): void {
         ...staticAndContext,
         ...items.map((item) => ({
           id: `outline-${item.block}`,
-          group: '当前文档',
-          label: `跳转：${item.text}`,
+          group: 'Document courant',
+          label: `Aller à : ${item.text}`,
           hint: `H${item.level}`,
           run: () => void jumpTo(item.block, item.u16_start),
         })),
@@ -2947,7 +2947,7 @@ function ensureReadingDockHandle(): void {
   if (el.querySelector('.reading-dock-resize')) return
   const handle = document.createElement('div')
   handle.className = 'reading-dock-resize'
-  handle.title = '拖动调整宽度'
+  handle.title = 'Glisser pour ajuster la largeur'
   handle.onpointerdown = (e) => {
     e.preventDefault()
     const startX = e.clientX
@@ -3042,7 +3042,7 @@ function pathLabel(path: string): string {
 async function openHistory(): Promise<void> {
   const t = cur()
   if (!t?.path) {
-    renderStats('先保存这个文档，再查看版本历史')
+    renderStats('Enregistrez ce document pour consulter son historique')
     return
   }
   if (t.dirty && !(await saveTab(t))) return
@@ -3052,32 +3052,32 @@ async function openHistory(): Promise<void> {
 async function trashCurrentFile(): Promise<void> {
   const t = cur()
   if (!t?.path) {
-    renderStats('当前文档还没有保存路径')
+    renderStats('Ce document n’a pas encore de chemin d’enregistrement')
     return
   }
-  if (!window.confirm(`把「${pathLabel(t.path)}」移入回收站？`)) return
+  if (!window.confirm(`Mettre « ${pathLabel(t.path)} » à la corbeille ?`)) return
   if (t.dirty && !(await saveTab(t))) return
   try {
     await invoke('trash_file', { path: t.path })
     await closeTab(t.id)
-    renderStats('已移入回收站')
+    renderStats('Mis à la corbeille')
   } catch (e) {
-    renderStats(`移入回收站失败：${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(`Échec de la mise à la corbeille : ${String(e).replace(/^Error:\s*/, '')}`)
   }
 }
 
 async function restoreHistoryVersion(path: string, id: string): Promise<void> {
   const t = tabs.find((x) => x.path === path)
-  if (!t) throw new Error('这个文件已经不在标签里了')
+  if (!t) throw new Error('Ce fichier n’est plus ouvert dans un onglet')
   const text = await invoke<string>('history_read', { path, id })
   const before = await invoke<string>('get_document_text', { tab: t.id })
   if (before === text) {
-    renderStats('当前内容就是这个版本')
+    renderStats('Le contenu actuel correspond déjà à cette version')
     return
   }
   if (t.id !== curId) await gotoTab(t.id)
   await applyDocumentText(t, text)
-  renderStats('已恢复历史版本，尚未写盘；确认后按保存')
+  renderStats('Version restaurée, pas encore écrite sur le disque : enregistrez pour confirmer')
   updateDocInfo()
 }
 
@@ -3100,48 +3100,48 @@ async function applyDocumentText(t: Tab, text: string): Promise<void> {
 async function syncCurrent(): Promise<void> {
   const t = cur()
   if (!t?.path) {
-    renderStats('先保存这个文档，再同步')
+    renderStats('Enregistrez ce document avant de le synchroniser')
     return
   }
   if (t.dirty && !(await saveTab(t))) return
-  renderStats('正在同步到 S3…')
+  renderStats('Synchronisation vers S3…')
   try {
     const r = await invoke<SyncResult>('sync_document', { tab: t.id })
     if (r.action === 'downloaded' && r.remote_text !== null) {
       await applyDocumentText(t, r.remote_text)
       if (!(await saveTab(t))) {
-        renderStats('远端版本已进入编辑器，但保存失败；内容未丢失')
+        renderStats('Version distante chargée dans l’éditeur mais non enregistrée ; rien n’est perdu')
         return
       }
     }
     const suffix = r.conflict_path ? ` · ${pathLabel(r.conflict_path)}` : ''
     renderStats(`${r.message}${suffix}`)
   } catch (e) {
-    renderStats(`同步失败：${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(`Échec de la synchronisation : ${String(e).replace(/^Error:\s*/, '')}`)
   }
 }
 
 async function syncRoot(): Promise<void> {
-  renderStats('正在同步整个笔记目录…')
+  renderStats('Synchronisation de tout le dossier de notes…')
   try {
     const r = await invoke<SyncRootResult>('sync_root', {
       openPaths: tabs.filter((t) => t.path).map((t) => t.path),
     })
     const bits = [
-      `上传 ${r.uploaded}`,
-      `下载 ${r.downloaded}`,
-      `删除远端 ${r.deleted_remote}`,
-      `移入回收站 ${r.trashed_local}`,
-      `冲突 ${r.conflicts}`,
-      `一致 ${r.in_sync}`,
+      `envoyés : ${r.uploaded}`,
+      `reçus : ${r.downloaded}`,
+      `supprimés à distance : ${r.deleted_remote}`,
+      `mis à la corbeille : ${r.trashed_local}`,
+      `conflits : ${r.conflicts}`,
+      `identiques : ${r.in_sync}`,
     ]
-    if (r.errors.length) bits.push(`错误 ${r.errors.length}`)
-    renderStats(`目录同步完成：${bits.join(' · ')}`)
+    if (r.errors.length) bits.push(`erreurs : ${r.errors.length}`)
+    renderStats(`Dossier synchronisé : ${bits.join(' · ')}`)
     if (r.conflict_paths.length) {
-      renderStats(`目录同步完成：${bits.join(' · ')} · 冲突副本 ${r.conflict_paths.length} 个`)
+      renderStats(`Dossier synchronisé : ${bits.join(' · ')} · copies de conflit : ${r.conflict_paths.length}`)
     }
   } catch (e) {
-    renderStats(`目录同步失败：${String(e).replace(/^Error:\s*/, '')}`)
+    renderStats(`Échec de la synchronisation du dossier : ${String(e).replace(/^Error:\s*/, '')}`)
   }
 }
 
@@ -3153,7 +3153,7 @@ async function saveSettings(s: Settings) {
   await invoke('save_settings', { settings })
   settingsPanel.close()
   requestAnimationFrame(() => v?.update())
-  renderStats('设置已保存')
+  renderStats('Réglages enregistrés')
   updateDocInfo()
 }
 
@@ -3178,7 +3178,7 @@ async function selectAll() {
   }
   proxy.setValue(activeNorm, activeNorm.length)
   proxy.ta.setSelectionRange(0, activeNorm.length)
-  renderStats('已选中全文（直接输入将替换整个文档）')
+  renderStats('Tout le texte est sélectionné (la saisie remplacera le document entier)')
 }
 
 /** 写剪贴板：剪贴板 API 在窗口失焦 / 没授权时会失败 → 退回老办法。 */
@@ -3188,14 +3188,14 @@ async function writeClipboardText(text: string, done: string): Promise<void> {
     renderStats(done)
   } catch (e) {
     if (legacyCopy(text)) renderStats(done)
-    else renderStats(`复制失败：${String(e)}`)
+    else renderStats(`Échec de la copie : ${String(e)}`)
   }
 }
 
 /** Ctrl+C：复制当前块（整篇选中模式下复制全文）的**源码**。 */
 async function copySource() {
   const text = activeRaw
-  await writeClipboardText(text, `已复制 ${text.length} 字符${wholeDoc ? '（全文）' : '（当前块）'}`)
+  await writeClipboardText(text, `Copié : ${text.length} car.${wholeDoc ? ' (tout le document)' : ' (bloc courant)'}`)
 }
 
 /** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
@@ -3244,7 +3244,7 @@ function toggleFocusMode(): void {
   focusMode = !focusMode
   localStorage.setItem(FOCUS_KEY, focusMode ? '1' : '0')
   applyFocusMark()
-  renderStats(focusMode ? '专注模式：开' : '专注模式：关')
+  renderStats(focusMode ? 'Mode concentration activé' : 'Mode concentration désactivé')
 }
 
 async function applyZoom(z: number): Promise<void> {
@@ -3252,9 +3252,9 @@ async function applyZoom(z: number): Promise<void> {
   localStorage.setItem(ZOOM_KEY, String(viewZoom))
   try {
     await invoke('set_view_zoom', { factor: viewZoom })
-    renderStats(`缩放 ${Math.round(viewZoom * 100)}%`)
+    renderStats(`Zoom ${Math.round(viewZoom * 100)} %`)
   } catch (e) {
-    renderStats(`缩放失败：${String(e)}`)
+    renderStats(`Échec du zoom : ${String(e)}`)
   }
 }
 
@@ -3262,10 +3262,10 @@ async function toggleFullscreen(): Promise<void> {
   fullscreen = !fullscreen
   try {
     await invoke('set_fullscreen', { on: fullscreen })
-    renderStats(fullscreen ? '全屏' : '已退出全屏')
+    renderStats(fullscreen ? 'Plein écran' : 'Plein écran quitté')
   } catch (e) {
     fullscreen = !fullscreen
-    renderStats(`全屏切换失败：${String(e)}`)
+    renderStats(`Impossible de basculer en plein écran : ${String(e)}`)
   }
 }
 
@@ -3275,25 +3275,25 @@ async function setReadOnly(on: boolean): Promise<void> {
     await invoke('set_read_only', { on })
   } catch (e) {
     // Rust 侧没切成功就别改前端状态，否则两边不一致（看起来只读、其实能改）。
-    renderStats(`只读切换失败：${String(e)}`)
+    renderStats(`Impossible de basculer la lecture seule : ${String(e)}`)
     return
   }
   readOnly = on
   proxy.ta.readOnly = on
   srcMode.readOnly = on
-  renderStats(on ? '只读模式：开（不能编辑）' : '只读模式：关')
+  renderStats(on ? 'Lecture seule activée (modification impossible)' : 'Lecture seule désactivée')
 }
 
 /** 保存所有脏标签（没有路径的会切过去走另存为）。 */
 async function saveAll(): Promise<void> {
   const dirty = tabs.filter((t) => t.dirty)
   if (!dirty.length) {
-    renderStats('没有需要保存的文档')
+    renderStats('Aucun document à enregistrer')
     return
   }
   let ok = 0
   for (const t of dirty) if (await saveTab(t)) ok++
-  renderStats(`已保存 ${ok}/${dirty.length} 个文档`)
+  renderStats(`Documents enregistrés : ${ok}/${dirty.length}`)
 }
 
 /**
@@ -3331,7 +3331,7 @@ async function copyPlainText(): Promise<void> {
   } else {
     text = v?.nodeAt(activeBlock)?.innerText ?? ''
   }
-  await writeClipboardText(text, `已复制纯文本 ${text.length} 字符`)
+  await writeClipboardText(text, `Texte brut copié : ${text.length} car.`)
 }
 
 /** 复制为 HTML：剪贴板里带 `text/html`，粘到 Word / 邮件里是排好版的。 */
@@ -3347,7 +3347,7 @@ async function copyHtml(): Promise<void> {
   } else {
     html = v?.nodeAt(activeBlock)?.outerHTML ?? ''
   }
-  const done = `已复制 HTML ${html.length} 字符`
+  const done = `HTML copié : ${html.length} car.`
   try {
     await navigator.clipboard.write([
       new ClipboardItem({
@@ -3358,7 +3358,7 @@ async function copyHtml(): Promise<void> {
     renderStats(done)
   } catch (e) {
     if (legacyCopy(html)) renderStats(done)
-    else renderStats(`复制失败：${String(e)}`)
+    else renderStats(`Échec de la copie : ${String(e)}`)
   }
 }
 
@@ -3372,7 +3372,7 @@ async function copyHtml(): Promise<void> {
  */
 async function runBlockCommand(cmd: BlockCommand) {
   if (srcModeOn) {
-    renderStats('源码模式下不支持段落命令')
+    renderStats('Les commandes de paragraphe ne sont pas disponibles en mode source')
     return
   }
   const tab = tid()
@@ -3410,11 +3410,11 @@ const ctxMenu = createContextMenu([
     onPick: () => void runBlockCommand(c.cmd),
   })),
   { sep: true },
-  { label: '复制为 Markdown', onPick: () => void copySource() },
-  { label: '撤销', onPick: () => void doUndo() },
-  { label: '重做', onPick: () => void doRedo() },
-  { label: '查找', onPick: () => void openSearch() },
-  { label: '保存', onPick: () => void doSave() },
+  { label: 'Copier en Markdown', onPick: () => void copySource() },
+  { label: 'Annuler', onPick: () => void doUndo() },
+  { label: 'Rétablir', onPick: () => void doRedo() },
+  { label: 'Rechercher', onPick: () => void openSearch() },
+  { label: 'Enregistrer', onPick: () => void doSave() },
 ])
 
 // --- M5 图片：粘贴 / 拖入 -----------------------------------------------
@@ -3471,7 +3471,7 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
         // Rust 回的是原始字节 → ArrayBuffer；数字数组是旧路径的兜底（慢但能用）。
         // 两种都不是 → 直接报错，别悄悄画一张空图。
         if (!(raw instanceof ArrayBuffer) && !Array.isArray(raw)) {
-          throw new Error(`图片没有拿到字节：${typeof raw}`)
+          throw new Error(`Octets de l’image non reçus : ${typeof raw}`)
         }
         bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
         imgBytes.set(key, bytes)
@@ -3486,7 +3486,7 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
     } catch (e) {
       /* 出了文档目录，或文件不存在：不显示，也不去读 */
       // 但留个日志：图片整体不显示时，这是唯一能查的线索。
-      console.warn('读取本地图片失败', src, e)
+      console.warn('Échec de la lecture de l’image locale', src, e)
     }
   }
 }
@@ -3550,7 +3550,7 @@ async function insertImage(file: File) {
     if (settings.s3.endpoint && prefs.autoUpload) {
       const url = await uploadQueue().enqueue(file.name, buf, file.type || 'image/png')
       await insertAtCaret(`![${alt}](${url})`)
-      renderStats(`图片已上传 · ${url}`)
+      renderStats(`Image envoyée · ${url}`)
       return
     }
     const saved = await invoke<SavedImage>('save_image', {
@@ -3560,9 +3560,9 @@ async function insertImage(file: File) {
       folder: settings.image_folder || '',
     })
     await insertAtCaret(`![${alt}](${saved.rel_path})`)
-    renderStats(`图片已保存 · ${saved.abs_path}`)
+    renderStats(`Image enregistrée · ${saved.abs_path}`)
   } catch (e) {
-    renderStats(`图片插入失败：${String(e)}`)
+    renderStats(`Échec de l’insertion de l’image : ${String(e)}`)
   }
 }
 
@@ -3625,18 +3625,18 @@ async function listenDragDrop() {
           try {
             await openDoc(md, true)
           } catch (e) {
-            renderStats(`没打开：${String(e)}`)
+            renderStats(`Ouverture impossible : ${String(e)}`)
           }
         })
         return
       }
       // 非 markdown 文件：明确说一声，别让人以为"没反应"。
       if (paths.length > 0) {
-        renderStats(`只支持打开 Markdown 文件（拖进来的是 ${paths[0]}）`)
+        renderStats(`Seuls les fichiers Markdown peuvent être ouverts (reçu : ${paths[0]})`)
       }
     })
   } catch (e) {
-    renderStats(`拖放监听没装上：${String(e)}`)
+    renderStats(`Glisser-déposer non initialisé : ${String(e)}`)
   }
 }
 
@@ -3673,14 +3673,14 @@ async function setDefaultApp() {
       // Win11 支持深链到本应用的条目；Win10 会忽略查询串，打开通用页面。
       await openUrl('ms-settings:defaultapps?registeredAppUser=MarkEditor')
     } catch (e) {
-      renderStats(`打不开系统设置页：${String(e)}`)
+      renderStats(`Impossible d’ouvrir les paramètres système : ${String(e)}`)
     }
     return
   }
   renderStats(
     os === 'macos'
-      ? 'macOS：在 Finder 里选中 .md → ⌘I →「打开方式」→「更改全部…」'
-      : 'Linux：在系统「默认应用」里把 MarkEditor 设为 Markdown 的打开方式',
+      ? 'macOS : dans le Finder, sélectionnez un .md → ⌘I → « Ouvrir avec » → « Tout modifier… »'
+      : 'Linux : dans « Applications par défaut » du système, choisissez Typocraft pour le Markdown',
   )
 }
 
@@ -3689,7 +3689,7 @@ async function setDefaultApp() {
 /** 跳动数值 + 上下文（诊断用）。 */
 function driftText(): string {
   const d = v.driftDetail()
-  return `${v.driftPx().toFixed(1)} px${d ? '（' + d + '）' : ''}`
+  return `${v.driftPx().toFixed(1)} px${d ? ' (' + d + ')' : ''}`
 }
 
 /**

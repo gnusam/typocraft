@@ -46,8 +46,8 @@ pub struct DocSession {
 impl DocSession {
     pub fn open(path: &str) -> Result<Self, String> {
         let path = canonical_key(path)?;
-        let bytes = std::fs::read(&path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("Échec de la lecture de {path} : {e}"))?;
+        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{path} n’est pas en UTF-8 valide"))?;
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         Ok(Self {
             path,
@@ -70,7 +70,7 @@ impl DocSession {
     /// 文档标题（文件名；没存过盘就是"未命名"）。
     pub fn title(&self) -> String {
         if self.path.is_empty() {
-            return "未命名".to_string();
+            return "Sans titre".to_string();
         }
         std::path::Path::new(&self.path)
             .file_name()
@@ -99,7 +99,7 @@ impl DocSession {
     /// 磁盘上的版本和打开时（或上次保存时）对不上，就拒绝覆盖。
     pub fn save(&mut self) -> Result<(), String> {
         if self.path.is_empty() {
-            return Err("还没有保存路径".to_string());
+            return Err("Aucun chemin d’enregistrement".to_string());
         }
         self.ensure_disk_current()?;
         let bytes = self.editor.doc.text().as_bytes();
@@ -127,18 +127,18 @@ impl DocSession {
             return Ok(());
         };
         if !path.exists() {
-            return Err("磁盘上的文件已经不在了，没有覆盖。请另存为。".to_string());
+            return Err("Le fichier n’existe plus sur le disque, rien n’a été écrasé. Utilisez Enregistrer sous.".to_string());
         }
-        let meta = std::fs::metadata(path).map_err(|e| format!("读取 {} 失败：{e}", self.path))?;
+        let meta = std::fs::metadata(path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
         let mtime = meta.modified().ok();
         if stamp.mtime == mtime && stamp.len == meta.len() {
             return Ok(());
         }
-        let disk = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", self.path))?;
+        let disk = std::fs::read(path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
         if disk.len() as u64 == stamp.len && fingerprint(&disk) == stamp.fp {
             return Ok(());
         }
-        Err("磁盘上的文件已被其他程序修改，没有覆盖。请另存为。".to_string())
+        Err("Le fichier a été modifié par un autre programme, rien n’a été écrasé. Utilisez Enregistrer sous.".to_string())
     }
 }
 
@@ -156,16 +156,16 @@ impl DiskStamp {
 pub fn canonical_key(path: &str) -> Result<String, String> {
     let path = Path::new(path);
     let resolved = if path.exists() {
-        std::fs::canonicalize(path).map_err(|e| format!("路径无效：{e}"))?
+        std::fs::canonicalize(path).map_err(|e| format!("Chemin invalide : {e}"))?
     } else {
         let name = path
             .file_name()
-            .ok_or_else(|| format!("路径无效：{}", path.display()))?;
+            .ok_or_else(|| format!("Chemin invalide : {}", path.display()))?;
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let parent = std::fs::canonicalize(parent).map_err(|e| format!("路径无效：{e}"))?;
+        let parent = std::fs::canonicalize(parent).map_err(|e| format!("Chemin invalide : {e}"))?;
         parent.join(name)
     };
     Ok(strip_verbatim(&resolved))
@@ -270,7 +270,7 @@ mod tests {
         // 别人改过盘 → 拒绝覆盖，磁盘上仍是那份改动
         std::fs::write(&p2, "外部修改\n").unwrap();
         let err = s.save().unwrap_err();
-        assert!(err.contains("其他程序"), "{err}");
+        assert!(err.contains("autre programme"), "{err}");
         assert_eq!(std::fs::read_to_string(&p2).unwrap(), "外部修改\n");
 
         let _ = std::fs::remove_file(&p);

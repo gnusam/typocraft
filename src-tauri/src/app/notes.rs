@@ -51,7 +51,7 @@ fn load_meta() -> BTreeMap<String, NoteMeta> {
 fn save_meta(meta: &BTreeMap<String, NoteMeta>) -> Result<(), String> {
     let path = meta_path();
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("不能写笔记索引：{e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("Impossible d’écrire l’index des notes : {e}"))?;
     }
     let json = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
     atomic_write(&path, json.as_bytes())
@@ -68,7 +68,7 @@ pub fn list(root: &str) -> Result<Vec<NoteCard>, String> {
     let root_key = canonical_key(root)?;
     let root_path = PathBuf::from(&root_key);
     if !root_path.is_dir() {
-        return Err("笔记目录不存在".to_string());
+        return Err("Dossier de notes introuvable".to_string());
     }
     let meta = load_meta();
     let mut out = Vec::new();
@@ -87,7 +87,7 @@ fn walk(
     if depth > 8 || out.len() >= MAX_NOTES {
         return Ok(());
     }
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("读不了 {}：{e}", dir.display()))?;
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("Impossible de lire {} : {e}", dir.display()))?;
     for entry in entries.flatten() {
         if out.len() >= MAX_NOTES {
             break;
@@ -134,7 +134,7 @@ fn card(path: &Path, key: &str, meta: Option<&NoteMeta>) -> NoteCard {
     let file_name = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "未命名".to_string());
+        .unwrap_or_else(|| "Sans titre".to_string());
     let (title, preview) = title_preview(&head, &file_name);
     let (tags, starred) = match meta {
         Some(m) => (normalize_tags(&m.tags), m.starred),
@@ -224,7 +224,7 @@ pub fn set_meta(root: &str, path: &str, tags: Vec<String>, starred: bool) -> Res
     let root_key = canonical_key(root)?;
     let key = canonical_key(path)?;
     if !under_root(&root_key, &key) {
-        return Err("这个文件不在笔记目录里".to_string());
+        return Err("Ce fichier n’est pas dans le dossier de notes".to_string());
     }
     let mut all = load_meta();
     let tags = normalize_tags(&tags);
@@ -248,13 +248,13 @@ pub fn create(root: &str) -> Result<String, String> {
     let root_key = canonical_key(root)?;
     let dir = PathBuf::from(&root_key);
     if !dir.is_dir() {
-        return Err("笔记目录不存在".to_string());
+        return Err("Dossier de notes introuvable".to_string());
     }
     for n in 0..100 {
         let name = if n == 0 {
-            "未命名.md".to_string()
+            "Sans titre.md".to_string()
         } else {
-            format!("未命名-{n}.md")
+            format!("Sans titre-{n}.md")
         };
         let path = dir.join(&name);
         if path.exists() {
@@ -263,7 +263,7 @@ pub fn create(root: &str) -> Result<String, String> {
         atomic_write(&path, b"")?;
         return canonical_key(path.to_str().unwrap_or(""));
     }
-    Err("笔记目录里未命名文件太多了".to_string())
+    Err("Trop de fichiers « Sans titre » dans le dossier de notes".to_string())
 }
 
 #[cfg(test)]

@@ -44,7 +44,7 @@ pub struct AppState {
 /// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
 fn ensure_writable(state: &AppState) -> Result<(), String> {
     if state.read_only.load(Ordering::Relaxed) {
-        Err("只读模式：先关掉只读再编辑".to_string())
+        Err("Lecture seule : désactivez-la avant de modifier".to_string())
     } else {
         Ok(())
     }
@@ -86,7 +86,7 @@ fn require_grant(state: &AppState, path: &str) -> Result<String, String> {
     if state.granted.lock().unwrap().contains(&key) {
         Ok(key)
     } else {
-        Err("这个路径不是本次对话框、系统打开或拖入的文件".to_string())
+        Err("Ce chemin ne vient ni d’un dialogue, ni d’une ouverture par le système, ni d’un glisser-déposer".to_string())
     }
 }
 
@@ -102,7 +102,7 @@ fn with_doc<R>(
     let mut docs = state.docs.lock().unwrap();
     let session = docs
         .get_mut(tab)
-        .ok_or_else(|| format!("没有这个标签页：{tab}"))?;
+        .ok_or_else(|| format!("Onglet introuvable : {tab}"))?;
     Ok(f(session))
 }
 
@@ -142,7 +142,7 @@ fn canonical_path(path: String) -> Result<String, String> {
 #[tauri::command]
 fn debug_grant_path(path: String, state: tauri::State<AppState>) -> Result<(), String> {
     if !cfg!(debug_assertions) {
-        return Err("仅调试构建可以按路径授权".to_string());
+        return Err("L’autorisation par chemin n’existe que dans les builds de debug".to_string());
     }
     grant(&state, &path)?;
     Ok(())
@@ -230,7 +230,7 @@ fn history_capture(
 async fn s3_sync_test(config: SyncConfig) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || app::s3_sync::test_connection(&config))
         .await
-        .map_err(|e| format!("测试任务失败：{e}"))?
+        .map_err(|e| format!("Échec de la tâche de test : {e}"))?
 }
 
 /// 手动同步当前文件；冲突只生成 conflict 副本，不覆盖本地。
@@ -243,14 +243,14 @@ async fn sync_document(
         Ok::<(String, String), String>((s.path.clone(), s.editor.doc.text().to_string()))
     })??;
     if path.is_empty() {
-        return Err("先保存这个文档，再同步".to_string());
+        return Err("Enregistrez ce document avant de le synchroniser".to_string());
     }
     let cfg = app::settings::load_settings().sync;
     tauri::async_runtime::spawn_blocking(move || {
         app::s3_sync::sync_file(&cfg, &path, text.as_bytes())
     })
     .await
-    .map_err(|e| format!("同步任务失败：{e}"))?
+    .map_err(|e| format!("Échec de la synchronisation : {e}"))?
 }
 
 /// 笔记库：列出选中目录里的 Markdown。这些路径是用户自己选的目录，记入本会话授权。
@@ -276,7 +276,7 @@ fn set_note_meta(
 ) -> Result<app::notes::NoteCard, String> {
     let root = app::settings::load_settings().notes_root;
     if root.trim().is_empty() {
-        return Err("先选择笔记目录".to_string());
+        return Err("Choisissez d’abord un dossier de notes".to_string());
     }
     app::notes::set_meta(&root, &path, tags, starred)
 }
@@ -286,7 +286,7 @@ fn set_note_meta(
 fn create_note(state: tauri::State<AppState>) -> Result<String, String> {
     let root = app::settings::load_settings().notes_root;
     if root.trim().is_empty() {
-        return Err("先选择笔记目录".to_string());
+        return Err("Choisissez d’abord un dossier de notes".to_string());
     }
     let path = app::notes::create(&root)?;
     grant(&state, &path)?;
@@ -323,7 +323,7 @@ async fn sync_root(open_paths: Vec<String>) -> Result<app::s3_sync::SyncRootResu
     let cfg = app::settings::load_settings().sync;
     tauri::async_runtime::spawn_blocking(move || app::s3_sync::sync_root(&cfg, &open_paths))
         .await
-        .map_err(|e| format!("同步任务失败：{e}"))?
+        .map_err(|e| format!("Échec de la synchronisation : {e}"))?
 }
 
 /// 把文件移入应用回收站（软删除）。
@@ -455,12 +455,12 @@ async fn save_document_as(
 ) -> Result<Option<String>, String> {
     let (default_name, current) = with_doc(&state, &tab, |s| {
         let name = if s.path.is_empty() {
-            "未命名.md".to_string()
+            "Sans titre.md".to_string()
         } else {
             Path::new(&s.path)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "未命名.md".to_string())
+                .unwrap_or_else(|| "Sans titre.md".to_string())
         };
         (name, s.path.clone())
     })?;
@@ -482,7 +482,7 @@ async fn save_document_as(
     {
         let docs = state.docs.lock().unwrap();
         if let Some((id, _)) = docs.iter().find(|(id, s)| s.path == key && *id != &tab) {
-            return Err(format!("这个文件已经在标签 {id} 里打开"));
+            return Err(format!("Ce fichier est déjà ouvert dans l’onglet {id}"));
         }
     }
     if Path::new(&key).exists() {
@@ -564,7 +564,7 @@ fn unique_pdf_path(base: PathBuf) -> PathBuf {
     let stem = base
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("未命名")
+        .unwrap_or("Sans titre")
         .to_string();
     let ext = base
         .extension()
@@ -580,28 +580,28 @@ fn unique_pdf_path(base: PathBuf) -> PathBuf {
     base
 }
 
-/// PDF 直接落盘的位置：优先文档同目录同名 `.pdf`；未保存文档放「文档/MarkEditor」。
+/// PDF 直接落盘的位置：优先文档同目录同名 `.pdf`；未保存文档放「文档/Typocraft」。
 #[cfg(target_os = "windows")]
 fn pdf_output_path(app: &tauri::AppHandle, doc_path: &str) -> Result<PathBuf, String> {
     if doc_path.is_empty() {
         let dir = app
             .path()
             .document_dir()
-            .map_err(|e| format!("取文档目录失败：{e}"))?
-            .join("MarkEditor");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败：{e}"))?;
+            .map_err(|e| format!("Dossier Documents introuvable : {e}"))?
+            .join("Typocraft");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        return Ok(unique_pdf_path(dir.join(format!("未命名-{stamp}.pdf"))));
+        return Ok(unique_pdf_path(dir.join(format!("Sans titre-{stamp}.pdf"))));
     }
     let p = Path::new(doc_path);
-    let parent = p.parent().ok_or_else(|| "文档没有父目录".to_string())?;
+    let parent = p.parent().ok_or_else(|| "Le document n’a pas de dossier parent".to_string())?;
     let stem = p
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("未命名");
+        .unwrap_or("Sans titre");
     Ok(unique_pdf_path(parent.join(format!("{stem}.pdf"))))
 }
 
@@ -625,7 +625,7 @@ async fn export_pdf_file(
     let tx_setup = tx.clone();
     let window = app
         .get_webview_window("main")
-        .ok_or_else(|| "找不到主窗口".to_string())?;
+        .ok_or_else(|| "Fenêtre principale introuvable".to_string())?;
     window
         .with_webview(move |webview| {
             use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -668,7 +668,7 @@ async fn export_pdf_file(
                         let res = if hr.is_ok() && ok {
                             Ok(())
                         } else {
-                            Err(format!("WebView2 打印失败：{hr:?}"))
+                            Err(format!("Échec de l’impression WebView2 : {hr:?}"))
                         };
                         let _ = tx_pdf.send(res);
                         Ok(())
@@ -689,7 +689,7 @@ async fn export_pdf_file(
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|_| "导出 PDF 超时".to_string())?;
+    .map_err(|_| "Délai dépassé pour l’export PDF".to_string())?;
     printed?;
     Ok(out_str)
 }
@@ -702,7 +702,7 @@ async fn export_pdf_file(
     _state: tauri::State<'_, AppState>,
     _tab: String,
 ) -> Result<String, String> {
-    Err("直接导出 PDF 目前只支持 Windows（WebView2 PrintToPdf）".to_string())
+    Err("L’export PDF direct n’est pris en charge que sous Windows (WebView2 PrintToPdf)".to_string())
 }
 
 
@@ -805,80 +805,80 @@ type MenuGroup = (
 );
 const MENU: &[MenuGroup] = &[
     (
-        "文件",
+        "Fichier",
         &[
-            ("new", "新建文档", Some("CmdOrCtrl+N")),
-            ("open", "打开…", Some("CmdOrCtrl+O")),
+            ("new", "Nouveau document", Some("CmdOrCtrl+N")),
+            ("open", "Ouvrir…", Some("CmdOrCtrl+O")),
             ("", "", None),
-            ("save", "保存", Some("CmdOrCtrl+S")),
-            ("save-as", "另存为…", Some("CmdOrCtrl+Shift+S")),
-            ("save-all", "保存所有", Some("CmdOrCtrl+Alt+S")),
-            ("close-tab", "关闭标签", None),
+            ("save", "Enregistrer", Some("CmdOrCtrl+S")),
+            ("save-as", "Enregistrer sous…", Some("CmdOrCtrl+Shift+S")),
+            ("save-all", "Tout enregistrer", Some("CmdOrCtrl+Alt+S")),
+            ("close-tab", "Fermer l’onglet", None),
             ("", "", None),
-            ("quick-export", "按默认格式导出", None),
-            ("export", "导出…", None),
+            ("quick-export", "Exporter au format par défaut", None),
+            ("export", "Exporter…", None),
         ],
     ),
     (
-        "编辑",
+        "Édition",
         &[
-            ("undo", "撤销", Some("CmdOrCtrl+Z")),
-            ("redo", "重做", Some("CmdOrCtrl+Shift+Z")),
+            ("undo", "Annuler", Some("CmdOrCtrl+Z")),
+            ("redo", "Rétablir", Some("CmdOrCtrl+Shift+Z")),
             ("", "", None),
-            ("cut", "剪切", None),
-            ("copy", "复制", Some("CmdOrCtrl+C")),
-            ("paste", "粘贴", None),
-            ("select-all", "全选", Some("CmdOrCtrl+A")),
+            ("cut", "Couper", None),
+            ("copy", "Copier", Some("CmdOrCtrl+C")),
+            ("paste", "Coller", None),
+            ("select-all", "Tout sélectionner", Some("CmdOrCtrl+A")),
             ("", "", None),
-            ("copy-plain", "复制为纯文本", None),
-            ("copy-html", "复制为 HTML", None),
+            ("copy-plain", "Copier en texte brut", None),
+            ("copy-html", "Copier en HTML", None),
             ("", "", None),
-            ("find", "查找…", Some("CmdOrCtrl+F")),
+            ("find", "Rechercher…", Some("CmdOrCtrl+F")),
         ],
     ),
     (
-        "段落",
+        "Paragraphe",
         &[
-            ("p", "正文", None),
-            ("h1", "标题 1", None),
-            ("h2", "标题 2", None),
-            ("h3", "标题 3", None),
-            ("h4", "标题 4", None),
-            ("h5", "标题 5", None),
-            ("h6", "标题 6", None),
+            ("p", "Corps de texte", None),
+            ("h1", "Titre 1", None),
+            ("h2", "Titre 2", None),
+            ("h3", "Titre 3", None),
+            ("h4", "Titre 4", None),
+            ("h5", "Titre 5", None),
+            ("h6", "Titre 6", None),
         ],
     ),
     (
-        "视图",
+        "Affichage",
         &[
-            ("source", "源码模式", Some("CmdOrCtrl+E")),
-            ("outline", "大纲", Some("CmdOrCtrl+Shift+O")),
-            ("library", "笔记库", None),
-            ("reading-settings", "阅读设置…", None),
-            ("focus", "专注模式", Some("F8")),
-            ("read-only", "只读模式", None),
-            ("fullscreen", "全屏", Some("F11")),
-            ("zoom-in", "放大", Some("CmdOrCtrl+=")),
-            ("zoom-out", "缩小", Some("CmdOrCtrl+-")),
-            ("zoom-reset", "实际大小", Some("CmdOrCtrl+Alt+0")),
+            ("source", "Mode source", Some("CmdOrCtrl+E")),
+            ("outline", "Plan", Some("CmdOrCtrl+Shift+O")),
+            ("library", "Bibliothèque de notes", None),
+            ("reading-settings", "Réglages de lecture…", None),
+            ("focus", "Mode concentration", Some("F8")),
+            ("read-only", "Lecture seule", None),
+            ("fullscreen", "Plein écran", Some("F11")),
+            ("zoom-in", "Zoom avant", Some("CmdOrCtrl+=")),
+            ("zoom-out", "Zoom arrière", Some("CmdOrCtrl+-")),
+            ("zoom-reset", "Taille réelle", Some("CmdOrCtrl+Alt+0")),
         ],
     ),
     (
-        "同步与历史",
+        "Synchro et historique",
         &[
-            ("history", "版本历史…", None),
-            ("sync", "同步当前文档", None),
-            ("sync-root", "同步整个笔记目录", None),
-            ("trash", "回收站…", None),
-            ("trash-file", "当前文件移入回收站", None),
+            ("history", "Historique des versions…", None),
+            ("sync", "Synchroniser ce document", None),
+            ("sync-root", "Synchroniser tout le dossier de notes", None),
+            ("trash", "Corbeille…", None),
+            ("trash-file", "Mettre ce fichier à la corbeille", None),
         ],
     ),
     (
-        "系统",
+        "Système",
         &[
-            ("command-palette", "命令面板…", Some("CmdOrCtrl+K")),
-            ("app-settings", "应用设置…", Some("CmdOrCtrl+,")),
-            ("default", "设为默认 Markdown 编辑器", None),
+            ("command-palette", "Palette de commandes…", Some("CmdOrCtrl+K")),
+            ("app-settings", "Réglages…", Some("CmdOrCtrl+,")),
+            ("default", "Définir comme éditeur Markdown par défaut", None),
         ],
     ),
 ];
@@ -892,7 +892,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
     // 第一个 submenu 必须是应用菜单，否则会显示成普通的“文件”菜单。
     #[cfg(target_os = "macos")]
     {
-        let app_menu = SubmenuBuilder::new(app, "MarkEditor")
+        let app_menu = SubmenuBuilder::new(app, "Typocraft")
             .about(None)
             .separator()
             .services()
@@ -931,7 +931,7 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 
     #[cfg(target_os = "macos")]
     {
-        let window_menu = SubmenuBuilder::new(app, "窗口")
+        let window_menu = SubmenuBuilder::new(app, "Fenêtre")
             .minimize()
             .fullscreen()
             .separator()
@@ -1067,7 +1067,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("启动 Tauri 应用失败");
+        .expect("échec du démarrage de l’application Tauri");
 
     app.run(|app_handle, event| {
         // macOS：Finder / 打开方式 / Dock 拖入传的是 Apple Event，不是命令行参数。

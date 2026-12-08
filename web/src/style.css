@@ -338,6 +338,7 @@ html[data-mode='detailed'] .save-state {
   color: var(--fg);
   font-size: 12.5px;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -989,7 +990,8 @@ html[data-mode='minimal'] #settings-panel:not([hidden]) {
 }
 
 .settings-row > span:first-child {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   width: auto;
   color: var(--fg);
 }

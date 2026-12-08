@@ -10,7 +10,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| format!("创建目录 {} 失败：{e}", parent.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("Impossible de créer le dossier {} : {e}", parent.display()))?;
 
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(format!(".{}.tmp", std::process::id()));
@@ -32,11 +32,11 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })();
     if let Err(e) = write_tmp {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("写入 {} 失败：{e}", tmp.display()));
+        return Err(format!("Échec de l’écriture de {} : {e}", tmp.display()));
     }
     if let Err(e) = replace_file(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("写入 {} 失败：{e}", path.display()));
+        return Err(format!("Échec de l’écriture de {} : {e}", path.display()));
     }
     Ok(())
 }

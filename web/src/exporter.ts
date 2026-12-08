@@ -75,7 +75,7 @@ export async function elementToPng(el: HTMLElement): Promise<Uint8Array> {
     logging: false,
   })
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) throw new Error('canvas 转 PNG 失败')
+  if (!blob) throw new Error('Échec de la conversion du canvas en PNG')
   return new Uint8Array(await blob.arrayBuffer())
 }
 

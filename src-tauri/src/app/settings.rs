@@ -196,7 +196,7 @@ pub(crate) fn save_settings_to(path: &Path, s: &Settings) -> Result<(), String> 
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             std::fs::create_dir_all(dir)
-                .map_err(|e| format!("创建目录 {} 失败：{e}", dir.display()))?;
+                .map_err(|e| format!("Impossible de créer le dossier {} : {e}", dir.display()))?;
         }
     }
     let json = to_json(s)?;
@@ -243,8 +243,8 @@ impl Settings {
 fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
     match v.body() {
         Ok(InvokeResponseBody::Json(text)) => Ok(text),
-        Ok(InvokeResponseBody::Raw(_)) => Err("序列化设置失败".to_string()),
-        Err(e) => Err(format!("序列化设置失败：{e}")),
+        Ok(InvokeResponseBody::Raw(_)) => Err("Échec de la sérialisation des réglages".to_string()),
+        Err(e) => Err(format!("Échec de la sérialisation des réglages : {e}")),
     }
 }
 
@@ -252,7 +252,7 @@ fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
 fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
     InvokeResponseBody::Json(text.to_string())
         .deserialize::<T>()
-        .map_err(|e| format!("解析设置失败：{e}"))
+        .map_err(|e| format!("Échec de la lecture des réglages : {e}"))
 }
 
 #[cfg(test)]

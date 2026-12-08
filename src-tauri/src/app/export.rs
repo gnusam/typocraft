@@ -81,7 +81,7 @@ pub fn export_html(editor: &Editor, title: &str) -> String {
     }
 
     let mut html = String::with_capacity(body.len() + CSS.len() + 256);
-    html.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n");
+    html.push_str("<!DOCTYPE html>\n<html lang=\"fr\">\n<head>\n<meta charset=\"utf-8\">\n");
     html.push_str(&format!("<title>{}</title>\n", escape_html(title)));
     html.push_str("<style>\n");
     html.push_str(CSS);

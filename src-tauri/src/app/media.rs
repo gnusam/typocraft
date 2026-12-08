@@ -35,10 +35,10 @@ pub fn save_image_near(
 ) -> Result<SavedImage, String> {
     let ext = ext.trim().to_ascii_lowercase();
     if !EXT_WHITELIST.contains(&ext.as_str()) {
-        return Err(format!("不支持的图片格式：{ext}"));
+        return Err(format!("Format d’image non pris en charge : {ext}"));
     }
     if doc_path.trim().is_empty() {
-        return Err("文档还没保存，先存盘（Ctrl+S）再插图".to_string());
+        return Err("Enregistrez d’abord le document (Ctrl+S) avant d’insérer une image".to_string());
     }
 
     let doc = Path::new(doc_path);
@@ -48,7 +48,7 @@ pub fn save_image_near(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if !doc_dir.is_dir() {
-        return Err(format!("文档所在目录不存在：{}", doc_dir.display()));
+        return Err(format!("Dossier du document introuvable : {}", doc_dir.display()));
     }
 
     // 子目录名（相对文档目录，写进 markdown 时用正斜杠）
@@ -56,18 +56,18 @@ pub fn save_image_near(
         let stem = doc
             .file_stem()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| format!("文档路径无效：{doc_path}"))?;
+            .ok_or_else(|| format!("Chemin du document invalide : {doc_path}"))?;
         format!("{stem}.assets")
     } else {
         check_subdir(folder)?
     };
 
     let dir = doc_dir.join(&rel_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录 {} 失败：{e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier {} : {e}", dir.display()))?;
 
     let (name, path) = write_new(&dir, &ext, bytes)?;
     let abs =
-        std::path::absolute(&path).map_err(|e| format!("取绝对路径 {} 失败：{e}", path.display()))?;
+        std::path::absolute(&path).map_err(|e| format!("Impossible d’obtenir le chemin absolu de {} : {e}", path.display()))?;
 
     Ok(SavedImage {
         abs_path: abs.to_string_lossy().into_owned(),
@@ -80,16 +80,16 @@ pub fn save_image_near(
 /// 不走 asset 协议：那个范围一旦放开就收不回来，后面打开的笔记还能用它读之前的目录。
 pub fn read_image_in_doc(doc_path: &str, src: &str) -> Result<Vec<u8>, String> {
     let path = image_path_in_doc(doc_path, src)?;
-    std::fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))
+    std::fs::read(&path).map_err(|e| format!("Échec de la lecture de l’image : {e}"))
 }
 
 fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
     if doc_path.trim().is_empty() {
-        return Err("文档还没保存，先存盘再显示本地图片".to_string());
+        return Err("Enregistrez d’abord le document pour afficher les images locales".to_string());
     }
     let src = src.trim();
     if src.is_empty() || src.contains('\0') {
-        return Err("图片路径无效".to_string());
+        return Err("Chemin d’image invalide".to_string());
     }
     let lower = src.to_ascii_lowercase();
     if lower.starts_with("http:")
@@ -99,21 +99,21 @@ fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
         || lower.starts_with("asset:")
         || lower.starts_with("//")
     {
-        return Err("不是文档目录里的图片".to_string());
+        return Err("Cette image n’est pas dans le dossier du document".to_string());
     }
     let doc_dir = Path::new(doc_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let doc_dir = std::fs::canonicalize(doc_dir).map_err(|e| format!("文档目录无效：{e}"))?;
+    let doc_dir = std::fs::canonicalize(doc_dir).map_err(|e| format!("Dossier du document invalide : {e}"))?;
     let joined = if Path::new(src).is_absolute() {
         PathBuf::from(src)
     } else {
         doc_dir.join(src)
     };
-    let real = std::fs::canonicalize(&joined).map_err(|_| "图片不在文档目录里".to_string())?;
+    let real = std::fs::canonicalize(&joined).map_err(|_| "L’image n’est pas dans le dossier du document".to_string())?;
     if !contained(&doc_dir, &real) {
-        return Err("图片不在文档目录里".to_string());
+        return Err("L’image n’est pas dans le dossier du document".to_string());
     }
     Ok(real)
 }
@@ -145,14 +145,14 @@ fn check_subdir(folder: &str) -> Result<String, String> {
         match c {
             Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
             Component::CurDir => {}
-            Component::ParentDir => return Err(format!("图片目录不能超出文档目录：{folder}")),
+            Component::ParentDir => return Err(format!("Le dossier d’images ne peut pas sortir du dossier du document : {folder}")),
             Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("图片目录必须是相对路径：{folder}"))
+                return Err(format!("Le dossier d’images doit être un chemin relatif : {folder}"))
             }
         }
     }
     if parts.is_empty() {
-        return Err(format!("图片目录无效：{folder}"));
+        return Err(format!("Dossier d’images invalide : {folder}"));
     }
     Ok(parts.join("/"))
 }
@@ -180,15 +180,15 @@ fn write_new(dir: &Path, ext: &str, bytes: &[u8]) -> Result<(String, PathBuf), S
         {
             Ok(mut f) => {
                 f.write_all(bytes)
-                    .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
+                    .map_err(|e| format!("Échec de l’écriture de {} : {e}", path.display()))?;
                 return Ok((name, path));
             }
             // 同名了 → 换名重试
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("写入 {} 失败：{e}", path.display())),
+            Err(e) => return Err(format!("Échec de l’écriture de {} : {e}", path.display())),
         }
     }
-    Err("写入图片失败：文件名冲突过多".to_string())
+    Err("Échec de l’écriture de l’image : trop de conflits de noms".to_string())
 }
 
 /// 8 位十六进制随机后缀：没有 rand 依赖，借 `RandomState` 的随机种子 + 时间戳凑。
@@ -268,11 +268,11 @@ mod tests {
         std::fs::write(&doc, "").unwrap();
 
         let e = save_image_near(doc.to_str().unwrap(), b"x", "png", "../逃逸").unwrap_err();
-        assert!(e.contains("超出文档目录"), "错误信息不对：{e}");
+        assert!(e.contains("sortir du dossier du document"), "错误信息不对：{e}");
         // 绝对路径同样不行（Windows 是盘符，Unix 是根目录——写死 Windows 路径在 Unix 上不算绝对路径）
         let abs = if cfg!(windows) { "C:\\temp" } else { "/tmp" };
         let e2 = save_image_near(doc.to_str().unwrap(), b"x", "png", abs).unwrap_err();
-        assert!(e2.contains("相对路径"), "错误信息不对：{e2}");
+        assert!(e2.contains("chemin relatif"), "错误信息不对：{e2}");
 
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -284,7 +284,7 @@ mod tests {
         std::fs::write(&doc, "").unwrap();
 
         let e = save_image_near(doc.to_str().unwrap(), b"x", "exe", "").unwrap_err();
-        assert!(e.contains("不支持"), "错误信息不对：{e}");
+        assert!(e.contains("non pris en charge"), "错误信息不对：{e}");
         // 没落任何文件
         assert!(!d.join("notes.assets").exists());
 
@@ -322,9 +322,9 @@ mod tests {
             outside.file_name().unwrap().to_string_lossy()
         );
         let escaped = read_image_in_doc(doc.to_str().unwrap(), &up).unwrap_err();
-        assert!(escaped.contains("文档目录"), "{escaped}");
+        assert!(escaped.contains("dossier du document"), "{escaped}");
         let abs = read_image_in_doc(doc.to_str().unwrap(), secret.to_str().unwrap()).unwrap_err();
-        assert!(abs.contains("文档目录"), "{abs}");
+        assert!(abs.contains("dossier du document"), "{abs}");
         assert_eq!(std::fs::read(&secret).unwrap(), b"SECRET");
 
         let _ = std::fs::remove_dir_all(&d);
@@ -335,7 +335,7 @@ mod tests {
     fn 没存盘的文档明确报错() {
         // 新建文档还没存盘 → 没有"文档所在目录" → 明确告诉用户先存盘。
         let e = save_image_near("", b"x", "png", "").unwrap_err();
-        assert!(e.contains("先存盘"), "错误信息不对：{e}");
+        assert!(e.contains("Enregistrez d’abord"), "错误信息不对：{e}");
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod tests {
         let doc = d.join("missing").join("notes.md");
 
         let e = save_image_near(doc.to_str().unwrap(), b"x", "png", "").unwrap_err();
-        assert!(e.contains("不存在"), "错误信息不对：{e}");
+        assert!(e.contains("introuvable"), "错误信息不对：{e}");
 
         let _ = std::fs::remove_dir_all(&d);
     }

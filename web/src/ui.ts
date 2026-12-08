@@ -27,14 +27,14 @@ export function renderTabs(
     const el = document.createElement('div')
     el.className = 'tab' + (t.id === curId ? ' cur' : '')
     el.dataset.tab = t.id
-    el.title = t.title + (t.dirty ? ' · 有未保存的修改' : '')
+    el.title = t.title + (t.dirty ? ' · modifications non enregistrées' : '')
     const name = document.createElement('span')
     name.className = 'tab-name'
     name.textContent = t.title
     const x = document.createElement('span')
     x.className = 'tab-x'
     x.textContent = '×'
-    x.title = '关闭'
+    x.title = 'Fermer'
     x.onclick = (e) => {
       e.stopPropagation()
       onClose(t.id)
@@ -44,7 +44,7 @@ export function renderTabs(
     if (t.dirty) {
       const dot = document.createElement('span')
       dot.className = 'tab-dot'
-      dot.title = '有未保存的修改'
+      dot.title = 'Modifications non enregistrées'
       el.appendChild(dot)
     }
     el.appendChild(x)
@@ -54,7 +54,7 @@ export function renderTabs(
   const add = document.createElement('div')
   add.className = 'tab-add'
   add.textContent = '+'
-  add.title = '新建文档'
+  add.title = 'Nouveau document'
   add.onclick = () => onNew()
   host.appendChild(add)
 }
@@ -86,7 +86,7 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   bar.className = 'panel-bar'
   const input = document.createElement('input')
   input.type = 'text'
-  input.placeholder = '搜索本文档…'
+  input.placeholder = 'Rechercher dans le document…'
   input.className = 'panel-input'
   const count = document.createElement('span')
   count.className = 'panel-count'
@@ -103,14 +103,14 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   repBar.className = 'panel-bar'
   const replaceInput = document.createElement('input')
   replaceInput.type = 'text'
-  replaceInput.placeholder = '替换为…（留空 = 删除）'
+  replaceInput.placeholder = 'Remplacer par… (vide = supprimer)'
   replaceInput.className = 'panel-input'
   const repBtn = document.createElement('button')
-  repBtn.textContent = '替换'
+  repBtn.textContent = 'Remplacer'
   repBtn.className = 'panel-btn'
   repBtn.onclick = () => h.onReplace()
   const repAllBtn = document.createElement('button')
-  repAllBtn.textContent = '全部替换'
+  repAllBtn.textContent = 'Tout remplacer'
   repAllBtn.className = 'panel-btn'
   repAllBtn.onclick = () => h.onReplaceAll()
   repBar.appendChild(replaceInput)
@@ -121,11 +121,11 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   const navBar = document.createElement('div')
   navBar.className = 'panel-bar'
   const prevBtn = document.createElement('button')
-  prevBtn.textContent = '↑ 上一个'
+  prevBtn.textContent = '↑ Précédent'
   prevBtn.className = 'panel-btn'
   prevBtn.onclick = () => h.onPrev()
   const nextBtn = document.createElement('button')
-  nextBtn.textContent = '↓ 下一个'
+  nextBtn.textContent = '↓ Suivant'
   nextBtn.className = 'panel-btn'
   nextBtn.onclick = () => h.onNext()
   navBar.appendChild(prevBtn)
@@ -226,7 +226,7 @@ export function createOutlinePanel(onPick: (block: number) => void) {
   const title = document.createElement('div')
   title.className = 'panel-title'
   const label = document.createElement('span')
-  label.textContent = '大纲'
+  label.textContent = 'Plan'
   const count = document.createElement('span')
   count.className = 'outline-count'
   count.textContent = ''
@@ -262,11 +262,11 @@ export function createOutlinePanel(onPick: (block: number) => void) {
     setItems(items: { level: number; text: string; block: number }[]): void {
       list.textContent = ''
       rows.length = 0
-      count.textContent = items.length ? `${items.length} 项` : ''
+      count.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''}` : ''
       if (items.length === 0) {
         const empty = document.createElement('div')
         empty.className = 'panel-empty'
-        empty.textContent = '本文档没有标题'
+        empty.textContent = 'Aucun titre dans ce document'
         list.appendChild(empty)
         return
       }
@@ -378,16 +378,16 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   head.className = 'settings-page-head'
   const headText = document.createElement('div')
   const title = document.createElement('h1')
-  title.textContent = '应用设置'
+  title.textContent = 'Réglages'
   const sub = document.createElement('p')
-  sub.textContent = '应用级偏好，不包含当前文档的阅读排版'
+  sub.textContent = 'Préférences de l’application ; la mise en page de lecture du document se règle à part'
   headText.appendChild(title)
   headText.appendChild(sub)
   const closeBtn = document.createElement('button')
   closeBtn.className = 'settings-page-close'
   closeBtn.type = 'button'
-  closeBtn.textContent = '完成'
-  closeBtn.title = '保存并关闭 (Esc)'
+  closeBtn.textContent = 'Terminé'
+  closeBtn.title = 'Enregistrer et fermer (Esc)'
   closeBtn.onclick = () => finish()
   head.appendChild(headText)
   head.appendChild(closeBtn)
@@ -396,7 +396,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   shell.className = 'settings-shell'
   const nav = document.createElement('aside')
   nav.className = 'settings-nav'
-  nav.setAttribute('aria-label', '设置分区')
+  nav.setAttribute('aria-label', 'Sections des réglages')
   const body = document.createElement('main')
   body.className = 'settings-content'
   shell.appendChild(nav)
@@ -408,15 +408,15 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const appPane = document.createElement('div')
 
   // ---- 应用设置 / 外观 ----
-  const gAppearance = group('主题')
+  const gAppearance = group('Thème')
   const cards = document.createElement('div')
   cards.className = 'theme-cards'
   let theme = 'light'
   const themeCards: { value: string; el: HTMLButtonElement }[] = []
   for (const [value, label] of [
-    ['light', '浅色'],
-    ['dark', '深色'],
-    ['auto', '跟随系统'],
+    ['light', 'Clair'],
+    ['dark', 'Sombre'],
+    ['auto', 'Système'],
   ]) {
     const card = document.createElement('button')
     card.type = 'button'
@@ -442,11 +442,11 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   appPane.appendChild(gAppearance)
 
   // ---- 应用设置 / 工作区 ----
-  const gWorkspace = group('窗口布局')
+  const gWorkspace = group('Disposition de la fenêtre')
   const modeSel = document.createElement('select')
   for (const [value, label] of [
-    ['minimal', '极简模式'],
-    ['detailed', '详细模式'],
+    ['minimal', 'Épuré'],
+    ['detailed', 'Détaillé'],
   ]) {
     const o = document.createElement('option')
     o.value = value
@@ -458,69 +458,69 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     h.onPrefsChange(prefs)
   }
   gWorkspace.appendChild(
-    rowEl('窗口模式', hintEl('极简只留顶栏，详细展开大纲与状态栏'), modeSel),
+    rowEl('Mode de fenêtre', hintEl('Épuré : barre du haut seule ; détaillé : plan et barre d’état'), modeSel),
   )
   const outlineSwitch = switchEl(() => prefs.showOutline, (v) => {
     prefs.showOutline = v
     h.onPrefsChange(prefs)
   })
-  gWorkspace.appendChild(rowEl('显示大纲', hintEl('详细模式下显示左侧大纲'), outlineSwitch))
+  gWorkspace.appendChild(rowEl('Afficher le plan', hintEl('Plan à gauche en mode détaillé'), outlineSwitch))
   appPane.appendChild(gWorkspace)
 
   // ---- 应用设置 / 编辑 ----
-  const gEditor = group('编辑行为')
+  const gEditor = group('Comportement d’édition')
   const autosave = document.createElement('select')
   for (const secs of [0, 10, 30, 60]) {
     const o = document.createElement('option')
     o.value = String(secs)
-    o.textContent = secs === 0 ? '关闭' : `${secs} 秒`
+    o.textContent = secs === 0 ? 'Désactivé' : `${secs} s`
     autosave.appendChild(o)
   }
-  gEditor.appendChild(rowEl('自动保存', hintEl('停止输入后触发'), autosave))
+  gEditor.appendChild(rowEl('Enregistrement automatique', hintEl('Déclenché à l’arrêt de la saisie'), autosave))
   const spell = switchEl(() => prefs.spellcheck, (v) => {
     prefs.spellcheck = v
     h.onPrefsChange(prefs)
   })
-  gEditor.appendChild(rowEl('拼写检查', hintEl('代理输入框的浏览器拼写检查'), spell))
+  gEditor.appendChild(rowEl('Correction orthographique', hintEl('Correcteur du navigateur dans la zone de saisie'), spell))
   appPane.appendChild(gEditor)
 
   // ---- 应用设置 / 版本历史 ----
-  const gHistory = group('保留规则')
+  const gHistory = group('Règles de conservation')
   const historyLimit = document.createElement('select')
   for (const n of [50, 100, 200, 500]) {
     const o = document.createElement('option')
     o.value = String(n)
-    o.textContent = `${n} 版`
+    o.textContent = `${n} versions`
     historyLimit.appendChild(o)
   }
   const historyDays = document.createElement('select')
   for (const [value, label] of [
-    ['0', '永久'],
-    ['30', '30 天'],
-    ['90', '90 天'],
-    ['365', '365 天'],
+    ['0', 'Illimitée'],
+    ['30', '30 jours'],
+    ['90', '90 jours'],
+    ['365', '365 jours'],
   ]) {
     const o = document.createElement('option')
     o.value = value
     o.textContent = label
     historyDays.appendChild(o)
   }
-  gHistory.appendChild(rowEl('每个文件保留', hintEl('超出后删最旧的'), historyLimit))
-  gHistory.appendChild(rowEl('保留时长', hintEl('超过天数的旧版本清理'), historyDays))
+  gHistory.appendChild(rowEl('Versions par fichier', hintEl('Au-delà, les plus anciennes sont supprimées'), historyLimit))
+  gHistory.appendChild(rowEl('Durée de conservation', hintEl('Les versions plus anciennes sont purgées'), historyDays))
   appPane.appendChild(gHistory)
 
   // ---- 应用设置 / 图片与文件 ----
-  const gFiles = group('图片与附件')
+  const gFiles = group('Images et pièces jointes')
   const imgFolder = document.createElement('input')
   imgFolder.type = 'text'
   imgFolder.placeholder = './assets'
   imgFolder.className = 'settings-input'
-  gFiles.appendChild(rowEl('图片保存位置', hintEl('相对文档目录，空 = 默认'), imgFolder))
+  gFiles.appendChild(rowEl('Dossier des images', hintEl('Relatif au dossier du document, vide = par défaut'), imgFolder))
   const autoUpload = switchEl(() => prefs.autoUpload, (v) => {
     prefs.autoUpload = v
     h.onPrefsChange(prefs)
   })
-  gFiles.appendChild(rowEl('粘贴图片时自动上传', hintEl('配置 S3 后生效'), autoUpload))
+  gFiles.appendChild(rowEl('Envoyer les images collées', hintEl('Actif une fois S3 configuré'), autoUpload))
   appPane.appendChild(gFiles)
 
   // ---- 应用设置 / S3 上传 ----
@@ -530,17 +530,17 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   s3Head.className = 'settings-s3-head'
   const s3Label = document.createElement('p')
   s3Label.className = 'settings-group-label'
-  s3Label.textContent = 'S3 图片上传'
+  s3Label.textContent = 'Envoi d’images vers S3'
   const s3Badge = document.createElement('span')
   s3Badge.className = 'settings-badge'
   s3Head.appendChild(s3Label)
   s3Head.appendChild(s3Badge)
   gS3.appendChild(s3Head)
 
-  const s3Endpoint = s3Field('预签名服务地址', 'https://api.example.com/presign')
-  const s3Bucket = s3Field('存储桶（Bucket）', 'my-bucket')
-  const s3Region = s3Field('区域（Region）', 'ap-northeast-1')
-  const s3Public = s3Field('公开访问 URL 前缀', 'https://cdn.example.com')
+  const s3Endpoint = s3Field('URL du service de pré-signature', 'https://api.example.com/presign')
+  const s3Bucket = s3Field('Bucket', 'my-bucket')
+  const s3Region = s3Field('Région', 'ap-northeast-1')
+  const s3Public = s3Field('Préfixe d’URL publique', 'https://cdn.example.com')
   gS3.appendChild(s3Endpoint.el)
   const s3Grid = document.createElement('div')
   s3Grid.className = 'settings-field-grid'
@@ -551,7 +551,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   const s3Note = document.createElement('p')
   s3Note.className = 'settings-note'
-  s3Note.textContent = '密钥只留在预签名服务，本地不存 AWS 密钥。测试只发起预签名请求，不上传文件。'
+  s3Note.textContent = 'Les clés restent sur le service de pré-signature, aucune clé AWS n’est stockée ici. Le test envoie seulement une demande de pré-signature, aucun fichier.'
   gS3.appendChild(s3Note)
 
   const s3TestRow = document.createElement('div')
@@ -559,7 +559,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const s3Test = document.createElement('button')
   s3Test.type = 'button'
   s3Test.className = 'settings-test'
-  s3Test.textContent = '测试连接'
+  s3Test.textContent = 'Tester la connexion'
   const s3Result = document.createElement('span')
   s3Result.className = 'settings-test-result'
   s3TestRow.appendChild(s3Test)
@@ -572,7 +572,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   syncDetails.className = 'settings-advanced settings-sync'
   const syncSummary = document.createElement('summary')
   const syncSummaryText = document.createElement('span')
-  syncSummaryText.textContent = 'S3 文件同步'
+  syncSummaryText.textContent = 'Synchronisation de fichiers S3'
   const syncBadge = document.createElement('span')
   syncBadge.className = 'settings-badge'
   syncSummary.appendChild(syncSummaryText)
@@ -589,17 +589,17 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     syncEnabledOn = v
     paintSyncState()
   })
-  syncBody.appendChild(rowEl('启用文件同步', hintEl('手动或自动同步当前文件'), syncEnable))
+  syncBody.appendChild(rowEl('Activer la synchronisation', hintEl('Manuelle ou automatique, sur le fichier courant'), syncEnable))
   const syncAuto = switchEl(() => syncAutoOn, (v) => {
     syncAutoOn = v
   })
-  syncBody.appendChild(rowEl('保存后自动同步', hintEl('只同步当前文档；失败不阻塞保存'), syncAuto))
+  syncBody.appendChild(rowEl('Synchroniser après enregistrement', hintEl('Document courant seul ; un échec ne bloque pas l’enregistrement'), syncAuto))
 
-  const syncRoot = syncField('本地同步根目录', '例如 /Users/me/Notes')
+  const syncRoot = syncField('Dossier racine local', 'ex. /Users/me/Notes')
   const syncRootBtn = document.createElement('button')
   syncRootBtn.type = 'button'
   syncRootBtn.className = 'settings-inline-action'
-  syncRootBtn.textContent = '选择文件夹…'
+  syncRootBtn.textContent = 'Choisir un dossier…'
   syncRootBtn.onclick = () => {
     void h.onPickSyncRoot().then((p) => {
       if (p) {
@@ -609,12 +609,12 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     })
   }
   syncRoot.el.appendChild(syncRootBtn)
-  const syncEndpoint = syncField('S3 API 地址', 'https://s3.example.com')
-  const syncBucket = syncField('存储桶（Bucket）', 'my-notes')
-  const syncRegion = syncField('区域（Region）', 'us-east-1')
-  const syncPrefix = syncField('远端路径前缀', 'notes/（可空）')
+  const syncEndpoint = syncField('Endpoint de l’API S3', 'https://s3.example.com')
+  const syncBucket = syncField('Bucket', 'my-notes')
+  const syncRegion = syncField('Région', 'us-east-1')
+  const syncPrefix = syncField('Préfixe distant', 'notes/ (facultatif)')
   const syncAccess = syncField('Access Key ID', '')
-  const syncSecret = syncField('Secret Access Key', '已保存在系统钥匙串时留空', 'password')
+  const syncSecret = syncField('Secret Access Key', 'Vide si déjà dans le trousseau système', 'password')
   syncBody.appendChild(syncRoot.el)
   syncBody.appendChild(syncEndpoint.el)
   const syncGrid = document.createElement('div')
@@ -629,7 +629,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const syncNote = document.createElement('p')
   syncNote.className = 'settings-note'
   syncNote.textContent =
-    '只同步当前文件。S3 地址填服务端点（如 s3.us-east-1.amazonaws.com），不是 bucket 域名；对象按“前缀 + 文件相对同步根目录的路径”保存。密钥保存在本机设置文件；本地未改会取回远端，双方都改时另存 remote 副本，不覆盖本地。'
+    'Seul le fichier courant est synchronisé. L’endpoint est celui du service (ex. s3.us-east-1.amazonaws.com), pas le domaine du bucket ; chaque objet est rangé sous « préfixe + chemin du fichier relatif au dossier racine ». La clé secrète est gardée sur ce poste. Si le fichier local n’a pas changé, la version distante est récupérée ; si les deux ont changé, la version distante est enregistrée à part et le fichier local n’est pas écrasé.'
   syncBody.appendChild(syncNote)
 
   const syncTestRow = document.createElement('div')
@@ -637,7 +637,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const syncTest = document.createElement('button')
   syncTest.type = 'button'
   syncTest.className = 'settings-test'
-  syncTest.textContent = '测试连接'
+  syncTest.textContent = 'Tester la connexion'
   const syncResult = document.createElement('span')
   syncResult.className = 'settings-test-result'
   syncTestRow.appendChild(syncTest)
@@ -647,7 +647,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
 
   // ---- 应用设置 / 导出 ----
-  const gExport = group('导出')
+  const gExport = group('Export')
   const exportSel = document.createElement('select')
   for (const [value, label] of [
     ['html', 'HTML'],
@@ -663,34 +663,34 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     prefs.exportFormat = exportSel.value as SettingsPrefs['exportFormat']
     h.onPrefsChange(prefs)
   }
-  gExport.appendChild(rowEl('默认格式', hintEl('更多菜单里的快速导出'), exportSel))
+  gExport.appendChild(rowEl('Format par défaut', hintEl('Export rapide du menu Plus'), exportSel))
   const quick = document.createElement('span')
   quick.className = 'quick-export'
   for (const kind of ['html', 'pdf', 'png'] as const) {
     const b = document.createElement('button')
     b.type = 'button'
     b.textContent = kind.toUpperCase()
-    b.title = `导出 ${kind.toUpperCase()}`
+    b.title = `Exporter en ${kind.toUpperCase()}`
     b.onclick = () => h.onQuickExport(kind)
     quick.appendChild(b)
   }
-  gExport.appendChild(rowEl('快速导出', hintEl('直接选择保存位置'), quick))
+  gExport.appendChild(rowEl('Export rapide', hintEl('Choix direct de l’emplacement'), quick))
   const exportBtn = document.createElement('button')
   exportBtn.type = 'button'
   exportBtn.className = 'settings-reset'
-  exportBtn.textContent = '打开导出面板…'
+  exportBtn.textContent = 'Ouvrir le panneau d’export…'
   exportBtn.onclick = () => h.onOpenExport()
-  gExport.appendChild(rowEl('导出文档', null, exportBtn))
+  gExport.appendChild(rowEl('Exporter le document', null, exportBtn))
   appPane.appendChild(gExport)
 
   // ---- 分区导航 ----
   const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
-    { id: 'appearance', label: '外观与工作区', hint: '主题、窗口、大纲', items: [gAppearance, gWorkspace] },
-    { id: 'editor', label: '编辑器', hint: '自动保存、拼写检查', items: [gEditor] },
-    { id: 'files', label: '文件与图片', hint: '附件位置、S3 图片上传', items: [gFiles, gS3] },
-    { id: 'sync', label: '同步', hint: 'S3 文件同步、自动同步', items: [syncDetails] },
-    { id: 'history', label: '版本与回收站', hint: '保留策略、文件恢复', items: [gHistory] },
-    { id: 'export', label: '导出', hint: '默认格式、快速导出', items: [gExport] },
+    { id: 'appearance', label: 'Apparence', hint: 'Thème, fenêtre, plan', items: [gAppearance, gWorkspace] },
+    { id: 'editor', label: 'Éditeur', hint: 'Enregistrement, orthographe', items: [gEditor] },
+    { id: 'files', label: 'Fichiers et images', hint: 'Pièces jointes, envoi S3', items: [gFiles, gS3] },
+    { id: 'sync', label: 'Synchronisation', hint: 'Fichiers S3, mode auto', items: [syncDetails] },
+    { id: 'history', label: 'Versions et corbeille', hint: 'Conservation, restauration', items: [gHistory] },
+    { id: 'export', label: 'Export', hint: 'Format, export rapide', items: [gExport] },
   ]
   const categoriesEl: HTMLElement[] = []
   const navButtons: HTMLButtonElement[] = []
@@ -727,12 +727,12 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       const openTrash = document.createElement('button')
       openTrash.type = 'button'
       openTrash.className = 'settings-reset'
-      openTrash.textContent = '打开回收站…'
+      openTrash.textContent = 'Ouvrir la corbeille…'
       openTrash.onclick = () => {
         el.hidden = true
         h.onOpenTrash()
       }
-      section.appendChild(rowEl('文件回收站', hintEl('恢复或彻底删除已删除的文件'), openTrash))
+      section.appendChild(rowEl('Corbeille de fichiers', hintEl('Restaurer ou supprimer définitivement'), openTrash))
     }
     body.appendChild(section)
     categoriesEl.push(section)
@@ -756,16 +756,16 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   foot.className = 'settings-page-foot'
   const note = document.createElement('span')
   note.className = 'settings-page-note'
-  note.textContent = '设置保存在本机'
+  note.textContent = 'Réglages enregistrés sur ce poste'
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
   const resetBtn = document.createElement('button')
   resetBtn.type = 'button'
   resetBtn.className = 'settings-reset'
-  resetBtn.textContent = '重置应用设置'
+  resetBtn.textContent = 'Réinitialiser les réglages'
   resetBtn.id = 'settings-reset'
   resetBtn.onclick = () => {
-    if (window.confirm('把应用设置恢复为默认值？阅读排版不会被重置。')) {
+    if (window.confirm('Rétablir les réglages par défaut ? La mise en page de lecture n’est pas réinitialisée.')) {
       resetApp()
       markDirty()
     }
@@ -773,7 +773,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
   saveBtn.className = 'settings-save'
-  saveBtn.textContent = '完成'
+  saveBtn.textContent = 'Terminé'
   saveBtn.onclick = () => finish()
   actions.appendChild(resetBtn)
   actions.appendChild(saveBtn)
@@ -787,7 +787,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   let settingsDirty = false
 
   function updateDirty(): void {
-    note.textContent = settingsDirty ? '有未保存更改 · 完成或 Esc 保存' : '设置保存在本机'
+    note.textContent = settingsDirty ? 'Modifications non enregistrées · Terminé ou Esc' : 'Réglages enregistrés sur ce poste'
     note.classList.toggle('has-unsaved', settingsDirty)
     saveBtn.classList.toggle('has-unsaved', settingsDirty)
   }
@@ -848,7 +848,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     label.appendChild(input)
     wrap.appendChild(label)
     input.addEventListener('input', () => {
-      s3Result.textContent = '未测试'
+      s3Result.textContent = 'Non testé'
       s3Result.className = 'settings-test-result'
       paintS3State()
     })
@@ -920,7 +920,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   function paintS3State(): void {
     const cfg = readS3()
     const configured = !!cfg.endpoint && !!cfg.bucket && !!cfg.region
-    s3Badge.textContent = configured ? '已配置' : '未配置'
+    s3Badge.textContent = configured ? 'Configuré' : 'Non configuré'
     s3Badge.classList.toggle('on', configured)
     s3Test.disabled = !configured
     autoUpload.disabled = !configured
@@ -948,7 +948,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     const testable =
       !!cfg.endpoint && !!cfg.bucket && !!cfg.region && !!cfg.access_key && (!!cfg.secret_key || cfg.has_secret)
     const configured = testable && !!cfg.root
-    syncBadge.textContent = cfg.enabled ? (configured ? '已启用' : '配置不完整') : '未启用'
+    syncBadge.textContent = cfg.enabled ? (configured ? 'Activée' : 'Incomplète') : 'Désactivée'
     syncBadge.classList.toggle('on', cfg.enabled && configured)
     paintSwitch(syncEnable, syncEnabledOn)
     paintSwitch(syncAuto, syncAutoOn)
@@ -958,8 +958,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   syncTest.onclick = () => {
     syncTest.disabled = true
-    syncTest.textContent = '测试中…'
-    syncResult.textContent = '测试中…'
+    syncTest.textContent = 'Test en cours…'
+    syncResult.textContent = 'Test en cours…'
     syncResult.className = 'settings-test-result'
     h.onTestSync(readSync())
       .then((msg) => {
@@ -973,7 +973,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       })
       .finally(() => {
         syncTest.disabled = false
-        syncTest.textContent = '测试连接'
+        syncTest.textContent = 'Tester la connexion'
         paintSyncState()
       })
   }
@@ -1035,8 +1035,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   s3Test.onclick = () => {
     const seq = ++s3TestSeq
     s3Test.disabled = true
-    s3Test.textContent = '测试中…'
-    s3Result.textContent = '测试中…'
+    s3Test.textContent = 'Test en cours…'
+    s3Result.textContent = 'Test en cours…'
     s3Result.className = 'settings-test-result'
     h.onTestS3(readS3())
       .then((msg) => {
@@ -1053,7 +1053,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       .finally(() => {
         if (seq !== s3TestSeq) return
         s3Test.disabled = false
-        s3Test.textContent = '测试连接'
+        s3Test.textContent = 'Tester la connexion'
       })
   }
 
@@ -1078,7 +1078,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       s3Bucket.input.value = s.s3?.bucket ?? ''
       s3Region.input.value = s.s3?.region ?? ''
       s3Public.input.value = s.s3?.public_base ?? ''
-      s3Result.textContent = '未测试'
+      s3Result.textContent = 'Non testé'
       s3Result.className = 'settings-test-result'
       syncEnabledOn = !!s.sync?.enabled
       syncAutoOn = !!s.sync?.auto
@@ -1090,7 +1090,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       syncPrefix.input.value = s.sync?.prefix ?? ''
       syncAccess.input.value = s.sync?.access_key ?? ''
       syncSecret.input.value = s.sync?.secret_key ?? ''
-      syncResult.textContent = '未测试'
+      syncResult.textContent = 'Non testé'
       syncResult.className = 'settings-test-result'
       syncDetails.open = !!s.sync?.enabled || !!s.sync?.endpoint
       notesRoot = s.notes_root ?? ''
@@ -1126,7 +1126,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   el.id = 'reading-popover'
   el.hidden = true
   el.setAttribute('role', 'dialog')
-  el.setAttribute('aria-label', '阅读设置')
+  el.setAttribute('aria-label', 'Réglages de lecture')
 
   const box = document.createElement('div')
   box.className = 'reading-popover-box'
@@ -1135,7 +1135,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const headText = document.createElement('div')
   const kicker = document.createElement('span')
   kicker.className = 'reading-kicker'
-  kicker.textContent = '当前文档'
+  kicker.textContent = 'Document courant'
   const name = document.createElement('strong')
   name.className = 'reading-doc-name'
   headText.appendChild(kicker)
@@ -1151,7 +1151,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   close.type = 'button'
   close.className = 'settings-page-close'
   close.textContent = '×'
-  close.title = '关闭阅读设置'
+  close.title = 'Fermer les réglages de lecture'
   close.onclick = () => h.onClose()
   const headActions = document.createElement('span')
   headActions.className = 'reading-head-actions'
@@ -1166,15 +1166,15 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   g.className = 'reading-group'
   const fontLabel = document.createElement('div')
   fontLabel.className = 'reading-group-label'
-  fontLabel.textContent = '正文字号'
+  fontLabel.textContent = 'Taille du texte'
   const fontSeg = document.createElement('div')
   fontSeg.className = 'reading-font-seg'
   const buttons: { value: number; el: HTMLButtonElement }[] = []
   for (const [value, label] of [
-    [15, '小'],
-    [16.5, '标准'],
-    [18, '大'],
-    [20, '特大'],
+    [15, 'Petit'],
+    [16.5, 'Normal'],
+    [18, 'Grand'],
+    [20, 'Très grand'],
   ] as const) {
     const b = document.createElement('button')
     b.type = 'button'
@@ -1194,7 +1194,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const widthRow = document.createElement('label')
   widthRow.className = 'reading-row'
   const widthText = document.createElement('span')
-  widthText.textContent = '版心宽度'
+  widthText.textContent = 'Largeur de colonne'
   const widthSel = document.createElement('select')
   for (const w of [680, 744, 820]) {
     const o = document.createElement('option')
@@ -1215,10 +1215,10 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   preview.className = 'reading-preview'
   const previewLabel = document.createElement('span')
   previewLabel.className = 'reading-preview-label'
-  previewLabel.textContent = '排版预览'
+  previewLabel.textContent = 'Aperçu'
   const previewText = document.createElement('p')
   previewText.className = 'reading-preview-text'
-  previewText.textContent = '正文示例：一行字，两行字，看看当前字号和版心的阅读节奏。'
+  previewText.textContent = 'Exemple de texte : une ligne, puis une autre, pour juger du rythme de lecture avec cette taille et cette largeur.'
   const previewMeta = document.createElement('span')
   previewMeta.className = 'reading-preview-meta'
   preview.appendChild(previewLabel)
@@ -1229,11 +1229,11 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const foot = document.createElement('div')
   foot.className = 'reading-popover-foot'
   const note = document.createElement('span')
-  note.textContent = '只影响当前文档；切换文件各自恢复'
+  note.textContent = 'Propre à ce document ; chaque fichier garde ses réglages'
   const reset = document.createElement('button')
   reset.type = 'button'
   reset.className = 'settings-reset'
-  reset.textContent = '恢复默认'
+  reset.textContent = 'Par défaut'
   reset.onclick = () => {
     reading = { ...h.getDefaults() }
     paint()
@@ -1250,8 +1250,8 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   let docked = h.isDocked()
 
   function paintDock(): void {
-    pin.textContent = docked ? '浮动' : '停靠'
-    pin.title = docked ? '改为浮动面板' : '停靠到编辑区右侧'
+    pin.textContent = docked ? 'Détacher' : 'Ancrer'
+    pin.title = docked ? 'Passer en panneau flottant' : 'Ancrer à droite de la zone d’édition'
   }
 
   function paint(): void {
@@ -1262,7 +1262,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
     previewText.style.fontSize = `${reading.fontSize}px`
     const scale = reading.colWidth === 680 ? 82 : reading.colWidth === 744 ? 90 : 100
     previewText.style.width = `${scale}%`
-    previewMeta.textContent = `${reading.fontSize}px · 版心 ${reading.colWidth}px`
+    previewMeta.textContent = `${reading.fontSize}px · colonne ${reading.colWidth}px`
   }
 
   return {
@@ -1297,11 +1297,11 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
   box.className = 'settings-box'
   const title = document.createElement('div')
   title.className = 'panel-title'
-  title.textContent = '导出'
+  title.textContent = 'Export'
   box.appendChild(title)
   const desc = document.createElement('div')
   desc.className = 'settings-sub'
-  desc.textContent = '导出整篇文档（PDF 直接写盘；PNG 临时全量渲染成一张长图）'
+  desc.textContent = 'Exporte tout le document (PDF écrit directement ; PNG rendu en une seule image longue)'
   box.appendChild(desc)
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
@@ -1314,11 +1314,11 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
     }
     actions.appendChild(b)
   }
-  mk('导出 HTML', 'html')
-  mk('导出 PDF', 'pdf')
-  mk('导出 PNG', 'png')
+  mk('HTML', 'html')
+  mk('PDF', 'pdf')
+  mk('PNG', 'png')
   const close = document.createElement('button')
-  close.textContent = '关闭'
+  close.textContent = 'Fermer'
   close.onclick = () => (el.hidden = true)
   actions.appendChild(close)
   box.appendChild(actions)
@@ -1414,6 +1414,15 @@ export function createContextMenu(items: ContextMenuItem[]) {
   }
 }
 
+/** 上传状态的显示文字（键 = `UploadTask.state`）。 */
+const UPLOAD_STATES: Record<string, string> = {
+  queued: 'En attente',
+  signing: 'Pré-signature',
+  uploading: 'Envoi',
+  done: 'Terminé',
+  error: 'Échec',
+}
+
 /** 上传队列面板（图片传到 S3 时的进度）。 */
 export function createUploadPanel() {
   const el = document.createElement('div')
@@ -1421,7 +1430,7 @@ export function createUploadPanel() {
   el.hidden = true
   const title = document.createElement('div')
   title.className = 'panel-title'
-  title.textContent = '上传队列'
+  title.textContent = 'File d’envoi'
   const list = document.createElement('div')
   list.className = 'upload-list'
   el.appendChild(title)
@@ -1441,7 +1450,7 @@ export function createUploadPanel() {
         n.textContent = t.name
         const s = document.createElement('span')
         s.className = 'upload-state'
-        s.textContent = t.error ? `失败：${t.error}` : t.state
+        s.textContent = t.error ? `Échec : ${t.error}` : (UPLOAD_STATES[t.state] ?? t.state)
         row.appendChild(n)
         row.appendChild(s)
         list.appendChild(row)
@@ -1468,15 +1477,16 @@ export type HistoryPanelHandlers = {
 }
 
 function historySize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  const one = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
+  if (bytes < 1024) return `${bytes} o`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString('fr-FR', one)} Ko`
+  return `${(bytes / 1024 / 1024).toLocaleString('fr-FR', one)} Mo`
 }
 
 function historySource(source: string): string {
-  if (source === 'manual') return '手动'
-  if (source === 'save-as') return '另存前'
-  return '保存前'
+  if (source === 'manual') return 'Manuelle'
+  if (source === 'save-as') return 'Avant Enregistrer sous'
+  return 'Avant enregistrement'
 }
 
 export type CommandItem = {
@@ -1494,22 +1504,22 @@ export function createCommandPalette(initialCommands: CommandItem[]) {
   el.id = 'command-palette'
   el.hidden = true
   el.setAttribute('role', 'dialog')
-  el.setAttribute('aria-label', '命令面板')
+  el.setAttribute('aria-label', 'Palette de commandes')
 
   const box = document.createElement('div')
   box.className = 'command-box'
   const input = document.createElement('input')
   input.type = 'text'
   input.className = 'command-input'
-  input.placeholder = '搜索命令：设置、阅读、同步、历史…'
+  input.placeholder = 'Chercher une commande : réglages, lecture, synchro, historique…'
   input.spellcheck = false
-  input.setAttribute('aria-label', '搜索命令')
+  input.setAttribute('aria-label', 'Chercher une commande')
   const list = document.createElement('div')
   list.className = 'command-list'
   list.setAttribute('role', 'listbox')
   const foot = document.createElement('div')
   foot.className = 'command-foot'
-  foot.textContent = '↑↓ 选择 · Enter 执行 · Esc 关闭'
+  foot.textContent = '↑↓ choisir · Enter exécuter · Esc fermer'
   box.appendChild(input)
   box.appendChild(list)
   box.appendChild(foot)
@@ -1532,7 +1542,7 @@ export function createCommandPalette(initialCommands: CommandItem[]) {
     if (filtered.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'command-empty'
-      empty.textContent = '没有匹配的命令'
+      empty.textContent = 'Aucune commande trouvée'
       list.appendChild(empty)
       return
     }
@@ -1630,7 +1640,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   head.className = 'history-head'
   const headText = document.createElement('div')
   const title = document.createElement('h3')
-  title.textContent = '版本历史'
+  title.textContent = 'Historique des versions'
   const sub = document.createElement('p')
   sub.className = 'history-sub'
   headText.appendChild(title)
@@ -1639,7 +1649,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   close.type = 'button'
   close.className = 'settings-close'
   close.textContent = '×'
-  close.title = '关闭'
+  close.title = 'Fermer'
   close.onclick = () => hide()
   head.appendChild(headText)
   head.appendChild(close)
@@ -1649,11 +1659,11 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const capture = document.createElement('button')
   capture.type = 'button'
   capture.className = 'history-action'
-  capture.textContent = '保存当前版本'
+  capture.textContent = 'Enregistrer cette version'
   const refresh = document.createElement('button')
   refresh.type = 'button'
   refresh.className = 'history-action ghost'
-  refresh.textContent = '刷新'
+  refresh.textContent = 'Actualiser'
   const count = document.createElement('span')
   count.className = 'history-count'
   toolbar.appendChild(capture)
@@ -1673,15 +1683,15 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const previewRestore = document.createElement('button')
   previewRestore.type = 'button'
   previewRestore.className = 'history-action'
-  previewRestore.textContent = '恢复此版本'
+  previewRestore.textContent = 'Restaurer'
   const previewCompare = document.createElement('button')
   previewCompare.type = 'button'
   previewCompare.className = 'history-action ghost'
-  previewCompare.textContent = '对比当前'
+  previewCompare.textContent = 'Comparer'
   const previewClose = document.createElement('button')
   previewClose.type = 'button'
   previewClose.className = 'history-action ghost'
-  previewClose.textContent = '关闭预览'
+  previewClose.textContent = 'Fermer'
   previewHead.appendChild(previewTitle)
   previewHead.appendChild(previewCompare)
   previewHead.appendChild(previewRestore)
@@ -1704,7 +1714,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const foot = document.createElement('div')
   foot.className = 'history-foot'
   const footNote = document.createElement('span')
-  footNote.textContent = '版本只在本机 · 保留策略见设置'
+  footNote.textContent = 'Versions locales uniquement · conservation : voir les réglages'
   foot.appendChild(footNote)
 
   box.appendChild(head)
@@ -1726,7 +1736,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
 
   function dateLabel(ts: number): string {
     const d = new Date(ts)
-    return d.toLocaleString('zh-CN', {
+    return d.toLocaleString('fr-FR', {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -1737,11 +1747,11 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
 
   function render(previewTextValue = ''): void {
     list.textContent = ''
-    count.textContent = versions.length ? `${versions.length} 个版本` : ''
+    count.textContent = versions.length ? `${versions.length} version${versions.length > 1 ? 's' : ''}` : ''
     if (versions.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'history-empty'
-      empty.textContent = '还没有版本。保存一次当前文件后，下一次保存前会自动留一版。'
+      empty.textContent = 'Aucune version. Après un premier enregistrement, une version est conservée avant chaque enregistrement suivant.'
       list.appendChild(empty)
       return
     }
@@ -1759,21 +1769,21 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       actions.className = 'history-row-actions'
       const view = document.createElement('button')
       view.type = 'button'
-      view.textContent = '预览'
+      view.textContent = 'Aperçu'
       view.onclick = (e) => {
         e.stopPropagation()
         void openPreview(v.id)
       }
       const restore = document.createElement('button')
       restore.type = 'button'
-      restore.textContent = '恢复'
+      restore.textContent = 'Restaurer'
       restore.onclick = (e) => {
         e.stopPropagation()
         void restoreVersion(v.id)
       }
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = '删除'
+      del.textContent = 'Supprimer'
       del.className = 'danger'
       del.onclick = (e) => {
         e.stopPropagation()
@@ -1801,7 +1811,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       list.textContent = ''
       const err = document.createElement('div')
       err.className = 'history-empty'
-      err.textContent = `读取版本失败：${String(e)}`
+      err.textContent = `Échec de la lecture des versions : ${String(e)}`
       list.appendChild(err)
     }
   }
@@ -1812,14 +1822,14 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       preview.hidden = false
       previewText.hidden = false
       compare.hidden = true
-      previewTitle.textContent = '历史版本预览'
+      previewTitle.textContent = 'Aperçu de la version'
       const text = await h.read(path, id)
       if (previewId !== id) return
       previewText.textContent = text
       previewRestore.onclick = () => void restoreVersion(id)
       render()
     } catch (e) {
-      footNote.textContent = `读取版本失败：${String(e)}`
+      footNote.textContent = `Échec de la lecture de la version : ${String(e)}`
     }
   }
 
@@ -1841,34 +1851,34 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       renderSide(compareRight, right, left)
       previewText.hidden = true
       compare.hidden = false
-      previewTitle.textContent = '历史版本 ↔ 当前（左侧历史，右侧当前）'
+      previewTitle.textContent = 'Version (à gauche) ↔ actuel (à droite)'
     } catch (e) {
-      footNote.textContent = `对比失败：${String(e)}`
+      footNote.textContent = `Échec de la comparaison : ${String(e)}`
     }
   }
 
   async function restoreVersion(id: string): Promise<void> {
-    if (!window.confirm('恢复这个版本？当前内容会变成未保存修改，可以撤销。')) return
+    if (!window.confirm('Restaurer cette version ? Le contenu actuel devient une modification non enregistrée, annulable.')) return
     try {
       await h.restore(path, id)
-      footNote.textContent = '已恢复到编辑器，尚未写盘；确认后按保存'
+      footNote.textContent = 'Restaurée dans l’éditeur, pas encore écrite sur le disque : enregistrez pour confirmer'
       preview.hidden = true
       previewId = ''
       await load()
     } catch (e) {
-      footNote.textContent = `恢复失败：${String(e)}`
+      footNote.textContent = `Échec de la restauration : ${String(e)}`
     }
   }
 
   async function removeVersion(id: string): Promise<void> {
-    if (!window.confirm('删除这个历史版本？')) return
+    if (!window.confirm('Supprimer cette version ?')) return
     try {
       await h.remove(path, id)
       if (previewId === id) preview.hidden = true
       await load()
-      footNote.textContent = '版本已删除'
+      footNote.textContent = 'Version supprimée'
     } catch (e) {
-      footNote.textContent = `删除失败：${String(e)}`
+      footNote.textContent = `Échec de la suppression : ${String(e)}`
     }
   }
 
@@ -1877,9 +1887,9 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     try {
       await h.capture(path)
       await load()
-      footNote.textContent = '已保存当前版本'
+      footNote.textContent = 'Version actuelle enregistrée'
     } catch (e) {
-      footNote.textContent = `保存版本失败：${String(e)}`
+      footNote.textContent = `Échec de l’enregistrement de la version : ${String(e)}`
     }
   }
   refresh.onclick = () => void load()
@@ -1930,9 +1940,7 @@ export type TrashPanelHandlers = {
 }
 
 function trashSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return historySize(bytes)
 }
 
 /** 文件回收站：软删除文件、恢复、彻底删除。 */
@@ -1946,9 +1954,9 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   head.className = 'trash-head'
   const text = document.createElement('div')
   const title = document.createElement('h3')
-  title.textContent = '回收站'
+  title.textContent = 'Corbeille'
   const sub = document.createElement('p')
-  sub.textContent = '移入回收站的文件不参与同步；可恢复或彻底删除'
+  sub.textContent = 'Les fichiers de la corbeille ne sont pas synchronisés ; ils peuvent être restaurés ou supprimés'
   text.appendChild(title)
   text.appendChild(sub)
   const close = document.createElement('button')
@@ -1975,7 +1983,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   }
 
   function label(ts: number): string {
-    return new Date(ts).toLocaleString('zh-CN', {
+    return new Date(ts).toLocaleString('fr-FR', {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -1991,15 +1999,15 @@ export function createTrashPanel(h: TrashPanelHandlers) {
     } catch (e) {
       const err = document.createElement('div')
       err.className = 'trash-empty'
-      err.textContent = `读取回收站失败：${String(e)}`
+      err.textContent = `Échec de la lecture de la corbeille : ${String(e)}`
       list.appendChild(err)
       return
     }
-    count.textContent = entries.length ? `${entries.length} 项` : ''
+    count.textContent = entries.length ? `${entries.length} élément${entries.length > 1 ? 's' : ''}` : ''
     if (entries.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'trash-empty'
-      empty.textContent = '回收站是空的。删除当前文件后会先来到这里。'
+      empty.textContent = 'La corbeille est vide. Les fichiers supprimés arrivent d’abord ici.'
       list.appendChild(empty)
       return
     }
@@ -2025,7 +2033,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
       const restore = document.createElement('button')
       restore.type = 'button'
       restore.className = 'history-action'
-      restore.textContent = '恢复'
+      restore.textContent = 'Restaurer'
       restore.onclick = async () => {
         try {
           const path = await h.restore(entry.id)
@@ -2033,20 +2041,21 @@ export function createTrashPanel(h: TrashPanelHandlers) {
           await h.open(path)
           hide()
         } catch (e) {
-          foot.textContent = `恢复失败：${String(e)}`
+          foot.textContent = `Échec de la restauration : ${String(e)}`
         }
       }
       const purge = document.createElement('button')
       purge.type = 'button'
       purge.className = 'history-action ghost'
-      purge.textContent = '彻底删除'
+      purge.textContent = 'Supprimer'
+      purge.title = 'Supprimer définitivement'
       purge.onclick = async () => {
-        if (!window.confirm(`彻底删除「${entry.name}」？此操作不可恢复。`)) return
+        if (!window.confirm(`Supprimer définitivement « ${entry.name} » ? Cette action est irréversible.`)) return
         try {
           await h.purge(entry.id)
           await load()
         } catch (e) {
-          foot.textContent = `删除失败：${String(e)}`
+          foot.textContent = `Échec de la suppression : ${String(e)}`
         }
       }
       actions.appendChild(restore)

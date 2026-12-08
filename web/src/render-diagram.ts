@@ -44,7 +44,7 @@ function degrade(old: Element, src: string, err: unknown): void {
 
   const msg = document.createElement('div')
   msg.className = 'md-mermaid-error-msg'
-  msg.textContent = `图表渲染失败：${err instanceof Error ? err.message : String(err)}`
+  msg.textContent = `Échec du rendu du diagramme : ${err instanceof Error ? err.message : String(err)}`
   box.appendChild(msg)
 
   const pre = document.createElement('pre')

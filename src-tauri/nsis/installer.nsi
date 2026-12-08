@@ -286,11 +286,11 @@ Page custom MarkEditorOptionsPage MarkEditorOptionsLeave
 ; because the installation page has useful info that can be used debug any issues with the installer.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 ; 桌面快捷方式在上一页的安装选项里选；完成页不再重复放一个复选框。
-!define MUI_FINISHPAGE_TITLE "MarkEditor 安装完成"
-!define MUI_FINISHPAGE_TEXT "Markdown 已经就位。源码原样写回，块级虚拟化让大文件也保持流畅。"
+!define MUI_FINISHPAGE_TITLE "Installation de ${PRODUCTNAME} terminée"
+!define MUI_FINISHPAGE_TEXT "Le Markdown est prêt. La source est réécrite telle quelle et la virtualisation par blocs garde les gros fichiers fluides."
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "运行 MarkEditor"
+!define MUI_FINISHPAGE_RUN_TEXT "Lancer ${PRODUCTNAME}"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishPageShow
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -303,7 +303,7 @@ Page custom MarkEditorOptionsPage MarkEditorOptionsLeave
 Function FinishPageShow
   ; MUI 的 RUN_TEXT 在部分语言/模板分支下会被语言字符串覆盖；这里直接改控件文字。
   ${If} $mui.FinishPage.Run != 0
-    SendMessage $mui.FinishPage.Run ${WM_SETTEXT} 0 "STR:运行 MarkEditor"
+    SendMessage $mui.FinishPage.Run ${WM_SETTEXT} 0 "STR:Lancer ${PRODUCTNAME}"
   ${EndIf}
 FunctionEnd
 Function RunMainBinary
@@ -332,8 +332,8 @@ FunctionEnd
 !insertmacro MUI_LANGUAGE "{{this}}"
 LangString choowHowToInstall 0 ""
 {{/each}}
-; SimpChinese.nlf 默认字体是宋体，在 150% 缩放下发虚；覆盖成与 App 一致的无衬线字体。
-LangString ^Font 0 "Microsoft YaHei UI"
+; 语言文件的默认字体在 150% 缩放下发虚；覆盖成与 App 一致的无衬线字体。
+LangString ^Font 0 "Segoe UI"
 LangString ^FontSize 0 "9"
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
@@ -430,7 +430,7 @@ FunctionEnd
 ; MarkEditor：给指定扩展名加"用 MarkEditor 打开"右键菜单（Win10 直接可见；
 ; Win11 在"显示更多选项"里，这是未做稀疏包时唯一可靠的旧式菜单）。
 !macro MarkEditorContextMenu EXT
-  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\${EXT}\shell\MarkEditor" "" "用 MarkEditor 打开"
+  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\${EXT}\shell\MarkEditor" "" "Ouvrir avec ${PRODUCTNAME}"
   WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\${EXT}\shell\MarkEditor" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
   WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\${EXT}\shell\MarkEditor\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
 !macroend
@@ -579,7 +579,7 @@ Section Install
     WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationDescription" "Markdown editor with block-level virtualization"
     WriteRegStr HKCU "Software\MarkEditor\Capabilities" "FileAssociations\.md" "MarkEditor.md"
     WriteRegStr HKCU "Software\RegisteredApplications" "MarkEditor" "Software\MarkEditor\Capabilities"
-    WriteRegStr HKCU "Software\Classes\MarkEditor.md" "" "Markdown 文档"
+    WriteRegStr HKCU "Software\Classes\MarkEditor.md" "" "Document Markdown"
     WriteRegStr HKCU "Software\Classes\MarkEditor.md\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr HKCU "Software\Classes\MarkEditor.md\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   ${Else}
@@ -827,7 +827,7 @@ Function MarkEditorOptionsPage
   ${If} $PassiveMode = 1
     Abort
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "安装选项" "选择 MarkEditor 与系统的集成方式"
+  !insertmacro MUI_HEADER_TEXT "Options d’installation" "Choisissez comment intégrer ${PRODUCTNAME} au système"
 
   nsDialogs::Create 1018
   Pop $hOptPage
@@ -844,37 +844,37 @@ Function MarkEditorOptionsPage
   System::Call 'gdi32::CreateSolidBrush(i 0x00ffffff) p .r0'
   System::Call 'user32::SetClassLongPtr(p $hOptPage, i -10, p r0) i .r1'
   System::Call 'user32::InvalidateRect(p $hOptPage, p 0, i 1)'
-  ${NSD_CreateLabel} 90u 0 190u 24u "勾选集成项，然后点击下一步。"
+  ${NSD_CreateLabel} 90u 0 190u 24u "Cochez les options, puis cliquez sur Suivant."
   Pop $0
 
-  ${NSD_CreateCheckbox} 90u 30u 190u 13u "创建桌面快捷方式"
+  ${NSD_CreateCheckbox} 90u 30u 190u 13u "Créer un raccourci sur le bureau"
   Pop $hOptDesktop
   ${If} $OptDesktop = 1
     ${NSD_Check} $hOptDesktop
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 90u 48u 190u 13u "关联 .md / .markdown 文档"
+  ${NSD_CreateCheckbox} 90u 48u 190u 13u "Associer les fichiers .md / .markdown"
   Pop $hOptAssoc
   ${If} $OptAssoc = 1
     ${NSD_Check} $hOptAssoc
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 90u 66u 190u 13u "右键菜单：用 MarkEditor 打开"
+  ${NSD_CreateCheckbox} 90u 66u 190u 13u "Menu contextuel : Ouvrir avec ${PRODUCTNAME}"
   Pop $hOptContext
   ${If} $OptContext = 1
     ${NSD_Check} $hOptContext
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 90u 84u 190u 14u "注册为 .md 默认程序"
+  ${NSD_CreateCheckbox} 90u 84u 190u 14u "Application par défaut pour les .md"
   Pop $hOptDefault
   ${If} $OptDefault = 1
     ${NSD_Check} $hOptDefault
   ${EndIf}
 
-  ${NSD_CreateLabel} 90u 104u 190u 18u "只写当前用户目录，不覆盖默认程序。"
+  ${NSD_CreateLabel} 90u 104u 190u 18u "Utilisateur courant uniquement, rien n’est remplacé."
   Pop $0
 
-  ${NSD_CreateLabel} 90u 126u 190u 16u "源码原样写回 · 块级虚拟化 · 大文件不卡"
+  ${NSD_CreateLabel} 90u 126u 190u 16u "Source intacte · gros fichiers fluides"
   Pop $hOptTag
   ${NSD_CreateTimer} MarkEditorTagTimer 1200
 
@@ -884,12 +884,12 @@ FunctionEnd
 Function MarkEditorTagTimer
   IntOp $OptTagIndex $OptTagIndex + 1
   ${If} $OptTagIndex = 1
-    StrCpy $0 "极简专注写作 · 详细展开大纲"
+    StrCpy $0 "Écriture épurée ou plan détaillé"
   ${ElseIf} $OptTagIndex = 2
-    StrCpy $0 "公式、图表与 PDF 导出"
+    StrCpy $0 "Formules, diagrammes et export PDF"
   ${Else}
     StrCpy $OptTagIndex 0
-    StrCpy $0 "源码原样写回 · 大文件不卡"
+    StrCpy $0 "Source intacte · gros fichiers fluides"
   ${EndIf}
   SendMessage $hOptTag ${WM_SETTEXT} 0 "STR:$0"
 FunctionEnd
