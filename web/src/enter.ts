@@ -230,13 +230,16 @@ function inQuote(full: string, c: number, shift: boolean): [string, number] | nu
   // n'aurait pas de bloc, et le curseur tomberait dans le bloc suivant.
   let rest = at
   const here = full.slice(start + (own?.[0].length ?? 0), end)
-  if (full[at] === '\n' && here.trim() !== '' && !BLOCK_START.test(here)) {
+  // Une ligne en retrait (code indenté, point de liste) n'est pas déplacée : le retrait y compte.
+  if (full[at] === '\n' && here.trim() !== '' && !/^[ \t]/.test(here) && !BLOCK_START.test(here)) {
     const next = lineAt(full, at + 1)
     const line = full.slice(next.start, next.end)
     const lead = QUOTE.exec(line)?.[0] ?? ''
     const content = line.slice(lead.length)
-    if (content.trim() !== '' && !BLOCK_START.test(content)) rest = next.start + lead.length
+    if (content.trim() !== '' && !/^[ \t]/.test(content) && !BLOCK_START.test(content)) rest = next.start + lead.length
   }
   const mid = '\n' + bare + '\n' + prefix
-  return [full.slice(0, at) + mid + full.slice(rest).replace(/^[ \t]+/, ''), at + mid.length]
+  const after = full.slice(rest)
+  // En coupant dans la ligne, l'espace avant le reste disparaît ; en fin de ligne, rien n'est retiré.
+  return [full.slice(0, at) + mid + (rest === at ? after.replace(/^[ \t]+/, '') : after), at + mid.length]
 }

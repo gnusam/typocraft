@@ -65,6 +65,9 @@ assert.deepEqual(at(KIND.QUOTE, '> ```\n> code\n> ```', 12), { text: '> ```\n> c
 assert.deepEqual(at(KIND.QUOTE, '> a'), { text: '> a', caret: 3, tail: '\n>\n> ' })
 assert.deepEqual(at(KIND.QUOTE, '> a', undefined, false, '\n>\n> '), { text: '> a', caret: 3, tail: '\n\n' })
 assert.deepEqual(at(KIND.QUOTE, '> ab', 3), { text: '> a\n>\n> b', caret: 8, tail: '' })
+// Le retrait d'une ligne suivante (code indenté, point de liste) n'est jamais perdu.
+assert.ok(at(KIND.QUOTE, '>     code\n>     more', 10).text.endsWith('\n>     more'))
+assert.ok(at(KIND.QUOTE, '> - a\n>   b\n>   c', 11).text.endsWith('\n>   c'))
 // Fin d'une ligne suivie d'une ligne du même paragraphe (paresseuse ou avec `>`) : elle passe
 // dans le nouveau paragraphe, curseur devant elle (sinon le paragraphe vide n'a pas de bloc).
 assert.deepEqual(at(KIND.QUOTE, '> a\nlazy', 3), { text: '> a\n>\n> lazy', caret: 8, tail: '' })
