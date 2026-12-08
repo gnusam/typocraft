@@ -28,6 +28,12 @@ const TAIL = /^(?:\n[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\]
 const ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+|$)(\[[ xX]\][ \t]+)?/
 const QUOTE = /^[ \t]{0,3}(?:>[ \t]?)+/
 const FENCE = /^[ \t]*(`{3,}|~{3,}|-{3,})[ \t]*$/
+/** Devant le contenu d'une ligne : `>` de citation, puis retrait ou puce de liste. */
+const LEAD = /^([ \t]{0,3}(?:>[ \t]?)*)([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)/
+/** Ouverture d'un bloc de code clôturé (la suite peut porter la langue). */
+const OPEN = /^(`{3,}|~{3,})/
+/** Début de ligne qui ouvre un bloc (puce, titre, code, citation, filet, tableau) : pas une suite de paragraphe. */
+const BLOCK_START = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|\||(?:[-*_][ \t]*){3,}$)/
 
 /**
  * `text` : source du bloc (sans la marque en attente) ; `tail` : marque en attente ;
@@ -64,9 +70,9 @@ function nextFull(kind: EnterSort, full: string, c: number, shift: boolean): [st
     case 'table':
       return inTable(full, c)
     case 'list':
-      return inList(full, c, shift) ?? inParagraph(full, c, shift)
+      return inFence(full, c) ?? inList(full, c, shift) ?? inParagraph(full, c, shift)
     case 'quote':
-      return inQuote(full, c, shift) ?? inParagraph(full, c, shift)
+      return inFence(full, c) ?? inQuote(full, c, shift) ?? inParagraph(full, c, shift)
     case 'rule':
       return [full + '\n\n', full.length + 2]
     case 'heading':
@@ -102,7 +108,9 @@ function inParagraph(full: string, c: number, shift: boolean): [string, number] 
   while (right < full.length && full[right] === '\n') right++
   // Début de paragraphe : un paragraphe vide au-dessus n'a pas d'écriture Markdown.
   if (left === 0) return null
-  return [full.slice(0, left) + '\n\n' + full.slice(right), left + 2]
+  // Le second paragraphe commence au mot : un retrait en tête n'est pas du texte (quatre espaces
+  // en feraient même du code), et le curseur y tomberait hors du nouveau bloc.
+  return [full.slice(0, left) + '\n\n' + full.slice(right).replace(/^[ \t]+/, ''), left + 2]
 }
 
 function inCode(code: boolean, full: string, c: number): [string, number] {
@@ -116,6 +124,30 @@ function inCode(code: boolean, full: string, c: number): [string, number] {
   }
   const indent = /^[ \t]*/.exec(full.slice(start, c))![0]
   return insert(full, c, '\n' + indent)
+}
+
+/**
+ * Bloc de code clôturé imbriqué dans une liste ou une citation : Entrée y ajoute une ligne de
+ * code, avec le `>` et le retrait de la ligne (la puce devient des espaces), comme `inCode`.
+ * Ligne de clôture, curseur au bout : on n'est plus dans le code. `null` hors d'un tel bloc.
+ */
+function inFence(full: string, c: number): [string, number] | null {
+  const lines = full.split('\n')
+  const ln = full.slice(0, c).split('\n').length - 1
+  let open = ''
+  for (let i = 0; i <= ln; i++) {
+    const [lead, quote, item] = LEAD.exec(lines[i])!
+    const rest = lines[i].slice(lead.length)
+    const closes = open !== '' && rest.startsWith(open) && new RegExp(`^${open[0]}*[ \\t]*$`).test(rest)
+    if (i === ln) {
+      const { end } = lineAt(full, c)
+      const inside = open ? !(closes && c === end) : OPEN.test(rest)
+      return inside ? insert(full, c, '\n' + quote + ' '.repeat(item.length)) : null
+    }
+    if (closes) open = ''
+    else if (!open) open = OPEN.exec(rest)?.[1] ?? ''
+  }
+  return null
 }
 
 /** Cellules d'une ligne de tableau (barres échappées comprises dans la cellule). */
@@ -193,5 +225,18 @@ function inQuote(full: string, c: number, shift: boolean): [string, number] | nu
     return leave(full, cut)
   }
   const at = own ? Math.max(c, start + own[0].length) : c
-  return insert(full, at, '\n' + bare + '\n' + prefix)
+  // En fin de ligne, la ligne suivante du même paragraphe (paresseuse ou avec son `>`) passe dans
+  // le nouveau paragraphe, comme la suite d'une ligne coupée : sinon le paragraphe vide ouvert
+  // n'aurait pas de bloc, et le curseur tomberait dans le bloc suivant.
+  let rest = at
+  const here = full.slice(start + (own?.[0].length ?? 0), end)
+  if (full[at] === '\n' && here.trim() !== '' && !BLOCK_START.test(here)) {
+    const next = lineAt(full, at + 1)
+    const line = full.slice(next.start, next.end)
+    const lead = QUOTE.exec(line)?.[0] ?? ''
+    const content = line.slice(lead.length)
+    if (content.trim() !== '' && !BLOCK_START.test(content)) rest = next.start + lead.length
+  }
+  const mid = '\n' + bare + '\n' + prefix
+  return [full.slice(0, at) + mid + full.slice(rest).replace(/^[ \t]+/, ''), at + mid.length]
 }
