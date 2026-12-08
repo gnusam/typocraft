@@ -5,6 +5,8 @@
  * 这样它可以脱离应用单独测（纯 DOM 操作）。
  */
 
+import { t } from './i18n'
+
 /** 标签页的展示信息。 */
 export type TabInfo = {
   id: string
@@ -388,16 +390,16 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   head.className = 'settings-page-head'
   const headText = document.createElement('div')
   const title = document.createElement('h1')
-  title.textContent = 'Réglages'
+  title.textContent = t.setTitle
   const sub = document.createElement('p')
-  sub.textContent = 'Préférences de l’application ; la mise en page de lecture du document se règle à part'
+  sub.textContent = t.setSubtitle
   headText.appendChild(title)
   headText.appendChild(sub)
   const closeBtn = document.createElement('button')
   closeBtn.className = 'settings-page-close'
   closeBtn.type = 'button'
-  closeBtn.textContent = 'Terminé'
-  closeBtn.title = 'Enregistrer et fermer (Esc)'
+  closeBtn.textContent = t.setDone
+  closeBtn.title = t.setDoneTitle
   closeBtn.onclick = () => finish()
   head.appendChild(headText)
   head.appendChild(closeBtn)
@@ -406,7 +408,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   shell.className = 'settings-shell'
   const nav = document.createElement('aside')
   nav.className = 'settings-nav'
-  nav.setAttribute('aria-label', 'Sections des réglages')
+  nav.setAttribute('aria-label', t.setSections)
   const body = document.createElement('main')
   body.className = 'settings-content'
   shell.appendChild(nav)
@@ -418,15 +420,15 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const appPane = document.createElement('div')
 
   // ---- 应用设置 / 外观 ----
-  const gAppearance = group('Thème')
+  const gAppearance = group(t.setTheme)
   const cards = document.createElement('div')
   cards.className = 'theme-cards'
   let theme = 'light'
   const themeCards: { value: string; el: HTMLButtonElement }[] = []
   for (const [value, label] of [
-    ['light', 'Clair'],
-    ['dark', 'Sombre'],
-    ['auto', 'Système'],
+    ['light', t.setThemeLight],
+    ['dark', t.setThemeDark],
+    ['auto', t.setThemeSystem],
   ]) {
     const card = document.createElement('button')
     card.type = 'button'
@@ -452,11 +454,11 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   appPane.appendChild(gAppearance)
 
   // ---- 应用设置 / 工作区 ----
-  const gWorkspace = group('Disposition de la fenêtre')
+  const gWorkspace = group(t.setLayout)
   const modeSel = document.createElement('select')
   for (const [value, label] of [
-    ['minimal', 'Épuré'],
-    ['detailed', 'Détaillé'],
+    ['minimal', t.setMinimal],
+    ['detailed', t.setDetailed],
   ]) {
     const o = document.createElement('option')
     o.value = value
@@ -468,69 +470,90 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     h.onPrefsChange(prefs)
   }
   gWorkspace.appendChild(
-    rowEl('Mode de fenêtre', hintEl('Épuré : barre du haut seule ; détaillé : plan et barre d’état'), modeSel),
+    rowEl(t.setWindowMode, hintEl(t.setWindowModeHint), modeSel),
   )
   const outlineSwitch = switchEl(() => prefs.showOutline, (v) => {
     prefs.showOutline = v
     h.onPrefsChange(prefs)
   })
-  gWorkspace.appendChild(rowEl('Afficher le plan', hintEl('Plan à gauche en mode détaillé'), outlineSwitch))
+  gWorkspace.appendChild(rowEl(t.setShowOutline, hintEl(t.setShowOutlineHint), outlineSwitch))
   appPane.appendChild(gWorkspace)
 
+  // La langue ne change qu'au prochain démarrage : les panneaux posent leur texte à leur création.
+  const gLanguage = group(t.setLanguage)
+  const langSel = document.createElement('select')
+  for (const [value, label] of [
+    ['', t.setLangAuto],
+    ['fr', t.setLangFr],
+    ['en', t.setLangEn],
+    ['es', t.setLangEs],
+  ]) {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = label
+    langSel.appendChild(o)
+  }
+  gLanguage.appendChild(rowEl(t.setUiLanguage, null, langSel))
+  const langNote = document.createElement('p')
+  langNote.className = 'settings-note'
+  langNote.textContent = t.setLangNote
+  gLanguage.appendChild(langNote)
+  appPane.appendChild(gLanguage)
+
   // ---- 应用设置 / 编辑 ----
-  const gEditor = group('Comportement d’édition')
+  const gEditor = group(t.setEditing)
   const autosave = document.createElement('select')
   for (const secs of [0, 10, 30, 60]) {
     const o = document.createElement('option')
     o.value = String(secs)
-    o.textContent = secs === 0 ? 'Désactivé' : `${secs} s`
+    o.textContent = secs === 0 ? t.setAutosaveOff : `${secs} s`
     autosave.appendChild(o)
   }
-  gEditor.appendChild(rowEl('Enregistrement automatique', hintEl('Déclenché à l’arrêt de la saisie'), autosave))
+  gEditor.appendChild(rowEl(t.setAutosave, hintEl(t.setAutosaveHint), autosave))
   const spell = switchEl(() => prefs.spellcheck, (v) => {
     prefs.spellcheck = v
     h.onPrefsChange(prefs)
   })
-  gEditor.appendChild(rowEl('Correction orthographique', hintEl('Correcteur du navigateur dans la zone de saisie'), spell))
+  gEditor.appendChild(rowEl(t.setSpellcheck, hintEl(t.setSpellcheckHint), spell))
   appPane.appendChild(gEditor)
 
   // ---- 应用设置 / 版本历史 ----
-  const gHistory = group('Règles de conservation')
+  const gHistory = group(t.setRetention)
   const historyLimit = document.createElement('select')
   for (const n of [50, 100, 200, 500]) {
     const o = document.createElement('option')
     o.value = String(n)
-    o.textContent = `${n} versions`
+    o.textContent = t.setVersionCount(n)
     historyLimit.appendChild(o)
   }
   const historyDays = document.createElement('select')
   for (const [value, label] of [
-    ['0', 'Illimitée'],
-    ['30', '30 jours'],
-    ['90', '90 jours'],
-    ['365', '365 jours'],
+    ['0', t.setUnlimited],
+    ['30', t.setDays(30)],
+    ['90', t.setDays(90)],
+    ['365', t.setDays(365)],
   ]) {
     const o = document.createElement('option')
     o.value = value
     o.textContent = label
     historyDays.appendChild(o)
   }
-  gHistory.appendChild(rowEl('Versions par fichier', hintEl('Au-delà, les plus anciennes sont supprimées'), historyLimit))
-  gHistory.appendChild(rowEl('Durée de conservation', hintEl('Les versions plus anciennes sont purgées'), historyDays))
+  gHistory.appendChild(rowEl(t.setVersionsPerFile, hintEl(t.setVersionsPerFileHint), historyLimit))
+  gHistory.appendChild(rowEl(t.setKeepFor, hintEl(t.setKeepForHint), historyDays))
   appPane.appendChild(gHistory)
 
   // ---- 应用设置 / 图片与文件 ----
-  const gFiles = group('Images et pièces jointes')
+  const gFiles = group(t.setAttachments)
   const imgFolder = document.createElement('input')
   imgFolder.type = 'text'
   imgFolder.placeholder = './assets'
   imgFolder.className = 'settings-input'
-  gFiles.appendChild(rowEl('Dossier des images', hintEl('Relatif au dossier du document, vide = par défaut'), imgFolder))
+  gFiles.appendChild(rowEl(t.setImageFolder, hintEl(t.setImageFolderHint), imgFolder))
   const autoUpload = switchEl(() => prefs.autoUpload, (v) => {
     prefs.autoUpload = v
     h.onPrefsChange(prefs)
   })
-  gFiles.appendChild(rowEl('Envoyer les images collées', hintEl('Actif une fois S3 configuré'), autoUpload))
+  gFiles.appendChild(rowEl(t.setAutoUpload, hintEl(t.setAutoUploadHint), autoUpload))
   appPane.appendChild(gFiles)
 
   // ---- 应用设置 / S3 上传 ----
@@ -540,17 +563,17 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   s3Head.className = 'settings-s3-head'
   const s3Label = document.createElement('p')
   s3Label.className = 'settings-group-label'
-  s3Label.textContent = 'Envoi d’images vers S3'
+  s3Label.textContent = t.setS3Upload
   const s3Badge = document.createElement('span')
   s3Badge.className = 'settings-badge'
   s3Head.appendChild(s3Label)
   s3Head.appendChild(s3Badge)
   gS3.appendChild(s3Head)
 
-  const s3Endpoint = s3Field('URL du service de pré-signature', 'https://api.example.com/presign')
+  const s3Endpoint = s3Field(t.setS3Endpoint, 'https://api.example.com/presign')
   const s3Bucket = s3Field('Bucket', 'my-bucket')
-  const s3Region = s3Field('Région', 'ap-northeast-1')
-  const s3Public = s3Field('Préfixe d’URL publique', 'https://cdn.example.com')
+  const s3Region = s3Field(t.setRegion, 'ap-northeast-1')
+  const s3Public = s3Field(t.s3PublicBase, 'https://cdn.example.com')
   gS3.appendChild(s3Endpoint.el)
   const s3Grid = document.createElement('div')
   s3Grid.className = 'settings-field-grid'
@@ -561,7 +584,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   const s3Note = document.createElement('p')
   s3Note.className = 'settings-note'
-  s3Note.textContent = 'Les clés restent sur le service de pré-signature, aucune clé AWS n’est stockée ici. Le test envoie seulement une demande de pré-signature, aucun fichier.'
+  s3Note.textContent = t.setS3Note
   gS3.appendChild(s3Note)
 
   const s3TestRow = document.createElement('div')
@@ -569,7 +592,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const s3Test = document.createElement('button')
   s3Test.type = 'button'
   s3Test.className = 'settings-test'
-  s3Test.textContent = 'Tester la connexion'
+  s3Test.textContent = t.setTest
   const s3Result = document.createElement('span')
   s3Result.className = 'settings-test-result'
   s3TestRow.appendChild(s3Test)
@@ -582,7 +605,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   syncDetails.className = 'settings-advanced settings-sync'
   const syncSummary = document.createElement('summary')
   const syncSummaryText = document.createElement('span')
-  syncSummaryText.textContent = 'Synchronisation de fichiers S3'
+  syncSummaryText.textContent = t.setSyncTitle
   const syncBadge = document.createElement('span')
   syncBadge.className = 'settings-badge'
   syncSummary.appendChild(syncSummaryText)
@@ -599,17 +622,17 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     syncEnabledOn = v
     paintSyncState()
   })
-  syncBody.appendChild(rowEl('Activer la synchronisation', hintEl('Manuelle ou automatique, sur le fichier courant'), syncEnable))
+  syncBody.appendChild(rowEl(t.setSyncEnable, hintEl(t.setSyncEnableHint), syncEnable))
   const syncAuto = switchEl(() => syncAutoOn, (v) => {
     syncAutoOn = v
   })
-  syncBody.appendChild(rowEl('Synchroniser après enregistrement', hintEl('Document courant seul ; un échec ne bloque pas l’enregistrement'), syncAuto))
+  syncBody.appendChild(rowEl(t.setSyncAuto, hintEl(t.setSyncAutoHint), syncAuto))
 
-  const syncRoot = syncField('Dossier racine local', 'ex. /Users/me/Notes')
+  const syncRoot = syncField(t.setSyncRoot, t.setSyncRootExample)
   const syncRootBtn = document.createElement('button')
   syncRootBtn.type = 'button'
   syncRootBtn.className = 'settings-inline-action'
-  syncRootBtn.textContent = 'Choisir un dossier…'
+  syncRootBtn.textContent = t.setPickFolder
   syncRootBtn.onclick = () => {
     void h.onPickSyncRoot().then((p) => {
       if (p) {
@@ -619,12 +642,12 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     })
   }
   syncRoot.el.appendChild(syncRootBtn)
-  const syncEndpoint = syncField('Endpoint de l’API S3', 'https://s3.example.com')
+  const syncEndpoint = syncField(t.setSyncEndpoint, 'https://s3.example.com')
   const syncBucket = syncField('Bucket', 'my-notes')
-  const syncRegion = syncField('Région', 'us-east-1')
-  const syncPrefix = syncField('Préfixe distant', 'notes/ (facultatif)')
+  const syncRegion = syncField(t.setRegion, 'us-east-1')
+  const syncPrefix = syncField(t.setSyncPrefix, t.setSyncPrefixExample)
   const syncAccess = syncField('Access Key ID', '')
-  const syncSecret = syncField('Secret Access Key', 'Vide si déjà dans le trousseau système', 'password')
+  const syncSecret = syncField('Secret Access Key', t.setSyncSecretExample, 'password')
   syncBody.appendChild(syncRoot.el)
   syncBody.appendChild(syncEndpoint.el)
   const syncGrid = document.createElement('div')
@@ -638,8 +661,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   const syncNote = document.createElement('p')
   syncNote.className = 'settings-note'
-  syncNote.textContent =
-    'Seul le fichier courant est synchronisé. L’endpoint est celui du service (ex. s3.us-east-1.amazonaws.com), pas le domaine du bucket ; chaque objet est rangé sous « préfixe + chemin du fichier relatif au dossier racine ». La clé secrète est gardée sur ce poste. Si le fichier local n’a pas changé, la version distante est récupérée ; si les deux ont changé, la version distante est enregistrée à part et le fichier local n’est pas écrasé.'
+  syncNote.textContent = t.setSyncNote
   syncBody.appendChild(syncNote)
 
   const syncTestRow = document.createElement('div')
@@ -647,7 +669,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const syncTest = document.createElement('button')
   syncTest.type = 'button'
   syncTest.className = 'settings-test'
-  syncTest.textContent = 'Tester la connexion'
+  syncTest.textContent = t.setTest
   const syncResult = document.createElement('span')
   syncResult.className = 'settings-test-result'
   syncTestRow.appendChild(syncTest)
@@ -657,7 +679,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
 
   // ---- 应用设置 / 导出 ----
-  const gExport = group('Export')
+  const gExport = group(t.setExport)
   const exportSel = document.createElement('select')
   for (const [value, label] of [
     ['html', 'HTML'],
@@ -673,34 +695,34 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     prefs.exportFormat = exportSel.value as SettingsPrefs['exportFormat']
     h.onPrefsChange(prefs)
   }
-  gExport.appendChild(rowEl('Format par défaut', hintEl('Export rapide du menu Plus'), exportSel))
+  gExport.appendChild(rowEl(t.setExportFormat, hintEl(t.setExportFormatHint), exportSel))
   const quick = document.createElement('span')
   quick.className = 'quick-export'
   for (const kind of ['html', 'pdf', 'png'] as const) {
     const b = document.createElement('button')
     b.type = 'button'
     b.textContent = kind.toUpperCase()
-    b.title = `Exporter en ${kind.toUpperCase()}`
+    b.title = t.setExportAs(kind.toUpperCase())
     b.onclick = () => h.onQuickExport(kind)
     quick.appendChild(b)
   }
-  gExport.appendChild(rowEl('Export rapide', hintEl('Choix direct de l’emplacement'), quick))
+  gExport.appendChild(rowEl(t.setQuickExport, hintEl(t.setQuickExportHint), quick))
   const exportBtn = document.createElement('button')
   exportBtn.type = 'button'
   exportBtn.className = 'settings-reset'
-  exportBtn.textContent = 'Ouvrir le panneau d’export…'
+  exportBtn.textContent = t.setOpenExport
   exportBtn.onclick = () => h.onOpenExport()
-  gExport.appendChild(rowEl('Exporter le document', null, exportBtn))
+  gExport.appendChild(rowEl(t.setExportDocument, null, exportBtn))
   appPane.appendChild(gExport)
 
   // ---- 分区导航 ----
   const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
-    { id: 'appearance', label: 'Apparence', hint: 'Thème, fenêtre, plan', items: [gAppearance, gWorkspace] },
-    { id: 'editor', label: 'Éditeur', hint: 'Enregistrement, orthographe', items: [gEditor] },
-    { id: 'files', label: 'Fichiers et images', hint: 'Pièces jointes, envoi S3', items: [gFiles, gS3] },
-    { id: 'sync', label: 'Synchronisation', hint: 'Fichiers S3, mode auto', items: [syncDetails] },
-    { id: 'history', label: 'Versions et corbeille', hint: 'Conservation, restauration', items: [gHistory] },
-    { id: 'export', label: 'Export', hint: 'Format, export rapide', items: [gExport] },
+    { id: 'appearance', label: t.setCatAppearance, hint: t.setCatAppearanceHint, items: [gAppearance, gWorkspace, gLanguage] },
+    { id: 'editor', label: t.setCatEditor, hint: t.setCatEditorHint, items: [gEditor] },
+    { id: 'files', label: t.setCatFiles, hint: t.setCatFilesHint, items: [gFiles, gS3] },
+    { id: 'sync', label: t.setCatSync, hint: t.setCatSyncHint, items: [syncDetails] },
+    { id: 'history', label: t.setCatHistory, hint: t.setCatHistoryHint, items: [gHistory] },
+    { id: 'export', label: t.setExport, hint: t.setCatExportHint, items: [gExport] },
   ]
   const categoriesEl: HTMLElement[] = []
   const navButtons: HTMLButtonElement[] = []
@@ -737,12 +759,12 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       const openTrash = document.createElement('button')
       openTrash.type = 'button'
       openTrash.className = 'settings-reset'
-      openTrash.textContent = 'Ouvrir la corbeille…'
+      openTrash.textContent = t.setOpenTrash
       openTrash.onclick = () => {
         el.hidden = true
         h.onOpenTrash()
       }
-      section.appendChild(rowEl('Corbeille de fichiers', hintEl('Restaurer ou supprimer définitivement'), openTrash))
+      section.appendChild(rowEl(t.setFileTrash, hintEl(t.setFileTrashHint), openTrash))
     }
     body.appendChild(section)
     categoriesEl.push(section)
@@ -766,16 +788,16 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   foot.className = 'settings-page-foot'
   const note = document.createElement('span')
   note.className = 'settings-page-note'
-  note.textContent = 'Réglages enregistrés sur ce poste'
+  note.textContent = t.setSaved
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
   const resetBtn = document.createElement('button')
   resetBtn.type = 'button'
   resetBtn.className = 'settings-reset'
-  resetBtn.textContent = 'Réinitialiser les réglages'
+  resetBtn.textContent = t.setReset
   resetBtn.id = 'settings-reset'
   resetBtn.onclick = () => {
-    if (window.confirm('Rétablir les réglages par défaut ? La mise en page de lecture n’est pas réinitialisée.')) {
+    if (window.confirm(t.setResetConfirm)) {
       resetApp()
       markDirty()
     }
@@ -783,7 +805,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
   saveBtn.className = 'settings-save'
-  saveBtn.textContent = 'Terminé'
+  saveBtn.textContent = t.setDone
   saveBtn.onclick = () => finish()
   actions.appendChild(resetBtn)
   actions.appendChild(saveBtn)
@@ -797,7 +819,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   let settingsDirty = false
 
   function updateDirty(): void {
-    note.textContent = settingsDirty ? 'Modifications non enregistrées · Terminé ou Esc' : 'Réglages enregistrés sur ce poste'
+    note.textContent = settingsDirty ? t.setUnsaved : t.setSaved
     note.classList.toggle('has-unsaved', settingsDirty)
     saveBtn.classList.toggle('has-unsaved', settingsDirty)
   }
@@ -858,7 +880,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     label.appendChild(input)
     wrap.appendChild(label)
     input.addEventListener('input', () => {
-      s3Result.textContent = 'Non testé'
+      s3Result.textContent = t.setUntested
       s3Result.className = 'settings-test-result'
       paintS3State()
     })
@@ -930,7 +952,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   function paintS3State(): void {
     const cfg = readS3()
     const configured = !!cfg.endpoint && !!cfg.bucket && !!cfg.region
-    s3Badge.textContent = configured ? 'Configuré' : 'Non configuré'
+    s3Badge.textContent = configured ? t.setConfigured : t.setNotConfigured
     s3Badge.classList.toggle('on', configured)
     s3Test.disabled = !configured
     autoUpload.disabled = !configured
@@ -958,7 +980,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     const testable =
       !!cfg.endpoint && !!cfg.bucket && !!cfg.region && !!cfg.access_key && (!!cfg.secret_key || cfg.has_secret)
     const configured = testable && !!cfg.root
-    syncBadge.textContent = cfg.enabled ? (configured ? 'Activée' : 'Incomplète') : 'Désactivée'
+    syncBadge.textContent = cfg.enabled ? (configured ? t.setSyncOn : t.setSyncIncomplete) : t.setSyncOff
     syncBadge.classList.toggle('on', cfg.enabled && configured)
     paintSwitch(syncEnable, syncEnabledOn)
     paintSwitch(syncAuto, syncAutoOn)
@@ -968,8 +990,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   syncTest.onclick = () => {
     syncTest.disabled = true
-    syncTest.textContent = 'Test en cours…'
-    syncResult.textContent = 'Test en cours…'
+    syncTest.textContent = t.setTesting
+    syncResult.textContent = t.setTesting
     syncResult.className = 'settings-test-result'
     h.onTestSync(readSync())
       .then((msg) => {
@@ -983,7 +1005,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       })
       .finally(() => {
         syncTest.disabled = false
-        syncTest.textContent = 'Tester la connexion'
+        syncTest.textContent = t.setTest
         paintSyncState()
       })
   }
@@ -1017,6 +1039,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     syncAccess.input.value = ''
     syncSecret.input.value = ''
     syncResult.textContent = ''
+    langSel.value = ''
     paintTheme()
     paintPrefs()
     paintS3State()
@@ -1026,7 +1049,6 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   }
 
   let notesRoot = ''
-  let language = ''
 
   function collect(): Settings {
     return {
@@ -1040,15 +1062,15 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       sync: readSync(),
       recent: [],
       notes_root: notesRoot,
-      language,
+      language: langSel.value,
     }
   }
 
   s3Test.onclick = () => {
     const seq = ++s3TestSeq
     s3Test.disabled = true
-    s3Test.textContent = 'Test en cours…'
-    s3Result.textContent = 'Test en cours…'
+    s3Test.textContent = t.setTesting
+    s3Result.textContent = t.setTesting
     s3Result.className = 'settings-test-result'
     h.onTestS3(readS3())
       .then((msg) => {
@@ -1065,7 +1087,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       .finally(() => {
         if (seq !== s3TestSeq) return
         s3Test.disabled = false
-        s3Test.textContent = 'Tester la connexion'
+        s3Test.textContent = t.setTest
       })
   }
 
@@ -1090,7 +1112,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       s3Bucket.input.value = s.s3?.bucket ?? ''
       s3Region.input.value = s.s3?.region ?? ''
       s3Public.input.value = s.s3?.public_base ?? ''
-      s3Result.textContent = 'Non testé'
+      s3Result.textContent = t.setUntested
       s3Result.className = 'settings-test-result'
       syncEnabledOn = !!s.sync?.enabled
       syncAutoOn = !!s.sync?.auto
@@ -1102,11 +1124,11 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       syncPrefix.input.value = s.sync?.prefix ?? ''
       syncAccess.input.value = s.sync?.access_key ?? ''
       syncSecret.input.value = s.sync?.secret_key ?? ''
-      syncResult.textContent = 'Non testé'
+      syncResult.textContent = t.setUntested
       syncResult.className = 'settings-test-result'
       syncDetails.open = !!s.sync?.enabled || !!s.sync?.endpoint
       notesRoot = s.notes_root ?? ''
-      language = s.language ?? ''
+      langSel.value = s.language ?? ''
       paintTheme()
       paintPrefs()
       paintS3State()

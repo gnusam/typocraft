@@ -10,7 +10,7 @@ import { es } from '../src/i18n/es.ts'
 import { fr } from '../src/i18n/fr.ts'
 
 /** Clés dont le texte est le même qu'en français (S3, Markdown...). */
-const IDENTIQUES = ['commonOk', 'libTags']
+const IDENTIQUES = ['commonOk', 'setLangFr', 'setLangEn', 'setLangEs', 'setVersionCount', 'setExport', 'libTags']
 
 /** Arguments témoins : distincts, et sans séparateur de milliers. */
 const temoins = (f) => Array.from({ length: f.length }, (_, i) => 41 + 2 * i)
