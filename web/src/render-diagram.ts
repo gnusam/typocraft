@@ -13,6 +13,55 @@ const DONE = 'data-md-enhanced'
 /** 图表序号：mermaid 的 id 必须唯一且合法（只允许字母数字和短横）。 */
 let seq = 0
 
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/**
+ * Échelle du texte SVG, mesurée : WebKitGTK divise la `font-size` calculée (donc les `em`) par
+ * Xft.dpi / 96 x zoom de la webview, sans réduire les glyphes. 1 ailleurs.
+ */
+function svgTextScale(): number {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.innerHTML = '<text font-size="100"><tspan x="0">x</tspan><tspan x="0" dy="1em">x</tspan></text>'
+  document.body.appendChild(svg)
+  const [a, b] = svg.querySelectorAll('tspan')
+  const scale = 100 / (b.getStartPositionOfChar(0).y - a.getStartPositionOfChar(0).y)
+  svg.remove()
+  return Number.isFinite(scale) && scale > 0 ? scale : 1
+}
+
+let emScale = 1
+let tspanPatched = false
+
+/**
+ * Réécrit en unités SVG les `dy` en `em` des `tspan` (trop courts : lignes d'un timeline superposées),
+ * dès leur écriture car mermaid mesure ses boîtes pendant `render`. En unités, y compris à l'échelle 1,
+ * un schéma déjà affiché reste juste quand le zoom change.
+ */
+function fixTspanEm(): void {
+  emScale = svgTextScale()
+  if (tspanPatched) return
+  tspanPatched = true
+  SVGTSpanElement.prototype.setAttribute = function (name: string, value: string) {
+    const em = name === 'dy' && /^(-?[\d.]+)em$/.exec(String(value))
+    if (em) {
+      const size = parseFloat(getComputedStyle(this).fontSize)
+      const n = Number(em[1]) * emScale
+      value = size ? String(n * size) : `${n}em`
+    }
+    Element.prototype.setAttribute.call(this, name, value)
+  }
+}
+
+/** Export PNG : html2canvas fige la `font-size` réduite dans un SVG redessiné à l'échelle 1. */
+export function restoreSvgTextSize(root: Element): void {
+  const scale = svgTextScale()
+  for (const el of root.querySelectorAll<SVGElement>('svg, svg *')) {
+    if (el.namespaceURI !== SVG_NS) continue
+    const px = parseFloat(el.style.fontSize)
+    if (px) el.style.fontSize = `${px * scale}px`
+  }
+}
+
 /** 懒加载 + 初始化（整个进程只做一次）。 */
 let mermaidPromise: Promise<Mermaid> | null = null
 function loadMermaid(): Promise<Mermaid> {
@@ -73,6 +122,7 @@ export async function renderDiagrams(root: HTMLElement): Promise<void> {
     const old = code.parentElement?.tagName === 'PRE' ? code.parentElement : code
     const id = `md-mermaid-${++seq}`
     try {
+      fixTspanEm() // à chaque rendu : l'échelle suit le zoom
       const { svg, bindFunctions } = await mermaid.render(id, src)
       const box = document.createElement('div')
       box.className = 'md-mermaid'
@@ -183,6 +233,30 @@ export async function runDiagramSelfTest(): Promise<string> {
       'document 里没有 id 以 dmd-mermaid- 开头的临时 div',
       `残留=${left}`,
       left === 0,
+    )
+  }
+
+  // 6. timeline : les lignes d'une boîte ne se chevauchent pas
+  {
+    const root = document.createElement('div')
+    root.innerHTML =
+      '<pre><code class="language-mermaid">timeline\n  2030 : Premiers semis sous abri et ateliers ouverts aux voisins\n</code></pre>'
+    document.body.appendChild(root)
+    await renderDiagrams(root)
+    // rapporté à la hauteur d'un glyphe : la font-size calculée est faussée sous WebKitGTK
+    const gaps = [...root.querySelectorAll('text')].flatMap((text) => {
+      const spans = [...text.querySelectorAll('tspan')].filter((t) => t.textContent)
+      return spans.slice(1).map((t, i) => {
+        const dy = t.getStartPositionOfChar(0).y - spans[i].getStartPositionOfChar(0).y
+        return dy / t.getExtentOfChar(0).height
+      })
+    })
+    root.remove()
+    check(
+      'timeline : écart entre les lignes',
+      'au moins 0,9 hauteur de glyphe',
+      gaps.map((g) => g.toFixed(2)).join(' ') || 'aucune ligne',
+      gaps.length > 0 && gaps.every((g) => g >= 0.9),
     )
   }
 

@@ -8,6 +8,7 @@
  */
 
 import html2canvas from 'html2canvas'
+import { restoreSvgTextSize } from './render-diagram'
 
 /**
  * 在隐藏 iframe 里打印一段 HTML。
@@ -73,6 +74,7 @@ export async function elementToPng(el: HTMLElement): Promise<Uint8Array> {
     backgroundColor: getComputedStyle(document.body).backgroundColor || '#ffffff',
     scale: 2,
     logging: false,
+    onclone: (_doc, clone) => restoreSvgTextSize(clone),
   })
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('Échec de la conversion du canvas en PNG')
