@@ -322,6 +322,8 @@ export type Settings = {
   recent: string[]
   /** 笔记库目录。空 = 还没选。 */
   notes_root: string
+  /** Langue de l'interface : 'fr', 'en', 'es', ou '' pour suivre le système. */
+  language?: string
 }
 
 /** 窗口模式：极简只留顶栏与多标签；详细展开上下文栏、大纲、设置停靠与状态栏。 */
@@ -1024,6 +1026,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   }
 
   let notesRoot = ''
+  let language = ''
 
   function collect(): Settings {
     return {
@@ -1037,6 +1040,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       sync: readSync(),
       recent: [],
       notes_root: notesRoot,
+      language,
     }
   }
 
@@ -1102,6 +1106,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       syncResult.className = 'settings-test-result'
       syncDetails.open = !!s.sync?.enabled || !!s.sync?.endpoint
       notesRoot = s.notes_root ?? ''
+      language = s.language ?? ''
       paintTheme()
       paintPrefs()
       paintS3State()

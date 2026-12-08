@@ -32,6 +32,8 @@ services:
   test:
     <<: *dev
     profiles: [test]
+    environment:
+      TYPOCRAFT_LANG: fr
     command: >-
       sh -c "npm ci --ignore-scripts && npm run build && npm test
       && cargo test --locked --manifest-path src-tauri/Cargo.toml --lib"
@@ -49,6 +51,8 @@ services:
   e2e:
     <<: *dev
     profiles: [e2e]
+    environment:
+      TYPOCRAFT_LANG: fr
     command: sh -c "npm ci --ignore-scripts && npx tauri build --debug --no-bundle -- --locked && web/e2e/run.sh"
 
 volumes:

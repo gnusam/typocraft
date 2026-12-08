@@ -2,6 +2,7 @@ pub mod atomic;
 pub mod export;
 pub mod history;
 pub mod files;
+pub mod i18n;
 #[cfg(unix)]
 pub mod launch;
 pub mod media;

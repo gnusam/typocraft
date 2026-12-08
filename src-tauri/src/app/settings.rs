@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use super::atomic::atomic_write;
+use super::i18n::Lang;
 use super::secrets;
 
 use serde::Serialize;
@@ -46,6 +47,9 @@ pub struct Settings {
     /// 笔记库目录。空 = 还没选。标签和星标不写进这个目录里的文件。
     #[serde(default)]
     pub notes_root: String,
+    /// Langue de l'interface : "fr", "en", "es", ou "" pour suivre le système.
+    #[serde(default)]
+    pub language: String,
 }
 
 /// Default 手写而不是 derive：主题的合法值只有 light/dark/auto，
@@ -63,6 +67,7 @@ impl Default for Settings {
             history_days: 90,
             recent: Vec::new(),
             notes_root: String::new(),
+            language: String::new(),
         }
     }
 }
@@ -201,6 +206,17 @@ pub(crate) fn load_settings_from(path: &Path) -> Settings {
     s
 }
 
+/// Réglage `language` seul, pour la résolution de la langue. Sans passer par
+/// `load_settings` : un message traduit pendant cette lecture (JSON illisible)
+/// rappellerait `lang()` en cours d'initialisation.
+pub(crate) fn stored_language() -> String {
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|text| InvokeResponseBody::Json(text).deserialize::<Settings>().ok())
+        .map(|s| s.language)
+        .unwrap_or_default()
+}
+
 /// 写设置（原子写：先写临时文件再改名，避免写一半断电损坏文件）。
 pub fn save_settings(s: &Settings) -> Result<(), String> {
     let mut clean = s.clone();
@@ -270,6 +286,9 @@ impl Settings {
             self.history_days = 3650;
         }
         self.recent.truncate(20);
+        if Lang::from_code(&self.language).is_none() {
+            self.language.clear();
+        }
     }
 }
 
@@ -401,6 +420,24 @@ mod tests {
     #[test]
     fn 设置文件路径以settings_json结尾() {
         assert!(settings_path().ends_with("settings.json"));
+    }
+
+    #[test]
+    fn langue_absente_ou_inconnue_vaut_automatique() {
+        let p = tmp_settings_path("language");
+        for json in [r#"{"theme":"dark"}"#, r#"{"language":"de"}"#, r#"{"language":"FR"}"#] {
+            std::fs::write(&p, json).unwrap();
+            let s = load_settings_from(&p);
+            assert_eq!(s.language, "", "{json}");
+            save_settings_to(&p, &s).unwrap();
+            assert!(std::fs::read_to_string(&p).unwrap().contains(r#""language":"""#));
+        }
+        for code in ["fr", "en", "es"] {
+            std::fs::write(&p, format!(r#"{{"language":"{code}"}}"#)).unwrap();
+            assert_eq!(load_settings_from(&p).language, code);
+        }
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
     #[test]
