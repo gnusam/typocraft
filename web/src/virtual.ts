@@ -267,6 +267,13 @@ export class Virtualizer {
       this.calibrate()
       this.schedule()
     })
+    // En pleine largeur, la colonne suit aussi les panneaux latéraux, sans resize de la fenêtre.
+    let width = content.clientWidth
+    new ResizeObserver(() => {
+      if (content.clientWidth === width) return
+      width = content.clientWidth
+      this.relayout()
+    }).observe(content)
   }
 
   /** 用真实 DOM 量出正文列里一行能放多少个字符（canvas 对 -apple-system 家族会算偏）。 */

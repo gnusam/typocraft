@@ -11,7 +11,9 @@
   --md-code-size: 13.5px;
   --md-code-line-h: calc(var(--md-code-size) * 1.72);
   --md-gap: 18px;
-  --md-col-w: 744px;
+  /* Pleine largeur : 16 à 64px de marge de chaque côté (padding des blocs compris). */
+  --md-col-full: calc(100% - clamp(32px, 8%, 128px));
+  --md-col-w: var(--md-col-full);
   /* Open Sans embarquée (OFL) : sans elle, WebKitGTK ignore -apple-system et "Segoe UI" et tombe sur FreeSans. */
   --md-font: "Open Sans Variable", -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;

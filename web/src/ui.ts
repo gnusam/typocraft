@@ -990,7 +990,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     theme = 'light'
     prefs = {
       mode: 'detailed',
-      colWidth: 744,
+      colWidth: 0,
       spellcheck: false,
       autoUpload: true,
       showOutline: true,
@@ -1204,10 +1204,10 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const widthText = document.createElement('span')
   widthText.textContent = 'Largeur de colonne'
   const widthSel = document.createElement('select')
-  for (const w of [680, 744, 820]) {
+  for (const w of [0, 680, 744, 820]) {
     const o = document.createElement('option')
     o.value = String(w)
-    o.textContent = `${w}px`
+    o.textContent = w ? `${w}px` : 'Pleine largeur'
     widthSel.appendChild(o)
   }
   widthSel.onchange = () => {
@@ -1270,7 +1270,8 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
     previewText.style.fontSize = `${reading.fontSize}px`
     const scale = reading.colWidth === 680 ? 82 : reading.colWidth === 744 ? 90 : 100
     previewText.style.width = `${scale}%`
-    previewMeta.textContent = `${reading.fontSize}px · colonne ${reading.colWidth}px`
+    const width = reading.colWidth ? `colonne ${reading.colWidth}px` : 'pleine largeur'
+    previewMeta.textContent = `${reading.fontSize}px · ${width}`
   }
 
   return {

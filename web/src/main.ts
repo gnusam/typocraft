@@ -321,7 +321,8 @@ function loadPrefs(): SettingsPrefs {
   const col = Number(read(PREF.col))
   return {
     mode: mode === 'minimal' || mode === 'detailed' ? mode : 'detailed',
-    colWidth: col === 680 || col === 744 || col === 820 ? col : 744,
+    // 0 = pleine largeur. Un 744 enregistré ici n'a jamais été un choix : aucun réglage ne l'écrit.
+    colWidth: col === 680 || col === 820 ? col : 0,
     spellcheck: read(PREF.spell) === '1',
     autoUpload: read(PREF.upload) !== '0',
     showOutline: read(PREF.outline) !== '0',
@@ -349,11 +350,17 @@ function savePrefs(): void {
 let prefs: SettingsPrefs = loadPrefs()
 // 先落模式再做别的：避免启动瞬间闪一下“详细模式的大纲”。
 document.documentElement.dataset.mode = prefs.mode
-document.documentElement.style.setProperty('--md-col-w', `${prefs.colWidth}px`)
+document.documentElement.style.setProperty('--md-col-w', colWidthCss(prefs.colWidth))
+
+function colWidthCss(w: number): string {
+  return w ? `${w}px` : 'var(--md-col-full)'
+}
 
 // --- 当前文档的阅读排版 --------------------------------------------------
 // 阅读字号/版心不是全局设置：按文件路径记住，切换标签时各自恢复。
-const READING_KEY = 'md-reading-views'
+const READING_KEY = 'md-reading-views-2'
+// Avant la pleine largeur, 744 s'enregistrait avec la seule taille de police : il y vaut « par défaut ».
+const READING_KEY_V1 = 'md-reading-views'
 const READING_DOCK_KEY = 'md-reading-dock'
 const READING_DOCK_WIDTH_KEY = 'md-reading-dock-width'
 const READING_DOCK_MIN = 900
@@ -361,15 +368,16 @@ let readingViews: Record<string, ReadingView> = loadReadingViews()
 
 function loadReadingViews(): Record<string, ReadingView> {
   try {
-    const raw = localStorage.getItem(READING_KEY)
+    const current = localStorage.getItem(READING_KEY)
+    const raw = current ?? localStorage.getItem(READING_KEY_V1)
     if (!raw) return {}
     const parsed = JSON.parse(raw) as Record<string, Partial<ReadingView>>
     const out: Record<string, ReadingView> = {}
     for (const [path, r] of Object.entries(parsed)) {
       if (!path || !r) continue
       const fontSize = Number(r.fontSize)
-      const colWidth = Number(r.colWidth)
-      if (fontSize >= 10 && fontSize <= 48 && colWidth >= 400 && colWidth <= 1200) {
+      const colWidth = current === null && Number(r.colWidth) === 744 ? 0 : Number(r.colWidth)
+      if (fontSize >= 10 && fontSize <= 48 && (colWidth === 0 || (colWidth >= 400 && colWidth <= 1200))) {
         out[path] = { fontSize, colWidth }
       }
     }
@@ -390,7 +398,7 @@ function saveReadingViews(): void {
 function readingDefaults(): ReadingView {
   return {
     fontSize: 16.5,
-    colWidth: 744,
+    colWidth: 0,
   }
 }
 
@@ -406,7 +414,7 @@ function rememberReading(path: string, r: ReadingView): void {
 
 function applyReading(r: ReadingView): void {
   document.documentElement.style.setProperty('--md-font-size', `${r.fontSize}px`)
-  document.documentElement.style.setProperty('--md-col-w', `${r.colWidth}px`)
+  document.documentElement.style.setProperty('--md-col-w', colWidthCss(r.colWidth))
   lastColWidth = r.colWidth
   relayoutSoon()
 }
