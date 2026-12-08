@@ -12,7 +12,6 @@ import { readFileSync, readdirSync } from 'node:fs'
 const EN_ATTENTE = [
   'web/index.html',
   'web/src/main.ts',
-  'web/src/ui.ts',
   'src-tauri/src/doc/edit_fuzz.rs',
   'src-tauri/src/lib.rs',
 ]

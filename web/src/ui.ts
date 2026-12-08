@@ -5,7 +5,7 @@
  * 这样它可以脱离应用单独测（纯 DOM 操作）。
  */
 
-import { t } from './i18n'
+import { locale, t } from './i18n'
 
 /** 标签页的展示信息。 */
 export type TabInfo = {
@@ -27,34 +27,28 @@ export function renderTabs(
   onNew: () => void,
 ): void {
   host.textContent = ''
-  for (const t of tabs) {
+  for (const tab of tabs) {
     const el = document.createElement('div')
-    el.className = 'tab' + (t.id === curId ? ' cur' : '') + (t.conflict ? ' conflict' : '')
-    el.dataset.tab = t.id
-    el.title =
-      t.title +
-      (t.conflict
-        ? ' · modifié par un autre programme, en conflit avec vos modifications'
-        : t.dirty
-          ? ' · modifications non enregistrées'
-          : '')
+    el.className = 'tab' + (tab.id === curId ? ' cur' : '') + (tab.conflict ? ' conflict' : '')
+    el.dataset.tab = tab.id
+    el.title = tab.conflict ? t.tabsConflict(tab.title) : tab.dirty ? t.tabsDirty(tab.title) : tab.title
     const name = document.createElement('span')
     name.className = 'tab-name'
-    name.textContent = t.title
+    name.textContent = tab.title
     const x = document.createElement('span')
     x.className = 'tab-x'
     x.textContent = '×'
-    x.title = 'Fermer'
+    x.title = t.commonClose
     x.onclick = (e) => {
       e.stopPropagation()
-      onClose(t.id)
+      onClose(tab.id)
     }
-    el.onclick = () => onSelect(t.id)
+    el.onclick = () => onSelect(tab.id)
     el.appendChild(name)
-    if (t.dirty) {
+    if (tab.dirty) {
       const dot = document.createElement('span')
       dot.className = 'tab-dot'
-      dot.title = 'Modifications non enregistrées'
+      dot.title = t.tabsDirtyDot
       el.appendChild(dot)
     }
     el.appendChild(x)
@@ -64,7 +58,7 @@ export function renderTabs(
   const add = document.createElement('div')
   add.className = 'tab-add'
   add.textContent = '+'
-  add.title = 'Nouveau document'
+  add.title = t.tabsNew
   add.onclick = () => onNew()
   host.appendChild(add)
 }
@@ -96,7 +90,7 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   bar.className = 'panel-bar'
   const input = document.createElement('input')
   input.type = 'text'
-  input.placeholder = 'Rechercher dans le document…'
+  input.placeholder = t.searchPlaceholder
   input.className = 'panel-input'
   const count = document.createElement('span')
   count.className = 'panel-count'
@@ -113,14 +107,14 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   repBar.className = 'panel-bar'
   const replaceInput = document.createElement('input')
   replaceInput.type = 'text'
-  replaceInput.placeholder = 'Remplacer par… (vide = supprimer)'
+  replaceInput.placeholder = t.searchReplacePlaceholder
   replaceInput.className = 'panel-input'
   const repBtn = document.createElement('button')
-  repBtn.textContent = 'Remplacer'
+  repBtn.textContent = t.searchReplace
   repBtn.className = 'panel-btn'
   repBtn.onclick = () => h.onReplace()
   const repAllBtn = document.createElement('button')
-  repAllBtn.textContent = 'Tout remplacer'
+  repAllBtn.textContent = t.searchReplaceAll
   repAllBtn.className = 'panel-btn'
   repAllBtn.onclick = () => h.onReplaceAll()
   repBar.appendChild(replaceInput)
@@ -131,11 +125,11 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   const navBar = document.createElement('div')
   navBar.className = 'panel-bar'
   const prevBtn = document.createElement('button')
-  prevBtn.textContent = '↑ Précédent'
+  prevBtn.textContent = t.searchPrev
   prevBtn.className = 'panel-btn'
   prevBtn.onclick = () => h.onPrev()
   const nextBtn = document.createElement('button')
-  nextBtn.textContent = '↓ Suivant'
+  nextBtn.textContent = t.searchNext
   nextBtn.className = 'panel-btn'
   nextBtn.onclick = () => h.onNext()
   navBar.appendChild(prevBtn)
@@ -202,13 +196,13 @@ export function createSearchPanel(h: SearchPanelHandlers) {
       for (const it of items) {
         const row = document.createElement('div')
         row.className = 'panel-row'
-        const t = document.createElement('span')
-        t.className = 'panel-row-title'
-        t.textContent = it.title
+        const title = document.createElement('span')
+        title.className = 'panel-row-title'
+        title.textContent = it.title
         const d = document.createElement('span')
         d.className = 'panel-row-detail'
         d.textContent = it.detail
-        row.appendChild(t)
+        row.appendChild(title)
         row.appendChild(d)
         row.onclick = it.onPick
         list.appendChild(row)
@@ -236,7 +230,7 @@ export function createOutlinePanel(onPick: (block: number) => void) {
   const title = document.createElement('div')
   title.className = 'panel-title'
   const label = document.createElement('span')
-  label.textContent = 'Plan'
+  label.textContent = t.outlineTitle
   const count = document.createElement('span')
   count.className = 'outline-count'
   count.textContent = ''
@@ -272,11 +266,11 @@ export function createOutlinePanel(onPick: (block: number) => void) {
     setItems(items: { level: number; text: string; block: number }[]): void {
       list.textContent = ''
       rows.length = 0
-      count.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''}` : ''
+      count.textContent = items.length ? t.outlineCount(items.length) : ''
       if (items.length === 0) {
         const empty = document.createElement('div')
         empty.className = 'panel-empty'
-        empty.textContent = 'Aucun titre dans ce document'
+        empty.textContent = t.outlineEmpty
         list.appendChild(empty)
         return
       }
@@ -1161,7 +1155,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   el.id = 'reading-popover'
   el.hidden = true
   el.setAttribute('role', 'dialog')
-  el.setAttribute('aria-label', 'Réglages de lecture')
+  el.setAttribute('aria-label', t.readTitle)
 
   const box = document.createElement('div')
   box.className = 'reading-popover-box'
@@ -1170,7 +1164,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const headText = document.createElement('div')
   const kicker = document.createElement('span')
   kicker.className = 'reading-kicker'
-  kicker.textContent = 'Document courant'
+  kicker.textContent = t.readCurrentDoc
   const name = document.createElement('strong')
   name.className = 'reading-doc-name'
   headText.appendChild(kicker)
@@ -1186,7 +1180,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   close.type = 'button'
   close.className = 'settings-page-close'
   close.textContent = '×'
-  close.title = 'Fermer les réglages de lecture'
+  close.title = t.readClose
   close.onclick = () => h.onClose()
   const headActions = document.createElement('span')
   headActions.className = 'reading-head-actions'
@@ -1201,15 +1195,15 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   g.className = 'reading-group'
   const fontLabel = document.createElement('div')
   fontLabel.className = 'reading-group-label'
-  fontLabel.textContent = 'Taille du texte'
+  fontLabel.textContent = t.readFontSize
   const fontSeg = document.createElement('div')
   fontSeg.className = 'reading-font-seg'
   const buttons: { value: number; el: HTMLButtonElement }[] = []
   for (const [value, label] of [
-    [15, 'Petit'],
-    [16.5, 'Normal'],
-    [18, 'Grand'],
-    [20, 'Très grand'],
+    [15, t.readSmall],
+    [16.5, t.readNormal],
+    [18, t.readLarge],
+    [20, t.readExtraLarge],
   ] as const) {
     const b = document.createElement('button')
     b.type = 'button'
@@ -1229,12 +1223,12 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const widthRow = document.createElement('label')
   widthRow.className = 'reading-row'
   const widthText = document.createElement('span')
-  widthText.textContent = 'Largeur de colonne'
+  widthText.textContent = t.readColumnWidth
   const widthSel = document.createElement('select')
   for (const w of [0, 680, 744, 820]) {
     const o = document.createElement('option')
     o.value = String(w)
-    o.textContent = w ? `${w}px` : 'Pleine largeur'
+    o.textContent = w ? `${w}px` : t.readFullWidth
     widthSel.appendChild(o)
   }
   widthSel.onchange = () => {
@@ -1250,10 +1244,10 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   preview.className = 'reading-preview'
   const previewLabel = document.createElement('span')
   previewLabel.className = 'reading-preview-label'
-  previewLabel.textContent = 'Aperçu'
+  previewLabel.textContent = t.commonPreview
   const previewText = document.createElement('p')
   previewText.className = 'reading-preview-text'
-  previewText.textContent = 'Exemple de texte : une ligne, puis une autre, pour juger du rythme de lecture avec cette taille et cette largeur.'
+  previewText.textContent = t.readSample
   const previewMeta = document.createElement('span')
   previewMeta.className = 'reading-preview-meta'
   preview.appendChild(previewLabel)
@@ -1264,11 +1258,11 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const foot = document.createElement('div')
   foot.className = 'reading-popover-foot'
   const note = document.createElement('span')
-  note.textContent = 'Propre à ce document ; chaque fichier garde ses réglages'
+  note.textContent = t.readNote
   const reset = document.createElement('button')
   reset.type = 'button'
   reset.className = 'settings-reset'
-  reset.textContent = 'Par défaut'
+  reset.textContent = t.readDefault
   reset.onclick = () => {
     reading = { ...h.getDefaults() }
     paint()
@@ -1285,8 +1279,8 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   let docked = h.isDocked()
 
   function paintDock(): void {
-    pin.textContent = docked ? 'Détacher' : 'Ancrer'
-    pin.title = docked ? 'Passer en panneau flottant' : 'Ancrer à droite de la zone d’édition'
+    pin.textContent = docked ? t.readUndock : t.readDock
+    pin.title = docked ? t.readUndockTitle : t.readDockTitle
   }
 
   function paint(): void {
@@ -1297,7 +1291,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
     previewText.style.fontSize = `${reading.fontSize}px`
     const scale = reading.colWidth === 680 ? 82 : reading.colWidth === 744 ? 90 : 100
     previewText.style.width = `${scale}%`
-    const width = reading.colWidth ? `colonne ${reading.colWidth}px` : 'pleine largeur'
+    const width = reading.colWidth ? t.readMetaColumn(reading.colWidth) : t.readMetaFullWidth
     previewMeta.textContent = `${reading.fontSize}px · ${width}`
   }
 
@@ -1333,11 +1327,11 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
   box.className = 'settings-box'
   const title = document.createElement('div')
   title.className = 'panel-title'
-  title.textContent = 'Export'
+  title.textContent = t.setExport
   box.appendChild(title)
   const desc = document.createElement('div')
   desc.className = 'settings-sub'
-  desc.textContent = 'Exporte tout le document (PDF écrit directement ; PNG rendu en une seule image longue)'
+  desc.textContent = t.exportDescription
   box.appendChild(desc)
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
@@ -1354,7 +1348,7 @@ export function createExportPanel(onPick: (kind: 'html' | 'pdf' | 'png') => void
   mk('PDF', 'pdf')
   mk('PNG', 'png')
   const close = document.createElement('button')
-  close.textContent = 'Fermer'
+  close.textContent = t.commonClose
   close.onclick = () => (el.hidden = true)
   actions.appendChild(close)
   box.appendChild(actions)
@@ -1452,11 +1446,11 @@ export function createContextMenu(items: ContextMenuItem[]) {
 
 /** 上传状态的显示文字（键 = `UploadTask.state`）。 */
 const UPLOAD_STATES: Record<string, string> = {
-  queued: 'En attente',
-  signing: 'Pré-signature',
-  uploading: 'Envoi',
-  done: 'Terminé',
-  error: 'Échec',
+  queued: t.uploadQueued,
+  signing: t.uploadSigning,
+  uploading: t.uploadSending,
+  done: t.uploadDone,
+  error: t.uploadError,
 }
 
 /** 上传队列面板（图片传到 S3 时的进度）。 */
@@ -1466,7 +1460,7 @@ export function createUploadPanel() {
   el.hidden = true
   const title = document.createElement('div')
   title.className = 'panel-title'
-  title.textContent = 'File d’envoi'
+  title.textContent = t.uploadTitle
   const list = document.createElement('div')
   list.className = 'upload-list'
   el.appendChild(title)
@@ -1478,15 +1472,15 @@ export function createUploadPanel() {
     setTasks(tasks: { name: string; state: string; progress: number; error?: string }[]): void {
       list.textContent = ''
       el.hidden = tasks.length === 0
-      for (const t of tasks) {
+      for (const task of tasks) {
         const row = document.createElement('div')
         row.className = 'upload-row'
         const n = document.createElement('span')
         n.className = 'upload-name'
-        n.textContent = t.name
+        n.textContent = task.name
         const s = document.createElement('span')
         s.className = 'upload-state'
-        s.textContent = t.error ? `Échec : ${t.error}` : (UPLOAD_STATES[t.state] ?? t.state)
+        s.textContent = task.error ? t.uploadErrorDetail(task.error) : (UPLOAD_STATES[task.state] ?? task.state)
         row.appendChild(n)
         row.appendChild(s)
         list.appendChild(row)
@@ -1514,15 +1508,15 @@ export type HistoryPanelHandlers = {
 
 function historySize(bytes: number): string {
   const one = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
-  if (bytes < 1024) return `${bytes} o`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString('fr-FR', one)} Ko`
-  return `${(bytes / 1024 / 1024).toLocaleString('fr-FR', one)} Mo`
+  if (bytes < 1024) return `${bytes} ${t.commonByte}`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString(locale, one)} ${t.commonKilobyte}`
+  return `${(bytes / 1024 / 1024).toLocaleString(locale, one)} ${t.commonMegabyte}`
 }
 
 function historySource(source: string): string {
-  if (source === 'manual') return 'Manuelle'
-  if (source === 'save-as') return 'Avant Enregistrer sous'
-  return 'Avant enregistrement'
+  if (source === 'manual') return t.histManual
+  if (source === 'save-as') return t.histBeforeSaveAs
+  return t.histBeforeSave
 }
 
 export type CommandItem = {
@@ -1540,22 +1534,22 @@ export function createCommandPalette(initialCommands: CommandItem[]) {
   el.id = 'command-palette'
   el.hidden = true
   el.setAttribute('role', 'dialog')
-  el.setAttribute('aria-label', 'Palette de commandes')
+  el.setAttribute('aria-label', t.paletteTitle)
 
   const box = document.createElement('div')
   box.className = 'command-box'
   const input = document.createElement('input')
   input.type = 'text'
   input.className = 'command-input'
-  input.placeholder = 'Chercher une commande : réglages, lecture, synchro, historique…'
+  input.placeholder = t.palettePlaceholder
   input.spellcheck = false
-  input.setAttribute('aria-label', 'Chercher une commande')
+  input.setAttribute('aria-label', t.paletteSearch)
   const list = document.createElement('div')
   list.className = 'command-list'
   list.setAttribute('role', 'listbox')
   const foot = document.createElement('div')
   foot.className = 'command-foot'
-  foot.textContent = '↑↓ choisir · Enter exécuter · Esc fermer'
+  foot.textContent = t.paletteFoot
   box.appendChild(input)
   box.appendChild(list)
   box.appendChild(foot)
@@ -1578,7 +1572,7 @@ export function createCommandPalette(initialCommands: CommandItem[]) {
     if (filtered.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'command-empty'
-      empty.textContent = 'Aucune commande trouvée'
+      empty.textContent = t.paletteEmpty
       list.appendChild(empty)
       return
     }
@@ -1676,7 +1670,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   head.className = 'history-head'
   const headText = document.createElement('div')
   const title = document.createElement('h3')
-  title.textContent = 'Historique des versions'
+  title.textContent = t.histTitle
   const sub = document.createElement('p')
   sub.className = 'history-sub'
   headText.appendChild(title)
@@ -1685,7 +1679,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   close.type = 'button'
   close.className = 'settings-close'
   close.textContent = '×'
-  close.title = 'Fermer'
+  close.title = t.commonClose
   close.onclick = () => hide()
   head.appendChild(headText)
   head.appendChild(close)
@@ -1695,11 +1689,11 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const capture = document.createElement('button')
   capture.type = 'button'
   capture.className = 'history-action'
-  capture.textContent = 'Enregistrer cette version'
+  capture.textContent = t.histCapture
   const refresh = document.createElement('button')
   refresh.type = 'button'
   refresh.className = 'history-action ghost'
-  refresh.textContent = 'Actualiser'
+  refresh.textContent = t.histRefresh
   const count = document.createElement('span')
   count.className = 'history-count'
   toolbar.appendChild(capture)
@@ -1719,15 +1713,15 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const previewRestore = document.createElement('button')
   previewRestore.type = 'button'
   previewRestore.className = 'history-action'
-  previewRestore.textContent = 'Restaurer'
+  previewRestore.textContent = t.commonRestore
   const previewCompare = document.createElement('button')
   previewCompare.type = 'button'
   previewCompare.className = 'history-action ghost'
-  previewCompare.textContent = 'Comparer'
+  previewCompare.textContent = t.histCompare
   const previewClose = document.createElement('button')
   previewClose.type = 'button'
   previewClose.className = 'history-action ghost'
-  previewClose.textContent = 'Fermer'
+  previewClose.textContent = t.commonClose
   previewHead.appendChild(previewTitle)
   previewHead.appendChild(previewCompare)
   previewHead.appendChild(previewRestore)
@@ -1750,7 +1744,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const foot = document.createElement('div')
   foot.className = 'history-foot'
   const footNote = document.createElement('span')
-  footNote.textContent = 'Versions locales uniquement · conservation : voir les réglages'
+  footNote.textContent = t.histFoot
   foot.appendChild(footNote)
 
   box.appendChild(head)
@@ -1772,7 +1766,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
 
   function dateLabel(ts: number): string {
     const d = new Date(ts)
-    return d.toLocaleString('fr-FR', {
+    return d.toLocaleString(locale, {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -1783,11 +1777,11 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
 
   function render(previewTextValue = ''): void {
     list.textContent = ''
-    count.textContent = versions.length ? `${versions.length} version${versions.length > 1 ? 's' : ''}` : ''
+    count.textContent = versions.length ? t.setVersionCount(versions.length) : ''
     if (versions.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'history-empty'
-      empty.textContent = 'Aucune version. Après un premier enregistrement, une version est conservée avant chaque enregistrement suivant.'
+      empty.textContent = t.histEmpty
       list.appendChild(empty)
       return
     }
@@ -1805,21 +1799,21 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       actions.className = 'history-row-actions'
       const view = document.createElement('button')
       view.type = 'button'
-      view.textContent = 'Aperçu'
+      view.textContent = t.commonPreview
       view.onclick = (e) => {
         e.stopPropagation()
         void openPreview(v.id)
       }
       const restore = document.createElement('button')
       restore.type = 'button'
-      restore.textContent = 'Restaurer'
+      restore.textContent = t.commonRestore
       restore.onclick = (e) => {
         e.stopPropagation()
         void restoreVersion(v.id)
       }
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = 'Supprimer'
+      del.textContent = t.commonDelete
       del.className = 'danger'
       del.onclick = (e) => {
         e.stopPropagation()
@@ -1847,7 +1841,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       list.textContent = ''
       const err = document.createElement('div')
       err.className = 'history-empty'
-      err.textContent = `Échec de la lecture des versions : ${String(e)}`
+      err.textContent = t.histListFailed(String(e))
       list.appendChild(err)
     }
   }
@@ -1858,14 +1852,14 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       preview.hidden = false
       previewText.hidden = false
       compare.hidden = true
-      previewTitle.textContent = 'Aperçu de la version'
+      previewTitle.textContent = t.histPreviewTitle
       const text = await h.read(path, id)
       if (previewId !== id) return
       previewText.textContent = text
       previewRestore.onclick = () => void restoreVersion(id)
       render()
     } catch (e) {
-      footNote.textContent = `Échec de la lecture de la version : ${String(e)}`
+      footNote.textContent = t.histReadFailed(String(e))
     }
   }
 
@@ -1887,34 +1881,34 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       renderSide(compareRight, right, left)
       previewText.hidden = true
       compare.hidden = false
-      previewTitle.textContent = 'Version (à gauche) ↔ actuel (à droite)'
+      previewTitle.textContent = t.histCompareTitle
     } catch (e) {
-      footNote.textContent = `Échec de la comparaison : ${String(e)}`
+      footNote.textContent = t.histCompareFailed(String(e))
     }
   }
 
   async function restoreVersion(id: string): Promise<void> {
-    if (!window.confirm('Restaurer cette version ? Le contenu actuel devient une modification non enregistrée, annulable.')) return
+    if (!window.confirm(t.histRestoreConfirm)) return
     try {
       await h.restore(path, id)
-      footNote.textContent = 'Restaurée dans l’éditeur, pas encore écrite sur le disque : enregistrez pour confirmer'
+      footNote.textContent = t.histRestored
       preview.hidden = true
       previewId = ''
       await load()
     } catch (e) {
-      footNote.textContent = `Échec de la restauration : ${String(e)}`
+      footNote.textContent = t.commonRestoreFailed(String(e))
     }
   }
 
   async function removeVersion(id: string): Promise<void> {
-    if (!window.confirm('Supprimer cette version ?')) return
+    if (!window.confirm(t.histDeleteConfirm)) return
     try {
       await h.remove(path, id)
       if (previewId === id) preview.hidden = true
       await load()
-      footNote.textContent = 'Version supprimée'
+      footNote.textContent = t.histDeleted
     } catch (e) {
-      footNote.textContent = `Échec de la suppression : ${String(e)}`
+      footNote.textContent = t.commonDeleteFailed(String(e))
     }
   }
 
@@ -1923,9 +1917,9 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     try {
       await h.capture(path)
       await load()
-      footNote.textContent = 'Version actuelle enregistrée'
+      footNote.textContent = t.histCaptured
     } catch (e) {
-      footNote.textContent = `Échec de l’enregistrement de la version : ${String(e)}`
+      footNote.textContent = t.histCaptureFailed(String(e))
     }
   }
   refresh.onclick = () => void load()
@@ -1990,9 +1984,9 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   head.className = 'trash-head'
   const text = document.createElement('div')
   const title = document.createElement('h3')
-  title.textContent = 'Corbeille'
+  title.textContent = t.trashTitle
   const sub = document.createElement('p')
-  sub.textContent = 'Les fichiers de la corbeille ne sont pas synchronisés ; ils peuvent être restaurés ou supprimés'
+  sub.textContent = t.trashSubtitle
   text.appendChild(title)
   text.appendChild(sub)
   const close = document.createElement('button')
@@ -2019,7 +2013,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   }
 
   function label(ts: number): string {
-    return new Date(ts).toLocaleString('fr-FR', {
+    return new Date(ts).toLocaleString(locale, {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -2035,15 +2029,15 @@ export function createTrashPanel(h: TrashPanelHandlers) {
     } catch (e) {
       const err = document.createElement('div')
       err.className = 'trash-empty'
-      err.textContent = `Échec de la lecture de la corbeille : ${String(e)}`
+      err.textContent = t.trashReadFailed(String(e))
       list.appendChild(err)
       return
     }
-    count.textContent = entries.length ? `${entries.length} élément${entries.length > 1 ? 's' : ''}` : ''
+    count.textContent = entries.length ? t.trashCount(entries.length) : ''
     if (entries.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'trash-empty'
-      empty.textContent = 'La corbeille est vide. Les fichiers supprimés arrivent d’abord ici.'
+      empty.textContent = t.trashEmpty
       list.appendChild(empty)
       return
     }
@@ -2069,7 +2063,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
       const restore = document.createElement('button')
       restore.type = 'button'
       restore.className = 'history-action'
-      restore.textContent = 'Restaurer'
+      restore.textContent = t.commonRestore
       restore.onclick = async () => {
         try {
           const path = await h.restore(entry.id)
@@ -2077,21 +2071,21 @@ export function createTrashPanel(h: TrashPanelHandlers) {
           await h.open(path)
           hide()
         } catch (e) {
-          foot.textContent = `Échec de la restauration : ${String(e)}`
+          foot.textContent = t.commonRestoreFailed(String(e))
         }
       }
       const purge = document.createElement('button')
       purge.type = 'button'
       purge.className = 'history-action ghost'
-      purge.textContent = 'Supprimer'
-      purge.title = 'Supprimer définitivement'
+      purge.textContent = t.commonDelete
+      purge.title = t.trashPurge
       purge.onclick = async () => {
-        if (!window.confirm(`Supprimer définitivement « ${entry.name} » ? Cette action est irréversible.`)) return
+        if (!window.confirm(t.trashPurgeConfirm(entry.name))) return
         try {
           await h.purge(entry.id)
           await load()
         } catch (e) {
-          foot.textContent = `Échec de la suppression : ${String(e)}`
+          foot.textContent = t.commonDeleteFailed(String(e))
         }
       }
       actions.appendChild(restore)
