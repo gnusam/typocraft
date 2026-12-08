@@ -28,6 +28,7 @@ import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragr
 import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
 import { coalesce } from './coalesce'
+import { applyStatic } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
@@ -480,6 +481,7 @@ srcMode.spellcheck = prefs.spellcheck
 // --- 打开 ---------------------------------------------------------------
 
 async function main() {
+  applyStatic(document)
   settings = await invoke<Settings>('load_settings')
   applySettings()
 

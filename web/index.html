@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" data-mode="detailed">
+<html data-mode="detailed">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,93 +11,93 @@
         <div id="tabs" class="tabs"></div>
         <div id="contextbar" class="contextbar" hidden>
           <div id="ctx-crumb" class="crumb"></div>
-          <span id="ctx-chars" class="ctx-stat">0 car.</span>
-          <span id="ctx-line" class="ctx-stat">Ligne 1</span>
-          <span id="ctx-saved" class="ctx-saved"><i></i><span id="ctx-saved-text">Enregistré</span></span>
-          <div id="src-switch" class="modeseg2" role="group" aria-label="Mode d’édition">
-            <button id="ctx-edit" type="button" class="on" title="Édition avec rendu (Ctrl+E pour basculer)">Édition</button>
-            <button id="ctx-source" type="button" title="Mode source (Ctrl+E pour basculer)">Source</button>
+          <span id="ctx-chars" class="ctx-stat" data-i18n="htmlNoChars"></span>
+          <span id="ctx-line" class="ctx-stat" data-i18n="htmlFirstLine"></span>
+          <span id="ctx-saved" class="ctx-saved"><i></i><span id="ctx-saved-text" data-i18n="htmlSaved"></span></span>
+          <div id="src-switch" class="modeseg2" role="group" data-i18n-aria-label="htmlEditingMode">
+            <button id="ctx-edit" type="button" class="on" data-i18n="htmlEditMode" data-i18n-title="htmlEditModeTitle"></button>
+            <button id="ctx-source" type="button" data-i18n="htmlSource" data-i18n-title="htmlSourceTitle"></button>
           </div>
         </div>
         <div class="topbar-spacer"></div>
         <div class="topbar-right">
           <span id="save-state" class="save-state"></span>
-          <div id="window-mode" class="modeseg" role="group" aria-label="Mode de fenêtre">
-            <button id="mode-minimal" type="button" data-mode="minimal" title="Ne garder que la barre du haut et les onglets">Épuré</button>
-            <button id="mode-detailed" type="button" data-mode="detailed" title="Afficher le plan, la barre de contexte et la barre d’état">Détaillé</button>
+          <div id="window-mode" class="modeseg" role="group" data-i18n-aria-label="setWindowMode">
+            <button id="mode-minimal" type="button" data-mode="minimal" data-i18n="setMinimal" data-i18n-title="htmlMinimalTitle"></button>
+            <button id="mode-detailed" type="button" data-mode="detailed" data-i18n="setDetailed" data-i18n-title="htmlDetailedTitle"></button>
           </div>
           <span class="topbar-divider"></span>
-          <button id="icon-search" class="icon-btn" type="button" title="Rechercher (Ctrl+F)" aria-label="Rechercher">
+          <button id="icon-search" class="icon-btn" type="button" data-i18n-title="htmlSearchTitle" data-i18n-aria-label="htmlSearch">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
           </button>
-          <button id="icon-reading" class="icon-btn reading-icon" type="button" title="Réglages de lecture" aria-label="Réglages de lecture" aria-haspopup="dialog" aria-controls="reading-popover" aria-expanded="false">
+          <button id="icon-reading" class="icon-btn reading-icon" type="button" data-i18n-title="readTitle" data-i18n-aria-label="readTitle" aria-haspopup="dialog" aria-controls="reading-popover" aria-expanded="false">
             <span aria-hidden="true">Aa</span>
           </button>
-          <button id="icon-history" class="icon-btn" type="button" title="Historique des versions" aria-label="Historique des versions">
+          <button id="icon-history" class="icon-btn" type="button" data-i18n-title="histTitle" data-i18n-aria-label="histTitle">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>
           </button>
-          <button id="icon-settings" class="icon-btn" type="button" title="Réglages (Ctrl+,)" aria-label="Réglages">
+          <button id="icon-settings" class="icon-btn" type="button" data-i18n-title="htmlSettingsTitle" data-i18n-aria-label="setTitle">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></svg>
           </button>
-          <button id="icon-theme" class="icon-btn" type="button" title="Basculer entre thème clair et sombre" aria-label="Changer de thème">
+          <button id="icon-theme" class="icon-btn" type="button" data-i18n-title="htmlThemeTitle" data-i18n-aria-label="htmlChangeTheme">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>
           </button>
           <div class="more-wrap">
-            <button id="icon-more" class="icon-btn" type="button" title="Plus" aria-label="Plus" aria-haspopup="menu" aria-expanded="false">
+            <button id="icon-more" class="icon-btn" type="button" data-i18n-title="htmlMore" data-i18n-aria-label="htmlMore" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>
             </button>
             <div id="more-menu" class="menu" hidden role="menu">
-              <p class="menu-label">Fichier</p>
-              <button type="button" data-cmd="new" role="menuitem">Nouveau document<kbd>Ctrl+N</kbd></button>
-              <button type="button" data-cmd="open" role="menuitem">Ouvrir…<kbd>Ctrl+O</kbd></button>
-              <button type="button" data-cmd="save" role="menuitem">Enregistrer<kbd>Ctrl+S</kbd></button>
-              <button type="button" data-cmd="save-as" role="menuitem">Enregistrer sous…<kbd>Ctrl+Shift+S</kbd></button>
-              <button type="button" data-cmd="save-all" role="menuitem">Tout enregistrer<kbd>Ctrl+Alt+S</kbd></button>
-              <button type="button" data-cmd="quick-export" role="menuitem">Exporter au format par défaut</button>
-              <button type="button" data-cmd="export" role="menuitem">Exporter…</button>
+              <p class="menu-label" data-i18n="htmlMenuFile"></p>
+              <button type="button" data-cmd="new" role="menuitem"><span data-i18n="tabsNew"></span><kbd>Ctrl+N</kbd></button>
+              <button type="button" data-cmd="open" role="menuitem"><span data-i18n="htmlMenuOpen"></span><kbd>Ctrl+O</kbd></button>
+              <button type="button" data-cmd="save" role="menuitem"><span data-i18n="commonSave"></span><kbd>Ctrl+S</kbd></button>
+              <button type="button" data-cmd="save-as" role="menuitem"><span data-i18n="htmlSaveAs"></span><kbd>Ctrl+Shift+S</kbd></button>
+              <button type="button" data-cmd="save-all" role="menuitem"><span data-i18n="htmlSaveAll"></span><kbd>Ctrl+Alt+S</kbd></button>
+              <button type="button" data-cmd="quick-export" role="menuitem" data-i18n="htmlQuickExport"></button>
+              <button type="button" data-cmd="export" role="menuitem" data-i18n="htmlMenuExport"></button>
               <div class="menu-sep"></div>
-              <p class="menu-label">Édition</p>
-              <button type="button" data-cmd="copy-plain" role="menuitem">Copier en texte brut</button>
-              <button type="button" data-cmd="copy-html" role="menuitem">Copier en HTML</button>
+              <p class="menu-label" data-i18n="htmlMenuEdit"></p>
+              <button type="button" data-cmd="copy-plain" role="menuitem" data-i18n="htmlCopyPlain"></button>
+              <button type="button" data-cmd="copy-html" role="menuitem" data-i18n="htmlCopyHtml"></button>
               <div class="menu-sep"></div>
-              <p class="menu-label">Affichage</p>
-              <button type="button" data-cmd="source" role="menuitem">Mode source</button>
-              <button type="button" data-cmd="outline" role="menuitem">Plan<kbd>Ctrl+Shift+O</kbd></button>
-              <button type="button" data-cmd="library" role="menuitem">Bibliothèque de notes</button>
-              <button type="button" data-cmd="reading-settings" role="menuitem">Réglages de lecture…</button>
-              <button type="button" data-cmd="focus" role="menuitem">Mode concentration<kbd>F8</kbd></button>
-              <button type="button" data-cmd="read-only" role="menuitem">Lecture seule</button>
-              <button type="button" data-cmd="fullscreen" role="menuitem">Plein écran<kbd>F11</kbd></button>
-              <button type="button" data-cmd="zoom-in" role="menuitem">Zoom avant<kbd>Ctrl+=</kbd></button>
-              <button type="button" data-cmd="zoom-out" role="menuitem">Zoom arrière<kbd>Ctrl+-</kbd></button>
-              <button type="button" data-cmd="zoom-reset" role="menuitem">Taille réelle<kbd>Ctrl+Alt+0</kbd></button>
+              <p class="menu-label" data-i18n="htmlMenuView"></p>
+              <button type="button" data-cmd="source" role="menuitem" data-i18n="htmlSourceMode"></button>
+              <button type="button" data-cmd="outline" role="menuitem"><span data-i18n="outlineTitle"></span><kbd>Ctrl+Shift+O</kbd></button>
+              <button type="button" data-cmd="library" role="menuitem" data-i18n="htmlLibrary"></button>
+              <button type="button" data-cmd="reading-settings" role="menuitem" data-i18n="htmlReadingSettings"></button>
+              <button type="button" data-cmd="focus" role="menuitem"><span data-i18n="htmlFocusMode"></span><kbd>F8</kbd></button>
+              <button type="button" data-cmd="read-only" role="menuitem" data-i18n="htmlReadOnly"></button>
+              <button type="button" data-cmd="fullscreen" role="menuitem"><span data-i18n="htmlFullScreen"></span><kbd>F11</kbd></button>
+              <button type="button" data-cmd="zoom-in" role="menuitem"><span data-i18n="htmlZoomIn"></span><kbd>Ctrl+=</kbd></button>
+              <button type="button" data-cmd="zoom-out" role="menuitem"><span data-i18n="htmlZoomOut"></span><kbd>Ctrl+-</kbd></button>
+              <button type="button" data-cmd="zoom-reset" role="menuitem"><span data-i18n="htmlZoomReset"></span><kbd>Ctrl+Alt+0</kbd></button>
               <div class="menu-sep"></div>
-              <p class="menu-label">Synchro et historique</p>
-              <button type="button" data-cmd="history" role="menuitem">Historique des versions…</button>
-              <button type="button" data-cmd="sync" role="menuitem">Synchroniser ce document</button>
-              <button type="button" data-cmd="sync-root" role="menuitem">Synchroniser tout le dossier de notes</button>
-              <button type="button" data-cmd="trash" role="menuitem">Corbeille…</button>
-              <button type="button" data-cmd="trash-file" role="menuitem">Mettre ce fichier à la corbeille</button>
+              <p class="menu-label" data-i18n="htmlMenuSync"></p>
+              <button type="button" data-cmd="history" role="menuitem" data-i18n="htmlMenuHistory"></button>
+              <button type="button" data-cmd="sync" role="menuitem" data-i18n="htmlSync"></button>
+              <button type="button" data-cmd="sync-root" role="menuitem" data-i18n="htmlSyncRoot"></button>
+              <button type="button" data-cmd="trash" role="menuitem" data-i18n="htmlMenuTrash"></button>
+              <button type="button" data-cmd="trash-file" role="menuitem" data-i18n="htmlTrashFile"></button>
               <div class="menu-sep"></div>
-              <p class="menu-label">Système</p>
-              <button type="button" data-cmd="command-palette" role="menuitem">Palette de commandes…<kbd>Ctrl+K</kbd></button>
-              <button type="button" data-cmd="app-settings" role="menuitem">Réglages…<kbd>Ctrl+,</kbd></button>
-              <button type="button" data-cmd="default" role="menuitem">Éditeur Markdown par défaut</button>
+              <p class="menu-label" data-i18n="htmlMenuSystem"></p>
+              <button type="button" data-cmd="command-palette" role="menuitem"><span data-i18n="htmlCommandPalette"></span><kbd>Ctrl+K</kbd></button>
+              <button type="button" data-cmd="app-settings" role="menuitem"><span data-i18n="htmlMenuSettings"></span><kbd>Ctrl+,</kbd></button>
+              <button type="button" data-cmd="default" role="menuitem" data-i18n="htmlDefaultEditor"></button>
             </div>
           </div>
         </div>
         <!-- 兼容旧快捷键 / 验收脚本的隐藏按钮；新顶栏用上面的图标入口 -->
         <div id="toolbar" hidden>
-          <button id="btn-new" type="button">Nouveau</button>
-          <button id="btn-open" type="button">Ouvrir</button>
-          <button id="btn-save" type="button">Enregistrer</button>
-          <button id="btn-search" type="button">Rechercher</button>
-          <button id="btn-outline" type="button">Plan</button>
-          <button id="btn-export" type="button">Exporter</button>
-          <button id="btn-settings" type="button">Réglages</button>
-          <button id="btn-theme" type="button">Thème</button>
-          <button id="srcmode-btn" type="button">Mode source</button>
-          <button id="setdefault-btn" type="button">Par défaut</button>
+          <button id="btn-new" type="button" data-i18n="htmlNew"></button>
+          <button id="btn-open" type="button" data-i18n="htmlOpen"></button>
+          <button id="btn-save" type="button" data-i18n="commonSave"></button>
+          <button id="btn-search" type="button" data-i18n="htmlSearch"></button>
+          <button id="btn-outline" type="button" data-i18n="outlineTitle"></button>
+          <button id="btn-export" type="button" data-i18n="htmlExport"></button>
+          <button id="btn-settings" type="button" data-i18n="setTitle"></button>
+          <button id="btn-theme" type="button" data-i18n="setTheme"></button>
+          <button id="srcmode-btn" type="button" data-i18n="htmlSourceMode"></button>
+          <button id="setdefault-btn" type="button" data-i18n="htmlSetDefault"></button>
         </div>
       </header>
 
