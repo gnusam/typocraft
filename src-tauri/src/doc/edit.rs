@@ -44,6 +44,9 @@ pub struct EditOut {
     /// 本次编辑让文档的 **UTF-16 长度**变化了多少（插入 - 删除）。
     /// 窗口之后的块，其全局 UTF-16 起点都要跟着平移这么多。
     pub u16_delta: i32,
+    /// Lignes ajoutées moins lignes retirées : le `start_line` des blocs après la fenêtre
+    /// se décale d'autant, comme leur `u16_start`.
+    pub line_delta: i32,
     /// 重索引窗口：旧块区间 `[win_from, win_from + win_old_len)`
     /// 被 `[win_from, win_from + win_new_len)` 取代。
     pub win_from: u32,
@@ -70,6 +73,33 @@ pub struct EditOut {
 /// 一段文本的 UTF-16 code unit 长度（浏览器里的偏移单位）。
 fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
+}
+
+/// Fenêtre `(début, ancienne longueur, nouvelle longueur)` des blocs qui diffèrent après une
+/// reconstruction complète de l'index pour l'édition des octets `[start, old_end)` (`delta` =
+/// variation de longueur). Les blocs avant l'édition restés identiques et ceux d'après, identiques
+/// au décalage près, en sont exclus : le front ne re-rend que les autres. Sans cela, chaque Entrée
+/// annonçait tout le document et la page entière se redessinait, schémas compris.
+fn changed_span(old: &[Block], new: &[Block], start: usize, old_end: usize, delta: isize) -> (usize, usize, usize) {
+    let head = old
+        .iter()
+        .zip(new)
+        .take_while(|(o, n)| {
+            o.end_byte <= start && (o.kind, o.start_byte, o.end_byte) == (n.kind, n.start_byte, n.end_byte)
+        })
+        .count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(new[head..].iter().rev())
+        .take_while(|(o, n)| {
+            o.start_byte >= old_end
+                && o.kind == n.kind
+                && o.start_byte.checked_add_signed(delta) == Some(n.start_byte)
+                && o.end_byte.checked_add_signed(delta) == Some(n.end_byte)
+        })
+        .count();
+    (head, old.len() - head - tail, new.len() - head - tail)
 }
 
 /// 调试用：最近一次窗口重索引每一轮的现场（只在测试里编译）。
@@ -331,41 +361,8 @@ impl Editor {
     /// Annulable comme une édition.
     pub fn replace_raw(&mut self, start_byte: usize, end_byte: usize, text: &str) -> EditOut {
         let removed = self.doc.text()[start_byte..end_byte].to_string();
-        let old = self.index.blocks.clone();
-        let (_, u16_delta, defs_changed) = self.splice(start_byte, &removed, text);
+        let out = self.apply(start_byte, &removed, text);
         self.crlf = self.doc.text().contains("\r\n");
-
-        // Un changement de ligne fait reconstruire tout l'index : la fenêtre annoncée est
-        // resserrée ici sur les blocs qui diffèrent, pour que le front ne re-rende qu'eux.
-        let new = &self.index.blocks;
-        let delta = text.len() as isize - removed.len() as isize;
-        let head = old
-            .iter()
-            .zip(new)
-            .take_while(|(o, n)| {
-                o.end_byte <= start_byte
-                    && (o.kind, o.start_byte, o.end_byte) == (n.kind, n.start_byte, n.end_byte)
-            })
-            .count();
-        let tail = old[head..]
-            .iter()
-            .rev()
-            .zip(new[head..].iter().rev())
-            .take_while(|(o, n)| {
-                o.start_byte >= end_byte
-                    && o.kind == n.kind
-                    && o.start_byte.checked_add_signed(delta) == Some(n.start_byte)
-                    && o.end_byte.checked_add_signed(delta) == Some(n.end_byte)
-            })
-            .count();
-        let out = self.out(
-            head,
-            old.len() - head - tail,
-            new.len() - head - tail,
-            start_byte + text.len(),
-            u16_delta,
-            defs_changed,
-        );
         self.record(Change {
             start: start_byte,
             removed,
@@ -447,12 +444,14 @@ impl Editor {
     fn apply(&mut self, start: usize, removed: &str, inserted: &str) -> EditOut {
         let ((win_from, win_old_len, win_new_len), u16_delta, defs_changed) =
             self.splice(start, removed, inserted);
+        let line_delta = inserted.matches('\n').count() as i32 - removed.matches('\n').count() as i32;
         self.out(
             win_from,
             win_old_len,
             win_new_len,
             start + inserted.len(),
             u16_delta,
+            line_delta,
             defs_changed,
         )
     }
@@ -493,9 +492,8 @@ impl Editor {
             !before.struct_changed && self.tail_verbatim_changed(start, inserted.len(), &before);
         let rebuild_all = before.struct_changed || tail_verbatim_changed;
         let window = if rebuild_all {
-            let old_len = self.index.len();
-            self.index = BlockIndex::build(&self.doc);
-            (0, old_len, self.index.len())
+            let old = std::mem::replace(&mut self.index, BlockIndex::build(&self.doc));
+            changed_span(&old.blocks, &self.index.blocks, start, end, delta)
         } else {
             self.reindex(bs, bend, delta, start, new_end)
         };
@@ -829,6 +827,7 @@ impl Editor {
         win_new_len: usize,
         caret_byte: usize,
         u16_delta: i32,
+        line_delta: i32,
         defs_changed: bool,
     ) -> EditOut {
         let n = self.index.len();
@@ -871,6 +870,7 @@ impl Editor {
             caret_block_u16: caret_block_u16 as u32,
             caret_source,
             u16_delta,
+            line_delta,
             win_from: win_from as u32,
             win_old_len: win_old_len as u32,
             win_new_len: win_new_len as u32,
@@ -1108,6 +1108,27 @@ mod tests {
         // UTF-16 偏移 2 = 第三个字"测"（字节 6）
         e.edit(2, 2, "X");
         assert_eq!(e.doc.text(), "中文X测试abc\n");
+    }
+
+    /// Une Entrée reconstruit tout l'index, mais n'annonce que les blocs changés : annoncer tout
+    /// le document faisait redessiner la page entière, schémas compris, à chaque retour.
+    #[test]
+    fn entree_n_annonce_que_les_blocs_changes() {
+        let doc = "Un\n\nDeux\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nTrois\n";
+        let mut e = Editor::new(doc);
+        // Coupe « Deux » en deux paragraphes.
+        let out = e.edit(6, 6, "\n\n");
+        assert_eq!(e.doc.text(), "Un\n\nDe\n\nux\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nTrois\n");
+        assert!(!out.full);
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (1, 1, 2));
+        assert_eq!(out.html.len(), 2);
+        assert_eq!(out.line_delta, 2);
+        assert_eq!((out.caret_block, out.caret_u16), (2, 0));
+        // Retour simple dans un paragraphe : même nombre de blocs, un seul re-rendu.
+        let out = e.edit(1, 1, "\n");
+        assert!(!out.full);
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (0, 1, 1));
+        assert_eq!(out.line_delta, 1);
     }
 
     /// 编辑把段落**撑长**时，窗口重索引必须盖到新段落的末尾。

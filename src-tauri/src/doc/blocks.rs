@@ -79,7 +79,7 @@ impl Block {
 }
 
 /// 一个块的元数据：前端估算高度所需的一切（不含 HTML）。
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct BlockMeta {
     /// 见 `kind` 模块。
     pub kind: u8,

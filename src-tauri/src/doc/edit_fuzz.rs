@@ -26,9 +26,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{parse_document, Arena};
 
-use super::blocks::{BlockIndex, BlockKind};
+use super::blocks::{BlockIndex, BlockKind, BlockMeta};
 use super::defs::DocDefs;
-use super::edit::Editor;
+use super::edit::{EditOut, Editor};
 use super::model::Document;
 
 /// 种子数 × 每种子步数（CI 三平台各跑一遍）。
@@ -334,6 +334,21 @@ fn gen_edit(rng: &mut Rng, len16: usize) -> (u32, u32, &'static str) {
     (s, e, tok)
 }
 
+/// Ce que `applyEdit` (main.ts) fait de la table des blocs : fenêtre remplacée, blocs suivants
+/// décalés en UTF-16 et en lignes. Une fenêtre trop étroite laisse le front sur une table fausse.
+fn replay(front: &mut Vec<BlockMeta>, out: &EditOut) {
+    if out.full {
+        *front = out.meta.clone();
+        return;
+    }
+    let from = out.win_from as usize;
+    front.splice(from..from + out.win_old_len as usize, out.meta.iter().cloned());
+    for m in &mut front[from + out.win_new_len as usize..] {
+        m.u16_start = m.u16_start.wrapping_add_signed(out.u16_delta);
+        m.start_line = m.start_line.wrapping_add_signed(out.line_delta);
+    }
+}
+
 /// 增量维护的三张表必须始终等于整篇重算的结果。
 #[test]
 fn 增量维护与整篇重算始终一致() {
@@ -343,6 +358,7 @@ fn 增量维护与整篇重算始终一致() {
         let mut rng = Rng::new(seed);
         let doc = gen_doc(&mut rng);
         let mut e = Editor::new(&doc);
+        let mut front = e.meta_all();
         for step in 0..steps() {
             let old_text = e.doc.text().to_string();
             let old_truth = DocDefs::scan(&old_text);
@@ -356,6 +372,14 @@ fn 增量维护与整篇重算始终一致() {
                     diagnose(&e, &old_text, s, en, tok, seed, step)
                 ),
             };
+
+            replay(&mut front, &out);
+            assert_eq!(
+                front,
+                e.meta_all(),
+                "seed={seed} step={step} table du front fausse après la fenêtre annoncée\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
+            );
 
             // 0. 块索引必须是一个**划分**：按 start_byte 升序、互不重叠。
             //    `blocks_around` 靠这个前提挑块；一旦重叠 → 挑错块 →
@@ -411,12 +435,14 @@ fn 增量维护与整篇重算始终一致() {
 
             // 撤销 / 重做走的是同一条刷新路径，也要对得上。
             if step % 5 == 4 {
-                if let Err(msg) = catch_msg(|| e.undo().expect("应能撤销")) {
-                    panic!(
+                match catch_msg(|| e.undo().expect("应能撤销")) {
+                    Ok(out) => replay(&mut front, &out),
+                    Err(msg) => panic!(
                         "撤销里 panic: {msg}\n{}",
                         diagnose(&e, &old_text, s, en, tok, seed, step)
-                    );
+                    ),
                 }
+                assert_eq!(front, e.meta_all(), "seed={seed} step={step} table du front fausse après annulation");
                 let truth = DocDefs::scan(e.doc.text());
                 assert_eq!(
                     sig(&e.defs),
@@ -430,12 +456,14 @@ fn 增量维护与整篇重算始终一致() {
                     "seed={seed} step={step} 撤销后块索引跟整篇重建对不上\n{}",
                     diagnose(&e, &old_text, s, en, tok, seed, step)
                 );
-                if let Err(msg) = catch_msg(|| e.redo().expect("应能重做")) {
-                    panic!(
+                match catch_msg(|| e.redo().expect("应能重做")) {
+                    Ok(out) => replay(&mut front, &out),
+                    Err(msg) => panic!(
                         "重做里 panic: {msg}\n{}",
                         diagnose(&e, &old_text, s, en, tok, seed, step)
-                    );
+                    ),
                 }
+                assert_eq!(front, e.meta_all(), "seed={seed} step={step} table du front fausse après rétablissement");
                 let truth = DocDefs::scan(e.doc.text());
                 assert_eq!(
                     sig(&e.defs),

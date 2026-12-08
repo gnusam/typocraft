@@ -101,6 +101,12 @@ export function readU16(blocks: BlockMeta[], adj: U16Adjust, i: number): BlockMe
   return m
 }
 
+/** Décale `start_line` des blocs `[from, fin)` quand une modification ajoute ou retire des lignes. */
+export function shiftLines(blocks: BlockMeta[], from: number, delta: number) {
+  if (delta === 0) return
+  for (let i = Math.max(0, from); i < blocks.length; i++) blocks[i].start_line += delta
+}
+
 /** 和 `foldU16` 同一套下标规则，作用在数字数组上（块的像素偏移表）。 */
 export function foldNum(values: number[], adj: U16Adjust, from: number, delta: number) {
   if (delta === 0) return
@@ -855,6 +861,11 @@ export class Virtualizer {
    */
   shiftU16(from: number, delta: number) {
     foldU16(this.meta, this.u16, from, delta)
+  }
+
+  /** Même chose pour la ligne de départ des blocs après la fenêtre (lignes ajoutées ou retirées). */
+  shiftLines(from: number, delta: number) {
+    shiftLines(this.meta, from, delta)
   }
 
   /**

@@ -12,6 +12,7 @@ import {
   flushU16,
   noteU16Splice,
   readU16,
+  shiftLines,
   type BlockMeta,
   type U16Adjust,
 } from './virtual'
@@ -67,6 +68,8 @@ type EditOut = {
   caret_block_u16: number
   caret_source: string
   u16_delta: number
+  /** Lignes ajoutées moins retirées : `start_line` des blocs après la fenêtre. */
+  line_delta: number
   win_from: number
   win_old_len: number
   win_new_len: number
@@ -2279,6 +2282,7 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
         t.blocks.splice(out.win_from, out.win_old_len, ...out.meta)
         noteU16Splice(t.u16, out.win_new_len - out.win_old_len)
         foldU16(t.blocks, t.u16, out.win_from + out.win_new_len, out.u16_delta)
+        shiftLines(t.blocks, out.win_from + out.win_new_len, out.line_delta)
       }
       if (!keepCaret) {
         t.activeBlock = out.caret_block
@@ -2301,6 +2305,7 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
     v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
     // 窗口之外的块：全局 UTF-16 起点平移（内容没变，但位置动了）。
     v.shiftU16(out.win_from + out.win_new_len, out.u16_delta)
+    v.shiftLines(out.win_from + out.win_new_len, out.line_delta)
     // 窗口内的块一起重渲染（批量：一次重排、一次重建偏移表）。
     v.patchBlocks(out.win_from, out.html)
     // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
