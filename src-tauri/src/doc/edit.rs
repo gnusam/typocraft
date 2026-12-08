@@ -318,18 +318,71 @@ impl Editor {
         let removed = self.doc.text()[sb..eb].to_string();
         let inserted = self.normalize_eol(text);
         let out = self.apply(sb, &removed, &inserted);
-        self.undo.push(Change {
+        self.record(Change {
             start: sb,
             removed,
             inserted,
         });
+        out
+    }
+
+    /// Remplace la plage d'**octets** `[start_byte, end_byte)` par `text` tel quel, sans
+    /// `normalize_eol` : sert au rechargement d'un fichier modifié sur le disque.
+    /// Annulable comme une édition.
+    pub fn replace_raw(&mut self, start_byte: usize, end_byte: usize, text: &str) -> EditOut {
+        let removed = self.doc.text()[start_byte..end_byte].to_string();
+        let old = self.index.blocks.clone();
+        let (_, u16_delta, defs_changed) = self.splice(start_byte, &removed, text);
+        self.crlf = self.doc.text().contains("\r\n");
+
+        // Un changement de ligne fait reconstruire tout l'index : la fenêtre annoncée est
+        // resserrée ici sur les blocs qui diffèrent, pour que le front ne re-rende qu'eux.
+        let new = &self.index.blocks;
+        let delta = text.len() as isize - removed.len() as isize;
+        let head = old
+            .iter()
+            .zip(new)
+            .take_while(|(o, n)| {
+                o.end_byte <= start_byte
+                    && (o.kind, o.start_byte, o.end_byte) == (n.kind, n.start_byte, n.end_byte)
+            })
+            .count();
+        let tail = old[head..]
+            .iter()
+            .rev()
+            .zip(new[head..].iter().rev())
+            .take_while(|(o, n)| {
+                o.start_byte >= end_byte
+                    && o.kind == n.kind
+                    && o.start_byte.checked_add_signed(delta) == Some(n.start_byte)
+                    && o.end_byte.checked_add_signed(delta) == Some(n.end_byte)
+            })
+            .count();
+        let out = self.out(
+            head,
+            old.len() - head - tail,
+            new.len() - head - tail,
+            start_byte + text.len(),
+            u16_delta,
+            defs_changed,
+        );
+        self.record(Change {
+            start: start_byte,
+            removed,
+            inserted: text.to_string(),
+        });
+        out
+    }
+
+    /// Empile une édition sur la pile d'annulation et vide la pile de rétablissement.
+    fn record(&mut self, change: Change) {
+        self.undo.push(change);
         // 长会话里每键一条记录。超过上限就丢掉最老的，避免撤销栈跟打字时长一起涨。
         if self.undo.len() > UNDO_LIMIT {
             let drop_n = self.undo.len() - UNDO_LIMIT;
             self.undo.drain(0..drop_n);
         }
         self.redo.clear();
-        out
     }
 
     /// 撤销一步。
@@ -392,6 +445,25 @@ impl Editor {
 
     /// 应用一次字节区间变更，并重算块结构。
     fn apply(&mut self, start: usize, removed: &str, inserted: &str) -> EditOut {
+        let ((win_from, win_old_len, win_new_len), u16_delta, defs_changed) =
+            self.splice(start, removed, inserted);
+        self.out(
+            win_from,
+            win_old_len,
+            win_new_len,
+            start + inserted.len(),
+            u16_delta,
+            defs_changed,
+        )
+    }
+
+    /// `apply` sans le rendu : rend `(fenêtre réindexée, u16_delta, defs_changed)`.
+    fn splice(
+        &mut self,
+        start: usize,
+        removed: &str,
+        inserted: &str,
+    ) -> ((usize, usize, usize), i32, bool) {
         let end = start + removed.len();
         // 受影响的旧块要在改之前算出来（改完偏移就变了）。
         let (bs, bend) = self.blocks_around(start, end);
@@ -420,7 +492,7 @@ impl Editor {
         let tail_verbatim_changed =
             !before.struct_changed && self.tail_verbatim_changed(start, inserted.len(), &before);
         let rebuild_all = before.struct_changed || tail_verbatim_changed;
-        let (win_from, win_old_len, win_new_len) = if rebuild_all {
+        let window = if rebuild_all {
             let old_len = self.index.len();
             self.index = BlockIndex::build(&self.doc);
             (0, old_len, self.index.len())
@@ -429,14 +501,7 @@ impl Editor {
         };
         // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
         let u16_delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
-        self.out(
-            win_from,
-            win_old_len,
-            win_new_len,
-            start + inserted.len(),
-            u16_delta,
-            defs_changed,
-        )
+        (window, u16_delta, defs_changed)
     }
 
     /// 变更区间 `[gstart, gend)` 触及的旧块范围。

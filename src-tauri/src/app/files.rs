@@ -7,14 +7,15 @@
 //! M2 起这里多了一件事：文档要能被编辑，所以持有的是 `Editor`
 //! （源码 + 块索引 + 撤销栈），不是只读的 `Document`。
 
+use std::io::ErrorKind;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
 use super::atomic::atomic_write;
 use crate::doc::blocks::BlockMeta;
-use crate::doc::edit::Editor;
+use crate::doc::edit::{EditOut, Editor};
 
 /// 块类型编码搬到 `doc::blocks::kind` 了，这里转出一下保持调用点不变。
 pub use crate::doc::blocks::kind;
@@ -26,6 +27,18 @@ pub struct DocMeta {
     pub byte_len: u64,
     pub block_count: u32,
     pub blocks: Vec<BlockMeta>,
+}
+
+/// Un fichier modifié depuis moins longtemps est peut-être en cours d'écriture.
+const SETTLE: Duration = Duration::from_millis(200);
+
+/// État du fichier sur le disque par rapport au dernier alignement.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DiskState {
+    Same,
+    Changed,
+    Missing,
 }
 
 /// 上次和磁盘对齐时的版本。保存前用它判断文件有没有被别人改过。
@@ -120,6 +133,81 @@ impl DocSession {
         Ok(())
     }
 
+    /// Le disque a-t-il changé depuis le dernier alignement ? Appelé en boucle : le
+    /// contenu n'est relu que si la mtime ou la taille ont bougé.
+    pub fn check_disk(&mut self, now: SystemTime) -> DiskState {
+        let Some(stamp) = &mut self.stamp else {
+            return DiskState::Same;
+        };
+        // Une erreur autre que l'absence (droits, partage réseau) se revoit au tour suivant.
+        let unreadable = |e: std::io::Error| match e.kind() {
+            ErrorKind::NotFound => DiskState::Missing,
+            _ => DiskState::Same,
+        };
+        let meta = match std::fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(e) => return unreadable(e),
+        };
+        let mtime = meta.modified().ok();
+        if stamp.mtime == mtime && stamp.len == meta.len() {
+            return DiskState::Same;
+        }
+        // Une mtime dans le futur (horloge d'un serveur de fichiers) ne compte pas comme récente.
+        if mtime.is_some_and(|m| now.duration_since(m).is_ok_and(|age| age < SETTLE)) {
+            return DiskState::Same;
+        }
+        let disk = match std::fs::read(&self.path) {
+            Ok(disk) => disk,
+            Err(e) => return unreadable(e),
+        };
+        if stamp.matches(&disk) {
+            stamp.mtime = mtime;
+            return DiskState::Same;
+        }
+        DiskState::Changed
+    }
+
+    /// Le texte courant est-il celui du dernier alignement avec le disque ?
+    pub fn is_clean(&self) -> bool {
+        self.stamp
+            .as_ref()
+            .is_some_and(|s| s.matches(self.editor.doc.text().as_bytes()))
+    }
+
+    /// Recharge le fichier en n'appliquant que la partie qui diffère. Sans `force`,
+    /// des modifications locales font refuser (`local-changes`). `None` : texte identique.
+    pub fn reload(&mut self, force: bool) -> Result<Option<EditOut>, String> {
+        let (bytes, mtime) = self.read_disk()?;
+        let new = std::str::from_utf8(&bytes).map_err(|_| format!("{} n’est pas en UTF-8 valide", self.path))?;
+        if !force && !self.is_clean() {
+            return Err("local-changes".to_string());
+        }
+        let old = self.editor.doc.text();
+        let out = if old == new {
+            None
+        } else {
+            let (start, old_end, new_end) = diff_span(old, new);
+            Some(self.editor.replace_raw(start, old_end, &new[start..new_end]))
+        };
+        self.stamp = Some(DiskStamp::from_bytes(&bytes, mtime));
+        Ok(out)
+    }
+
+    /// Prend acte de la version du disque sans toucher au texte : le prochain
+    /// enregistrement l'écrasera.
+    pub fn keep_local(&mut self) -> Result<(), String> {
+        let (bytes, mtime) = self.read_disk()?;
+        self.stamp = Some(DiskStamp::from_bytes(&bytes, mtime));
+        Ok(())
+    }
+
+    /// La mtime est lue avant le contenu : une écriture entre les deux sera revue.
+    fn read_disk(&self) -> Result<(Vec<u8>, Option<SystemTime>), String> {
+        let mtime = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        let bytes = std::fs::read(&self.path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
+        Ok((bytes, mtime))
+    }
+
     /// 文件还在，并且内容和上次对齐时一致（只改了修改时间也算一致）。
     fn ensure_disk_current(&self) -> Result<(), String> {
         let path = Path::new(&self.path);
@@ -135,10 +223,10 @@ impl DocSession {
             return Ok(());
         }
         let disk = std::fs::read(path).map_err(|e| format!("Échec de la lecture de {} : {e}", self.path))?;
-        if disk.len() as u64 == stamp.len && fingerprint(&disk) == stamp.fp {
+        if stamp.matches(&disk) {
             return Ok(());
         }
-        Err("Le fichier a été modifié par un autre programme, rien n’a été écrasé. Utilisez Enregistrer sous.".to_string())
+        Err("disk-changed: Le fichier a été modifié par un autre programme, rien n’a été écrasé. Utilisez Enregistrer sous.".to_string())
     }
 }
 
@@ -150,6 +238,31 @@ impl DiskStamp {
             fp: fingerprint(bytes),
         }
     }
+
+    /// Même contenu (la mtime ne compte pas).
+    fn matches(&self, bytes: &[u8]) -> bool {
+        bytes.len() as u64 == self.len && fingerprint(bytes) == self.fp
+    }
+}
+
+/// Plage qui diffère entre deux textes, hors préfixe et suffixe communs, en octets :
+/// `(début, fin dans old, fin dans new)`, toujours sur des frontières de caractères.
+fn diff_span(old: &str, new: &str) -> (usize, usize, usize) {
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let mut start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut tail = a[start..]
+        .iter()
+        .rev()
+        .zip(b[start..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    while !old.is_char_boundary(a.len() - tail) || !new.is_char_boundary(b.len() - tail) {
+        tail -= 1;
+    }
+    (start, a.len() - tail, b.len() - tail)
 }
 
 /// 把路径收成稳定的绝对路径，用来判断两个标签是不是同一份文件。
@@ -275,11 +388,144 @@ mod tests {
         // 别人改过盘 → 拒绝覆盖，磁盘上仍是那份改动
         std::fs::write(&p2, "外部修改\n").unwrap();
         let err = s.save().unwrap_err();
-        assert!(err.contains("autre programme"), "{err}");
+        assert!(err.starts_with("disk-changed: "), "{err}");
         assert_eq!(std::fs::read_to_string(&p2).unwrap(), "外部修改\n");
 
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    /// Fichier temporaire propre au test, et sa session ouverte.
+    fn ouvrir(nom: &str, texte: &str) -> (std::path::PathBuf, DocSession) {
+        let p = std::env::temp_dir().join(format!("md_editor_reload_{}_{nom}.md", std::process::id()));
+        std::fs::write(&p, texte).unwrap();
+        let s = DocSession::open(p.to_str().unwrap()).unwrap();
+        (p, s)
+    }
+
+    /// Assez tard pour que l'écriture qui vient d'avoir lieu ne soit plus « récente ».
+    fn plus_tard() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(1)
+    }
+
+    fn dater(p: &Path, mtime: SystemTime) {
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(mtime).unwrap();
+    }
+
+    #[test]
+    fn ajout_externe_recharge_seulement_la_fin() {
+        let avant: String = (1..=10).map(|i| format!("Paragraphe {i} é\n\n")).collect();
+        let (p, mut s) = ouvrir("ajout", &avant);
+        let apres = format!("{avant}Ajout externe\n");
+        std::fs::write(&p, &apres).unwrap();
+
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Changed);
+        let out = s.reload(false).unwrap().unwrap();
+        assert!(!out.full);
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (10, 0, 1));
+        assert_eq!(out.html.len(), 1);
+        assert_eq!(out.block_count, 11);
+        assert_eq!(s.editor.doc.text(), apres);
+        assert!(s.is_clean());
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Same);
+
+        s.editor.undo().unwrap();
+        assert_eq!(s.editor.doc.text(), avant);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn modification_au_milieu_garde_les_blocs_voisins() {
+        let (p, mut s) = ouvrir("milieu", "# Titre\n\nun\n\ndeux é\n\ntrois\n\nquatre\n");
+        // `é` et `è` partagent leur premier octet : le diff doit reculer à la frontière
+        std::fs::write(&p, "# Titre\n\nun\n\ndeux è\n\nbis\n\ntrois\n\nquatre\n").unwrap();
+        let out = s.reload(false).unwrap().unwrap();
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (2, 1, 2));
+        assert_eq!(s.editor.doc.text(), std::fs::read_to_string(&p).unwrap());
+        assert_eq!(s.editor.blocks_html(0, 99).len(), 6);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn modifications_locales_refusent_le_rechargement_non_force() {
+        let (p, mut s) = ouvrir("local", "base\n");
+        s.editor.edit(0, 0, "local ");
+        std::fs::write(&p, "externe\n").unwrap();
+        assert!(!s.is_clean());
+        assert_eq!(s.reload(false).unwrap_err(), "local-changes");
+        assert_eq!(s.editor.doc.text(), "local base\n");
+        assert!(s.reload(true).unwrap().is_some());
+        assert_eq!(s.editor.doc.text(), "externe\n");
+        assert!(s.is_clean());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn remplacement_par_renommage_detecte() {
+        let (p, mut s) = ouvrir("renommage", "avant\n");
+        let tmp = p.with_extension("tmp");
+        std::fs::write(&tmp, "après\n").unwrap();
+        std::fs::rename(&tmp, &p).unwrap();
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Changed);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn meme_contenu_ou_mtime_seule_ne_changent_rien() {
+        let (p, mut s) = ouvrir("identique", "contenu\n");
+        std::fs::write(&p, "contenu\n").unwrap();
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Same);
+        dater(&p, SystemTime::now() - Duration::from_secs(60));
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Same);
+        assert!(s.reload(false).unwrap().is_none());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn ecriture_trop_recente_revue_au_tour_suivant() {
+        let (p, mut s) = ouvrir("recent", "avant\n");
+        std::fs::write(&p, "après, en cours\n").unwrap();
+        let now = SystemTime::now();
+        dater(&p, now - Duration::from_millis(50));
+        assert_eq!(s.check_disk(now), DiskState::Same);
+        assert_eq!(s.check_disk(now + Duration::from_secs(1)), DiskState::Changed);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn passage_de_crlf_a_lf() {
+        let (p, mut s) = ouvrir("eol", "un\r\n\r\ndeux\r\n");
+        std::fs::write(&p, "un\n\ndeux\n").unwrap();
+        s.reload(false).unwrap().unwrap();
+        assert_eq!(s.editor.doc.text().as_bytes(), std::fs::read(&p).unwrap());
+        s.editor.edit(2, 2, "\n");
+        assert!(!s.editor.doc.text().contains('\r'));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn fichier_supprime_ou_illisible() {
+        let (p, mut s) = ouvrir("absent", "texte\n");
+        std::fs::write(&p, [0xff, 0xfe]).unwrap();
+        assert!(s.reload(true).unwrap_err().contains("UTF-8"));
+        assert_eq!(s.editor.doc.text(), "texte\n");
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Missing);
+        assert_eq!(DocSession::empty().check_disk(plus_tard()), DiskState::Same);
+    }
+
+    #[test]
+    fn garder_le_texte_local_permet_d_enregistrer() {
+        let (p, mut s) = ouvrir("garder", "base\n");
+        s.editor.edit(0, 0, "local ");
+        std::fs::write(&p, "externe\n").unwrap();
+        assert!(s.save().is_err());
+        s.keep_local().unwrap();
+        assert_eq!(s.check_disk(plus_tard()), DiskState::Same);
+        assert!(!s.is_clean());
+        s.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "local base\n");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]
