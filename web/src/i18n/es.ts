@@ -63,7 +63,7 @@ export const es: Messages = {
   setSpellcheckHint: 'Corrector del navegador en el área de escritura',
   setRetention: 'Reglas de conservación',
   setVersionCount: (n: number) => `${n} ${n === 1 ? 'versión' : 'versiones'}`,
-  setUnlimited: 'Ilimitada',
+  setUnlimited: 'Ilimitado',
   setDays: (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`,
   setVersionsPerFile: 'Versiones por archivo',
   setVersionsPerFileHint: 'Al superar el límite, se eliminan las más antiguas',
