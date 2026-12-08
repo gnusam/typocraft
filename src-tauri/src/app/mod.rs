@@ -2,6 +2,8 @@ pub mod atomic;
 pub mod export;
 pub mod history;
 pub mod files;
+#[cfg(unix)]
+pub mod launch;
 pub mod media;
 pub mod notes;
 pub mod outline;
