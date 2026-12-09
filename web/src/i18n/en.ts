@@ -146,6 +146,11 @@ export const en: Messages = {
   readMetaColumn: (px: number) => `${px}px column`,
   readMetaFullWidth: 'full width',
   readResize: 'Drag to adjust the width',
+  sideCollapse: 'Collapse the panel',
+  sideExpand: 'Expand the panel',
+  sideResize: 'Drag to adjust the width, double-click for the default width',
+  sideToggleLibrary: 'Collapse or expand the library',
+  sideToggleOutline: 'Collapse or expand the outline',
   // export
   exportDescription: 'Exports the whole document (PDF written directly; PNG rendered as a single long image)',
   exportPngFailed: 'Failed to convert the canvas to PNG',

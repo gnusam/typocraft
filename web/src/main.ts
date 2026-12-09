@@ -34,6 +34,7 @@ import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
 import { createLibrary, type NoteCard } from './library'
+import { makeSidePanel } from './sidepanel'
 import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
   createCommandPalette,
@@ -3228,6 +3229,15 @@ const library = createLibrary({
   onTags: (note, tags) => void updateNote(note, { tags }),
 })
 
+/** Les panneaux latéraux changent la largeur du texte : relayout à la fin, update pendant le glissement. */
+const sideLayout = (done: boolean): void => {
+  if (!v) return
+  if (done) v.relayout()
+  else v.update()
+}
+const librarySide = makeSidePanel(library.el, { key: 'library', label: i18n.htmlLibrary, min: 180, max: 520, def: 232, onLayout: sideLayout })
+const outlineSide = makeSidePanel(outlinePanel.el, { key: 'outline', label: i18n.outlineTitle, min: 140, max: 420, def: 176, onLayout: sideLayout })
+
 /** Dossier listé, choisi par Rust selon l'onglet. Distinct de `settings.notes_root`, qui est persisté. */
 let libraryRoot = ''
 /** Origine de ce dossier : `session` (choisi pour la session), `document` ou `settings`. */
@@ -3319,8 +3329,13 @@ async function toggleOutline() {
   if (prefs.mode === 'minimal') {
     prefs.mode = 'detailed'
     prefs.showOutline = true
+    outlineSide.setCollapsed(false)
+  } else if (prefs.showOutline && outlineSide.collapsed) {
+    // Plan replié : le raccourci le déplie au lieu de le masquer.
+    outlineSide.setCollapsed(false)
   } else {
     prefs.showOutline = !prefs.showOutline
+    if (prefs.showOutline) outlineSide.setCollapsed(false)
   }
   savePrefs()
   applyPrefs()
@@ -3543,6 +3558,8 @@ const baseCommands: CommandItem[] = [
   { id: 'theme', group: i18n.appGroupApplication, label: i18n.htmlThemeTitle, run: () => void toggleTheme() },
   { id: 'mode', group: i18n.appGroupApplication, label: i18n.appCmdToggleMode, hint: 'Ctrl+Shift+M', run: toggleMode },
   { id: 'library', group: i18n.htmlMenuView, label: i18n.htmlLibrary, run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); library.el.querySelector<HTMLElement>('#lib-nav')?.focus() } },
+  { id: 'library-fold', group: i18n.htmlMenuView, label: i18n.sideToggleLibrary, run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); librarySide.toggleCollapsed() } },
+  { id: 'outline-fold', group: i18n.htmlMenuView, label: i18n.sideToggleOutline, run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); outlineSide.toggleCollapsed() } },
   { id: 'new', group: i18n.htmlMenuFile, label: i18n.tabsNew, hint: 'Ctrl+N', run: () => void newDoc() },
   { id: 'open', group: i18n.htmlMenuFile, label: i18n.appCmdOpen, hint: 'Ctrl+O', run: () => void doOpen() },
   { id: 'save', group: i18n.htmlMenuFile, label: i18n.commonSave, hint: 'Ctrl+S', run: () => void doSave() },

@@ -148,6 +148,11 @@ export const fr = {
   readMetaColumn: (px: number) => `colonne ${px}px`,
   readMetaFullWidth: 'pleine largeur',
   readResize: 'Glisser pour ajuster la largeur',
+  sideCollapse: 'Replier le panneau',
+  sideExpand: 'Déplier le panneau',
+  sideResize: 'Glisser pour ajuster la largeur, double-clic pour la largeur par défaut',
+  sideToggleLibrary: 'Replier ou déplier la bibliothèque',
+  sideToggleOutline: 'Replier ou déplier le plan',
   // export
   exportDescription: 'Exporte tout le document (PDF écrit directement ; PNG rendu en une seule image longue)',
   exportPngFailed: 'Échec de la conversion du canvas en PNG',

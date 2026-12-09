@@ -593,7 +593,7 @@ html[data-mode='minimal'] #statusbar {
   flex: none;
   display: flex;
   flex-direction: column;
-  width: 232px;
+  width: var(--side-w, 232px);
   min-height: 0;
   background: var(--bg-outline);
   border-right: 1px solid var(--border);
@@ -813,7 +813,7 @@ html[data-mode='minimal'] #library {
 /* --- 左侧大纲（详细模式）--- */
 #outline-panel {
   flex: none;
-  width: 176px;
+  width: var(--side-w, 176px);
   background: var(--bg-outline);
   border-right: 1px solid var(--border);
   padding: 14px 10px 18px;
@@ -822,6 +822,111 @@ html[data-mode='minimal'] #library {
 
 html[data-mode='minimal'] #outline-panel {
   display: none !important;
+}
+
+/* --- Panneaux latéraux : repli et largeur réglable (sidepanel.ts) --- */
+.side-panel {
+  position: relative;
+}
+
+.side-fold {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-faint);
+  font-size: 15px;
+  line-height: 18px;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.side-panel:hover .side-fold,
+.side-fold:focus-visible {
+  opacity: 1;
+}
+
+.side-fold:hover {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+
+#outline-panel .panel-title {
+  padding-right: 26px;
+}
+
+#library.side-panel #lib-nav {
+  padding-top: 30px;
+}
+
+.side-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.side-resize:hover,
+.side-panel.resizing .side-resize {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.side-panel.resizing {
+  user-select: none;
+}
+
+.side-rail {
+  display: none;
+}
+
+/* Les id (#library, #outline-panel) fixent largeur et marges : le repli doit passer devant. */
+.side-panel.collapsed {
+  display: flex;
+  flex-direction: column;
+  width: 26px !important;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.side-panel.collapsed > :not(.side-fold):not(.side-rail) {
+  display: none !important;
+}
+
+.side-panel.collapsed .side-fold {
+  position: static;
+  flex: none;
+  margin: 8px auto 0;
+  opacity: 1;
+}
+
+.side-panel.collapsed .side-rail {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  padding-top: 10px;
+  cursor: pointer;
+}
+
+.side-panel.collapsed .side-rail:hover {
+  background: var(--code-bg);
+}
+
+.side-rail span {
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+  white-space: nowrap;
 }
 
 #outline-panel .panel-title {
