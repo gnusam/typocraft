@@ -26,6 +26,13 @@ pub(crate) fn write_error(path: &Path, e: std::io::Error) -> String {
 
 /// 把 `bytes` 写到 `path`。写一半失败时，`path` 要么还是旧内容，要么已经是完整的新内容。
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    atomic_write_mode(path, bytes, None)
+}
+
+/// Comme `atomic_write`. Avec `Some(mode)`, le temporaire reçoit ces droits avant
+/// d'être écrit et un échec arrête tout : le `rename` ne publie jamais un fichier
+/// aux droits incomplets. Sans effet hors unix.
+pub fn atomic_write_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -41,11 +48,16 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         // 原文件的 mode 就没了——`chmod 600` 的笔记保存一次就变成 644。
         #[cfg(unix)]
         {
-            if let Ok(meta) = std::fs::metadata(path) {
+            use std::os::unix::fs::PermissionsExt;
+            if let Some(mode) = mode {
+                file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+            } else if let Ok(meta) = std::fs::metadata(path) {
                 // 设不上就算了（比如 exFAT 这种没有 mode 的文件系统）：内容已经写对了。
                 let _ = file.set_permissions(meta.permissions());
             }
         }
+        #[cfg(not(unix))]
+        let _ = mode;
         file.write_all(bytes)?;
         file.sync_all()?;
         Ok::<(), std::io::Error>(())

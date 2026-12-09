@@ -21,7 +21,7 @@ use reqwest::StatusCode;
 use semver::Version;
 use serde::Deserialize;
 
-use super::atomic::atomic_write;
+use super::atomic::atomic_write_mode;
 
 /// Entrée du binaire Linux nu dans `platforms` (le plugin Tauri ne la lit jamais).
 pub const PLATFORM_KEY: &str = "linux-x86_64-bin";
@@ -63,7 +63,10 @@ pub enum UpdateError {
     TimedOut,
     /// Plus de `MAX_REDIRECTS` redirections.
     Redirects,
-    /// Échec de `atomic_write` ou des droits : le binaire installé n'a pas changé.
+    /// Binaire signé qui n'est pas un exécutable ELF x86-64.
+    NotElf,
+    /// Échec de `atomic_write_mode`, droits du temporaire compris : le binaire
+    /// installé n'a pas changé.
     Write(String),
 }
 
@@ -85,6 +88,7 @@ impl fmt::Display for UpdateError {
             Self::TooLarge(limit) => write!(f, "réponse de plus de {limit} octets"), // i18n: diagnostic
             Self::TimedOut => write!(f, "délai de téléchargement dépassé"), // i18n: diagnostic
             Self::Redirects => write!(f, "plus de {MAX_REDIRECTS} redirections"), // i18n: diagnostic
+            Self::NotElf => write!(f, "binaire signé mais pas un exécutable Linux x86-64"), // i18n: diagnostic
             Self::Write(e) => write!(f, "remplacement du binaire : {e}"), // i18n: diagnostic
         }
     }
@@ -298,6 +302,9 @@ fn client(loopback_http: bool) -> Result<Client, UpdateError> {
 /// Erreur `reqwest` vers `UpdateError`, causes comprises pour le journal ; un refus
 /// de la politique de redirection ressort tel quel.
 fn http_error(e: reqwest::Error) -> UpdateError {
+    if e.is_timeout() {
+        return UpdateError::TimedOut;
+    }
     let mut message = e.to_string();
     let mut source = std::error::Error::source(&e);
     while let Some(inner) = source {
@@ -313,13 +320,22 @@ fn http_error(e: reqwest::Error) -> UpdateError {
 /// Corps de `url` en mémoire, `limit` octets au plus : adresse et redirections
 /// soumises à `check_url`, statut 200 exigé, `TIMEOUT` au total.
 pub fn download(url: &str, limit: u64, loopback_http: bool) -> Result<Vec<u8>, UpdateError> {
+    download_within(url, limit, loopback_http, TIMEOUT)
+}
+
+fn download_within(
+    url: &str,
+    limit: u64,
+    loopback_http: bool,
+    timeout: Duration,
+) -> Result<Vec<u8>, UpdateError> {
     check_url(url, loopback_http)?;
     // Le délai de `reqwest` blocking vaut pour chaque lecture : l'échéance totale
     // est tenue ici.
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let response = client(loopback_http)?
         .get(url)
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .send()
         .map_err(http_error)?;
     if response.status() != StatusCode::OK {
@@ -339,6 +355,7 @@ pub fn download(url: &str, limit: u64, loopback_http: bool) -> Result<Vec<u8>, U
             Ok(0) => break,
             Ok(n) => body.extend_from_slice(&chunk[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if is_timeout(&e) => return Err(UpdateError::TimedOut),
             Err(e) => return Err(UpdateError::Download(e.to_string())),
         }
     }
@@ -348,18 +365,56 @@ pub fn download(url: &str, limit: u64, loopback_http: bool) -> Result<Vec<u8>, U
     Ok(body)
 }
 
-/// Remplace `target` par `bytes` (temporaire `typocraft.<pid>.tmp` dans le même
-/// dossier, puis `rename`), puis force les droits 0755. Le processus en cours garde
-/// l'ancien inode ; en cas d'échec, l'ancien binaire reste en place sans temporaire.
-pub fn replace_binary(bytes: &[u8], target: &Path) -> Result<(), UpdateError> {
-    atomic_write(target, bytes).map_err(UpdateError::Write)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| UpdateError::Write(format!("{} : {e}", target.display())))?;
+/// Lecture du corps arrivée au délai : `reqwest` blocking l'enveloppe dans une
+/// `io::Error` de genre `Other`.
+fn is_timeout(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::TimedOut
+        || e
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+            .is_some_and(reqwest::Error::is_timeout)
+}
+
+/// En-tête ELF 64 bits petit-boutiste, machine x86-64. La signature ne dit pas pour
+/// quelle plateforme le fichier a été signé : l'installeur Windows de même version
+/// porte une signature tout aussi valide.
+fn is_elf_x86_64(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x7fELF\x02\x01") && bytes.get(18..20) == Some(&[0x3E, 0][..])
+}
+
+/// Supprime les temporaires `typocraft.<pid>.tmp` qu'une écriture interrompue (arrêt
+/// de Typocraft en plein remplacement) a laissés à côté de `target`. Fichiers
+/// réguliers seulement, jamais un lien ; au mieux, sans bloquer la mise à jour.
+fn remove_stale_temporaries(target: &Path) {
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let pid = file_name
+            .to_str()
+            .and_then(|n| n.strip_prefix(name))
+            .and_then(|n| n.strip_prefix('.'))
+            .and_then(|n| n.strip_suffix(".tmp"));
+        let stale = pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        let path = entry.path();
+        if stale && std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
-    Ok(())
+}
+
+/// Remplace `target` par `bytes` : temporaire `typocraft.<pid>.tmp` dans le même
+/// dossier, mis en 0755 avant d'être écrit, puis `rename`. Le processus en cours
+/// garde l'ancien inode. `Err` : l'ancien binaire est intact, sans temporaire ;
+/// `Ok` : le nouveau est en place, en 0755.
+pub fn replace_binary(bytes: &[u8], target: &Path) -> Result<(), UpdateError> {
+    remove_stale_temporaries(target);
+    atomic_write_mode(target, bytes, Some(0o755)).map_err(UpdateError::Write)
 }
 
 /// Un contrôle complet : manifeste, choix, téléchargement, signature, puis
@@ -390,6 +445,11 @@ fn check_with_limit(
     };
     let bytes = download(&candidate.url, limit, cfg.loopback_http)?;
     verify(&bytes, &candidate.signature, &cfg.pubkey, &candidate.version)?;
+    // Un manifeste falsifié peut mettre sous l'entrée Linux l'URL et la signature,
+    // authentiques, de l'installeur Windows de même version.
+    if !is_elf_x86_64(&bytes) {
+        return Err(UpdateError::NotElf);
+    }
     replace_binary(&bytes, target)?;
     Ok(Some(candidate.version))
 }
@@ -405,6 +465,9 @@ mod tests {
         include_str!("../../tests/fixtures/update/payload-no-version.bin.sig");
     const SIG_OTHER_KEY: &str =
         include_str!("../../tests/fixtures/update/payload-other-key.bin.sig");
+    /// Signé pour 1.2.3 par la clé de test, mais sans en-tête ELF.
+    const NOT_ELF: &[u8] = include_bytes!("../../tests/fixtures/update/not-elf.bin");
+    const SIG_NOT_ELF: &str = include_str!("../../tests/fixtures/update/not-elf.bin.sig");
 
     fn v(text: &str) -> Version {
         Version::parse(text).unwrap()
@@ -598,6 +661,25 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn en_tete_elf_x86_64() {
+        assert!(is_elf_x86_64(PAYLOAD));
+        assert!(!is_elf_x86_64(NOT_ELF));
+        // aarch64, 32 bits, gros-boutiste, tronqué.
+        let mut arm = PAYLOAD.to_vec();
+        arm[18] = 0xB7;
+        assert!(!is_elf_x86_64(&arm));
+        let mut elf32 = PAYLOAD.to_vec();
+        elf32[4] = 1;
+        assert!(!is_elf_x86_64(&elf32));
+        let mut big = PAYLOAD.to_vec();
+        big[5] = 2;
+        assert!(!is_elf_x86_64(&big));
+        assert!(!is_elf_x86_64(&PAYLOAD[..19]));
+        // La signature de not-elf.bin est valide : seul l'en-tête le refuse.
+        assert_eq!(verify(NOT_ELF, SIG_NOT_ELF, PUBKEY, &v("1.2.3")), Ok(()));
+    }
+
     /// Réseau sur la boucle locale et disque, avec les fixtures signées pour 1.2.3.
     #[cfg(unix)]
     mod transfer {
@@ -616,6 +698,15 @@ mod tests {
 
         impl Server {
             fn start(route: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> Self {
+                Self::start_holding(Duration::ZERO, route)
+            }
+
+            /// Garde chaque connexion ouverte `hold` après la réponse : un corps plus
+            /// court que son `Content-Length` laisse alors le client en attente.
+            fn start_holding(
+                hold: Duration,
+                route: impl Fn(&str, &str) -> Vec<u8> + Send + 'static,
+            ) -> Self {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                 let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
                 let hits = Arc::new(Mutex::new(Vec::new()));
@@ -640,6 +731,7 @@ mod tests {
                         }
                         h.lock().unwrap().push(path.clone());
                         let _ = (&stream).write_all(&route(&b, &path));
+                        std::thread::sleep(hold);
                     }
                 });
                 Self { base, hits }
@@ -688,13 +780,17 @@ mod tests {
         /// Comme une release GitHub : manifeste et binaire derrière une redirection
         /// `latest/download`, binaire servi par `/assets/bin`.
         fn release(signature: &'static str) -> Server {
+            release_of(PAYLOAD, signature)
+        }
+
+        fn release_of(payload: &'static [u8], signature: &'static str) -> Server {
             Server::start(move |base, path| match path {
                 "/latest/download/latest.json" => found(&format!("{base}/download/v1.2.3/latest.json")),
                 "/download/v1.2.3/latest.json" => {
                     ok(&manifest_json("1.2.3", &format!("{base}/download/v1.2.3/bin"), signature))
                 }
                 "/download/v1.2.3/bin" => found(&format!("{base}/assets/bin")),
-                "/assets/bin" => ok(PAYLOAD),
+                "/assets/bin" => ok(payload),
                 _ => not_found(),
             })
         }
@@ -763,6 +859,71 @@ mod tests {
             assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
             assert_eq!(temporaries(&target), Vec::<String>::new());
             let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn signe_mais_non_elf_binaire_intact() {
+            // Fichier et signature authentiques, version comprise, mais pas un
+            // exécutable Linux : l'installeur Windows sous l'entrée Linux.
+            let (home, target) = installed("pe");
+            let server = release_of(NOT_ELF, SIG_NOT_ELF);
+            assert_eq!(
+                check_once(
+                    &server.config("/latest/download/latest.json"),
+                    PLATFORM_KEY,
+                    &v("1.2.2"),
+                    None,
+                    &target,
+                ),
+                Err(UpdateError::NotElf)
+            );
+            assert_eq!(server.hits("/assets/bin"), 1);
+            assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
+            assert_eq!(temporaries(&target), Vec::<String>::new());
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn temporaires_orphelins_supprimes() {
+            let (home, target) = installed("orphans");
+            let dir = target.parent().unwrap();
+            std::fs::write(dir.join("typocraft.4242.tmp"), b"interrompu").unwrap();
+            std::fs::write(dir.join("typocraft.notes.tmp"), b"autre").unwrap();
+            std::fs::write(dir.join("ailleurs"), b"cible").unwrap();
+            std::os::unix::fs::symlink("ailleurs", dir.join("typocraft.4243.tmp")).unwrap();
+
+            replace_binary(PAYLOAD, &target).unwrap();
+
+            assert!(!dir.join("typocraft.4242.tmp").exists());
+            // Un lien n'est jamais suivi ni supprimé, un nom hors motif reste.
+            let link = std::fs::symlink_metadata(dir.join("typocraft.4243.tmp")).unwrap();
+            assert!(link.file_type().is_symlink());
+            assert_eq!(std::fs::read(dir.join("ailleurs")).unwrap(), b"cible");
+            assert!(dir.join("typocraft.notes.tmp").exists());
+            assert_eq!(std::fs::read(&target).unwrap(), PAYLOAD);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn delai_depasse() {
+            // En-têtes qui n'arrivent pas, puis corps interrompu au milieu.
+            let server = Server::start_holding(Duration::from_secs(3), |_, path| match path {
+                "/muet" => {
+                    std::thread::sleep(Duration::from_secs(3));
+                    not_found()
+                }
+                "/coupe" => b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\ndix octets".to_vec(),
+                _ => not_found(),
+            });
+            let quick = Duration::from_millis(500);
+            assert_eq!(
+                download_within(&format!("{}/coupe", server.base), 1024, true, quick),
+                Err(UpdateError::TimedOut)
+            );
+            assert_eq!(
+                download_within(&format!("{}/muet", server.base), 1024, true, quick),
+                Err(UpdateError::TimedOut)
+            );
         }
 
         #[test]
