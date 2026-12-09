@@ -1188,7 +1188,7 @@ pub fn run() {
     // fenêtre, pour que `update_status` réponde dès le premier appel.
     let update_target = app::update::eligible_target();
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             let cwd = std::path::Path::new(&cwd);
@@ -1221,7 +1221,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(app::i18n::plugin())
+        .plugin(app::i18n::plugin());
+    // Mise à jour Windows : le plugin officiel, piloté depuis `app::update` (aucune
+    // API JS, aucune capability).
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder
         .manage(AppState {
             pending: Mutex::new(pending),
             docs: Mutex::new(HashMap::new()),
@@ -1352,6 +1357,12 @@ pub fn run() {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
+        }
+        // Windows : installe la version préparée à la fermeture ; le plugin lance
+        // l'installeur silencieux puis termine le processus.
+        #[cfg(windows)]
+        if matches!(event, tauri::RunEvent::Exit) {
+            app_handle.state::<app::update::UpdateState>().install_staged();
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (app_handle, event);

@@ -69,6 +69,17 @@ pub enum UpdateError {
     /// Échec de `atomic_write_mode`, droits du temporaire compris : le binaire
     /// installé n'a pas changé.
     Write(String),
+    /// Erreur du plugin `tauri-plugin-updater` (Windows) : contrôle, signature,
+    /// téléchargement ou installeur.
+    #[cfg(windows)]
+    Plugin(String),
+}
+
+#[cfg(windows)]
+impl From<tauri_plugin_updater::Error> for UpdateError {
+    fn from(e: tauri_plugin_updater::Error) -> Self {
+        Self::Plugin(e.to_string())
+    }
 }
 
 impl fmt::Display for UpdateError {
@@ -91,6 +102,8 @@ impl fmt::Display for UpdateError {
             Self::Redirects => write!(f, "plus de {MAX_REDIRECTS} redirections"), // i18n: diagnostic
             Self::NotElf => write!(f, "binaire signé mais pas un exécutable Linux x86-64"), // i18n: diagnostic
             Self::Write(e) => write!(f, "remplacement du binaire : {e}"), // i18n: diagnostic
+            #[cfg(windows)]
+            Self::Plugin(e) => write!(f, "plugin de mise à jour : {e}"), // i18n: diagnostic
         }
     }
 }
@@ -497,6 +510,10 @@ pub struct UpdateStatus {
 pub struct UpdateState {
     supported: bool,
     staged: Mutex<Option<String>>,
+    /// Windows : l'`Update` du plugin et l'installeur déjà téléchargé et vérifié,
+    /// gardés en mémoire jusqu'au `RunEvent::Exit`.
+    #[cfg(windows)]
+    pending: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>,
 }
 
 impl UpdateState {
@@ -504,6 +521,24 @@ impl UpdateState {
         Self {
             supported,
             staged: Mutex::new(None),
+            #[cfg(windows)]
+            pending: Mutex::new(None),
+        }
+    }
+
+    /// Windows, au `RunEvent::Exit` : lance l'installeur de la version préparée, s'il
+    /// y en a une. Le plugin vérifie la signature une dernière fois, lance l'installeur
+    /// puis termine le processus ; un échec n'empêche pas la sortie et s'écrit dans le
+    /// journal.
+    #[cfg(windows)]
+    pub fn install_staged(&self) {
+        let pending = self.pending.lock().unwrap().take();
+        let Some((update, bytes)) = pending else {
+            return;
+        };
+        eprintln!("typocraft: mise à jour : installation de la version {} à la fermeture", update.version); // i18n: diagnostic
+        if let Err(e) = update.install(&bytes) {
+            eprintln!("typocraft: mise à jour : {}", UpdateError::from(e));
         }
     }
 
@@ -545,7 +580,8 @@ impl UpdateState {
 
 /// Binaire que cette copie remplacerait, si elle est éligible : `install_target` sur
 /// `current_exe()` canonicalisé (brut si la canonicalisation échoue, pour qu'un
-/// ` (deleted)` reste refusé) et `$HOME` brut. Toujours `None` hors Linux.
+/// ` (deleted)` reste refusé) et `$HOME` brut. Sous Windows : `nsis_install` sur
+/// `current_exe()`. Toujours `None` ailleurs.
 pub fn eligible_target() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
@@ -554,8 +590,24 @@ pub fn eligible_target() -> Option<PathBuf> {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         install_target(&exe, &home, cfg!(debug_assertions), super::settings::profile())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().ok()?;
+        nsis_install(&exe, cfg!(debug_assertions), super::settings::profile())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     None
+}
+
+/// Exécutable que le plugin mettrait à jour sous Windows, si cette copie est
+/// éligible (réglage mis à part) : build release, aucun profil, et `uninstall.exe` à
+/// côté de `exe`, marque d'une installation par le NSIS de Typocraft.
+pub fn nsis_install(exe: &Path, debug: bool, profile: Option<&str>) -> Option<PathBuf> {
+    if debug || profile.is_some() {
+        return None;
+    }
+    let marker = exe.parent()?.join("uninstall.exe");
+    marker.is_file().then(|| exe.to_path_buf())
 }
 
 /// Secondes de `TYPOCRAFT_UPDATE_DELAY`.
@@ -565,14 +617,19 @@ fn parse_delay(text: &str) -> Option<Duration> {
 
 /// Lance le cycle de contrôle dans un thread à lui, depuis `.setup` : jamais sur le
 /// thread principal ni pendant un appel IPC. `target` vient de `eligible_target` ;
-/// `None` : une ligne de journal et rien d'autre. Sans effet hors Linux.
+/// `None` : une ligne de journal et rien d'autre. Sans effet hors Linux et Windows.
 pub fn start(app: &tauri::AppHandle, target: Option<PathBuf>) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         let Some(target) = target else {
             eprintln!("typocraft: mise à jour : copie non installée, aucun contrôle");
             return;
         };
+        // Windows : le plugin retrouve seul l'installation, seule l'éligibilité compte.
+        #[cfg(windows)]
+        let _ = target;
+        // Windows : l'endpoint est celui du plugin, `TYPOCRAFT_UPDATE_URL` n'y sert pas.
+        #[cfg(target_os = "linux")]
         let mut cfg = match UpdaterConfig::from_config(app.config()) {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -580,6 +637,7 @@ pub fn start(app: &tauri::AppHandle, target: Option<PathBuf>) {
                 return;
             }
         };
+        #[cfg(target_os = "linux")]
         if let Some(url) = std::env::var("TYPOCRAFT_UPDATE_URL").ok().filter(|u| !u.is_empty()) {
             eprintln!("typocraft: mise à jour : manifeste de test {url}");
             cfg.endpoint = url;
@@ -598,35 +656,79 @@ pub fn start(app: &tauri::AppHandle, target: Option<PathBuf>) {
         let app = app.clone();
         let spawned = std::thread::Builder::new()
             .name("typocraft-update".into())
-            .spawn(move || run_cycles(&app, &cfg, &target, delay));
+            .spawn(move || {
+                #[cfg(target_os = "linux")]
+                {
+                    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("version de Cargo.toml");
+                    run_cycles(&app, delay, |_, staged| {
+                        check_once(&cfg, PLATFORM_KEY, &current, staged, &target)
+                    });
+                }
+                #[cfg(windows)]
+                run_cycles(&app, delay, check_windows);
+            });
         if let Err(e) = spawned {
             eprintln!("typocraft: mise à jour : thread non lancé : {e}");
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (app, target);
 }
 
 /// Boucle du thread de contrôle : le réglage est relu à chaque cycle, une ligne de
 /// journal par cycle, et `update-ready` (la version en texte) après un succès.
-#[cfg(target_os = "linux")]
-fn run_cycles(app: &tauri::AppHandle, cfg: &UpdaterConfig, target: &Path, delay: Duration) {
+/// `check` reçoit la version déjà préparée et rend celle qu'il vient de préparer.
+#[cfg(any(target_os = "linux", windows))]
+fn run_cycles(
+    app: &tauri::AppHandle,
+    delay: Duration,
+    check: impl Fn(&tauri::AppHandle, Option<&Version>) -> Result<Option<Version>, UpdateError>,
+) {
     use tauri::{Emitter, Manager};
 
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("version de Cargo.toml");
     std::thread::sleep(delay);
     loop {
         let state = app.state::<UpdateState>();
         let enabled = super::settings::load_settings().auto_update;
-        let step = state.step(enabled, |staged| {
-            check_once(cfg, PLATFORM_KEY, &current, staged, target)
-        });
+        let step = state.step(enabled, |staged| check(app, staged));
         eprintln!("typocraft: mise à jour : {step}");
         if let Step::Staged(version) = &step {
             let _ = app.emit("update-ready", version.to_string());
         }
         std::thread::sleep(INTERVAL);
     }
+}
+
+/// Un contrôle Windows par le plugin : `check`, puis `download` (signature et
+/// version signée vérifiées par le plugin, `requireSignedVersion`), octets gardés en
+/// mémoire avec l'`Update` jusqu'à `install_staged`. Une version qui ne dépasse pas
+/// celle déjà préparée n'est pas retéléchargée. `restart_after_install(false)` : la
+/// nouvelle version ne tourne qu'au prochain démarrage.
+#[cfg(windows)]
+fn check_windows(
+    app: &tauri::AppHandle,
+    staged: Option<&Version>,
+) -> Result<Option<Version>, UpdateError> {
+    use tauri::{async_runtime::block_on, Manager};
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app
+        .updater_builder()
+        .restart_after_install(false)
+        .timeout(TIMEOUT)
+        .build()?;
+    let Some(update) = block_on(updater.check())? else {
+        return Ok(None);
+    };
+    let version = parse_version(&update.version).ok_or_else(|| {
+        UpdateError::Plugin(format!("version annoncée illisible : {}", update.version)) // i18n: diagnostic
+    })?;
+    if staged.is_some_and(|s| version <= *s) {
+        return Ok(None);
+    }
+    let bytes = block_on(update.download(|_, _| {}, || {}))?;
+    *app.state::<UpdateState>().pending.lock().unwrap() = Some((update, bytes));
+    Ok(Some(version))
 }
 
 #[cfg(test)]
@@ -912,6 +1014,22 @@ mod tests {
             "version 0.3.1 préparée pour le prochain démarrage"
         );
         assert_eq!(Step::Failed(UpdateError::Status(404)).to_string(), "réponse HTTP 404");
+    }
+
+    #[test]
+    fn eligibilite_windows() {
+        let dir = std::env::temp_dir().join(format!("typocraft_update_nsis_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("typocraft.exe");
+        std::fs::write(&exe, b"exe").unwrap();
+        // Sans `uninstall.exe` : copie portable ou binaire de build.
+        assert_eq!(nsis_install(&exe, false, None), None);
+        std::fs::write(dir.join("uninstall.exe"), b"nsis").unwrap();
+        assert_eq!(nsis_install(&exe, false, None), Some(exe.clone()));
+        assert_eq!(nsis_install(&exe, true, None), None);
+        assert_eq!(nsis_install(&exe, false, Some("test")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Réseau sur la boucle locale et disque, avec les fixtures signées pour 1.2.3.
