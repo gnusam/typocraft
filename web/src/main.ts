@@ -886,6 +886,8 @@ async function closeTab(id: string): Promise<boolean> {
   }
   await invoke('close_document', { tab: id })
   dropImgBytes(id)
+  // Note créée par « Nouveau » et fermée sans contenu enregistré : Rust la supprime.
+  const discarded = t.path ? await invoke<boolean>('discard_new_note', { path: t.path }).catch(() => false) : false
   const i = tabs.indexOf(t)
   tabs.splice(i, 1)
   if (curId === id) {
@@ -895,6 +897,7 @@ async function closeTab(id: string): Promise<boolean> {
     else await newDoc()
   }
   renderTabBar()
+  if (discarded) void refreshLibrary()
   return true
 }
 

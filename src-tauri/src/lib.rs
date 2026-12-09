@@ -44,6 +44,8 @@ pub struct AppState {
     read_only: AtomicBool,
     /// Dossier de bibliothèque choisi pour la session (ligne de commande ou dialogue).
     library_root: Mutex<Option<String>>,
+    /// Notes créées vides par « Nouveau » pendant la session : fermées sans contenu, elles disparaissent.
+    created_notes: Mutex<HashSet<String>>,
 }
 
 /// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
@@ -378,7 +380,42 @@ fn create_library_note(state: &AppState, tab: &str, confirmed: Option<&str>) -> 
     }
     let path = app::notes::create(&root)?;
     grant(state, &path)?;
+    state.created_notes.lock().unwrap().insert(path.clone());
     Ok(path)
+}
+
+/// Supprime une note créée par « Nouveau » pendant cette session si elle est toujours vide sur
+/// le disque (ni éditée ni enregistrée). Tout autre fichier est laissé tel quel. Rend `true` si
+/// la note a été supprimée.
+#[tauri::command]
+fn discard_new_note(path: String, state: tauri::State<AppState>) -> Result<bool, String> {
+    discard_empty_note(&state, &path)
+}
+
+fn discard_empty_note(state: &AppState, path: &str) -> Result<bool, String> {
+    let Ok(key) = canonical_key(path) else {
+        return Ok(false);
+    };
+    if !state.created_notes.lock().unwrap().remove(&key) {
+        return Ok(false);
+    }
+    // Encore ouverte dans un autre onglet : on la garde, et elle reste candidate.
+    if state.docs.lock().unwrap().values().any(|d| d.path == key) {
+        state.created_notes.lock().unwrap().insert(key);
+        return Ok(false);
+    }
+    remove_if_empty(&key)
+}
+
+/// Supprime le fichier s'il existe et ne contient rien.
+fn remove_if_empty(key: &str) -> Result<bool, String> {
+    match std::fs::metadata(key) {
+        Ok(m) if m.is_file() && m.len() == 0 => {
+            std::fs::remove_file(key).map_err(|e| e.to_string())?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// 选择笔记库目录，写入设置。
@@ -955,7 +992,12 @@ fn set_close_ready(state: tauri::State<AppState>) {
 /// 权限，默认 capability 没有，Tauri 会拒绝 → 用户点右上角 X 看起来毫无反应。
 /// 走 Rust 命令不走前端权限表，三平台行为一致。
 #[tauri::command]
-fn close_main_window(app: tauri::AppHandle) {
+fn close_main_window(app: tauri::AppHandle, state: tauri::State<AppState>) {
+    // Les questions d'enregistrement sont déjà posées : une note neuve restée vide part avec la fenêtre.
+    let created: Vec<String> = state.created_notes.lock().unwrap().drain().collect();
+    for key in created {
+        let _ = remove_if_empty(&key);
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.destroy();
     }
@@ -1174,6 +1216,7 @@ pub fn run() {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(library_root),
+            created_notes: Mutex::new(HashSet::new()),
         })
         .menu(build_menu)
         // 菜单条目不做任何事：把 id 发给前端，由前端的命令分发统一处理。
@@ -1214,6 +1257,7 @@ pub fn run() {
             claim_library_note,
             set_note_meta,
             create_note,
+            discard_new_note,
             pick_notes_root,
             trash_file,
             trash_list,
@@ -1299,6 +1343,47 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    fn state_vide() -> AppState {
+        AppState {
+            pending: Mutex::new(Vec::new()),
+            docs: Mutex::new(HashMap::new()),
+            granted: Mutex::new(HashSet::new()),
+            close_ready: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
+            library_root: Mutex::new(None),
+            created_notes: Mutex::new(HashSet::new()),
+        }
+    }
+
+    #[test]
+    fn note_neuve_vide_supprimee_a_la_fermeture() {
+        let dir = std::env::temp_dir().join(format!("typocraft-discard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        let st = state_vide();
+
+        // Créée puis fermée sans contenu : supprimée.
+        let vide = app::notes::create(&root).unwrap();
+        st.created_notes.lock().unwrap().insert(vide.clone());
+        assert!(discard_empty_note(&st, &vide).unwrap());
+        assert!(!std::path::Path::new(&vide).exists());
+
+        // Créée puis enregistrée avec du texte : gardée.
+        let remplie = app::notes::create(&root).unwrap();
+        st.created_notes.lock().unwrap().insert(remplie.clone());
+        std::fs::write(&remplie, "# Titre\n").unwrap();
+        assert!(!discard_empty_note(&st, &remplie).unwrap());
+        assert!(std::path::Path::new(&remplie).exists());
+
+        // Fichier vide que l'application n'a pas créé : jamais touché.
+        let autre = dir.join("autre.md");
+        std::fs::write(&autre, "").unwrap();
+        assert!(!discard_empty_note(&st, autre.to_str().unwrap()).unwrap());
+        assert!(autre.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 只读模式必须真的拦住改动。
     ///
     /// 这是信任边界：前端有十几处 `invoke('edit')` 调用点（打字、粘贴、段落命令、
@@ -1312,6 +1397,7 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            created_notes: Mutex::new(HashSet::new()),
         };
         assert!(ensure_writable(&st).is_ok(), "默认不是只读");
         st.read_only.store(true, Ordering::Relaxed);
@@ -1341,6 +1427,7 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            created_notes: Mutex::new(HashSet::new()),
         };
         std::fs::write(chemin("propre"), "avant\napres\n").unwrap();
         std::fs::write(chemin("modifie"), "avant\napres\n").unwrap();
@@ -1410,6 +1497,7 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            created_notes: Mutex::new(HashSet::new()),
         };
 
         let (root, origin) = library_root(&st, "t");

@@ -44,6 +44,16 @@ export function renderTabs(
       onClose(tab.id)
     }
     el.onclick = () => onSelect(tab.id)
+    // Clic milieu : ferme l'onglet. Le mousedown est annulé, sinon Linux colle la sélection primaire.
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault()
+    })
+    el.addEventListener('auxclick', (e) => {
+      if (e.button !== 1) return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose(tab.id)
+    })
     el.appendChild(name)
     if (tab.dirty) {
       const dot = document.createElement('span')
