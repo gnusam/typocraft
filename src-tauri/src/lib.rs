@@ -1023,6 +1023,8 @@ const MENU: &[MenuGroup] = &[
             ("save-as", L { fr: "Enregistrer sous…", en: "Save as…", es: "Guardar como…" }, Some("CmdOrCtrl+Shift+S")),
             ("save-all", L { fr: "Tout enregistrer", en: "Save all", es: "Guardar todo" }, Some("CmdOrCtrl+Alt+S")),
             ("close-tab", L { fr: "Fermer l’onglet", en: "Close tab", es: "Cerrar pestaña" }, None),
+            // Sans accélérateur natif, comme `close-tab` : Ctrl+Shift+T n'est écouté que par le front (un seul déclenchement).
+            ("reopen-tab", L { fr: "Rouvrir l’onglet fermé", en: "Reopen closed tab", es: "Reabrir la pestaña cerrada" }, None),
             ("", L::NONE, None),
             ("quick-export", L { fr: "Exporter au format par défaut", en: "Export in default format", es: "Exportar en el formato predeterminado" }, None),
             ("export", L { fr: "Exporter…", en: "Export…", es: "Exportar…" }, None),

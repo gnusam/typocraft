@@ -15,10 +15,13 @@ export type LibraryFilter =
   | { kind: 'all' }
   | { kind: 'untagged' }
   | { kind: 'starred' }
+  | { kind: 'recent' }
   | { kind: 'tag'; tag: string }
 
 type Handlers = {
   onOpen: (path: string) => void
+  /** Ouverture d'un récent par son rang dans `settings.recent` (passe par `claim_recent`). */
+  onOpenRecent: (index: number) => void
   onToggleStar: (note: NoteCard) => void
   onPickRoot: () => void
   onCreate: () => void
@@ -47,6 +50,8 @@ export function createLibrary(h: Handlers) {
   el.querySelector('#lib-new')!.addEventListener('click', () => h.onCreate())
 
   let notes: NoteCard[] = []
+  /** Chemins récents, du plus récent au plus ancien : indépendants du dossier de notes. */
+  let recent: string[] = []
   let root = ''
   let active = ''
   let filter: LibraryFilter = { kind: 'all' }
@@ -82,6 +87,8 @@ export function createLibrary(h: Handlers) {
       pick.onclick = () => h.onPickRoot()
       empty.appendChild(pick)
       nav.appendChild(empty)
+      // Les récents ne dépendent pas du dossier de notes : accessibles même sans bibliothèque.
+      addBtn(t.libRecent, recent.length, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
     } else {
       addBtn(t.libAll, notes.length, filter.kind === 'all', () => setFilter({ kind: 'all' }))
       addBtn(
@@ -96,6 +103,7 @@ export function createLibrary(h: Handlers) {
         filter.kind === 'starred',
         () => setFilter({ kind: 'starred' }),
       )
+      addBtn(t.libRecent, recent.length, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
       const trash = document.createElement('button')
       trash.type = 'button'
       trash.className = 'lib-nav-btn'
@@ -131,10 +139,16 @@ export function createLibrary(h: Handlers) {
           ? t.libUntagged
           : current.kind === 'starred'
             ? t.libStarred
-            : `#${current.tag}`
+            : current.kind === 'recent'
+              ? t.libRecent
+              : `#${current.tag}`
 
-    const list = filtered()
     cards.replaceChildren()
+    if (current.kind === 'recent') {
+      paintRecent()
+      return
+    }
+    const list = filtered()
     if (!root) {
       cards.innerHTML = ''
       tagRow.replaceChildren()
@@ -170,6 +184,30 @@ export function createLibrary(h: Handlers) {
       cards.appendChild(row)
     }
     paintTags()
+  }
+
+  /** Liste des récents : nom du fichier, puis son dossier en discret. Pas de tags ni de favori. */
+  const paintRecent = () => {
+    tagRow.replaceChildren()
+    tagRow.hidden = true
+    if (recent.length === 0) {
+      const p = document.createElement('p')
+      p.className = 'lib-empty'
+      p.textContent = t.appRecentEmpty
+      cards.appendChild(p)
+      return
+    }
+    recent.forEach((path, index) => {
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'lib-card' + (path === active ? ' on' : '')
+      row.title = path
+      row.innerHTML = `<span class="lib-card-title"></span><span class="lib-card-meta"></span>`
+      row.querySelector('.lib-card-title')!.textContent = path.split(/[\\/]/).filter(Boolean).pop() || path
+      row.querySelector('.lib-card-meta')!.textContent = path.replace(/[\\/][^\\/]*$/, '')
+      row.onclick = () => h.onOpenRecent(index)
+      cards.appendChild(row)
+    })
   }
 
   const paintTags = () => {
@@ -217,6 +255,10 @@ export function createLibrary(h: Handlers) {
     },
     setRoot(path: string) {
       root = path
+      paint()
+    },
+    setRecent(next: string[]) {
+      recent = next
       paint()
     },
     setNotes(next: NoteCard[]) {

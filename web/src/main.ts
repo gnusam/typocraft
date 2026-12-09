@@ -487,6 +487,7 @@ async function main() {
   applyStatic(document)
   settings = await invoke<Settings>('load_settings')
   applySettings()
+  library.setRecent([...settings.recent])
 
   const pending = await invoke<string[]>('take_pending_paths')
   // 队列只在启动时填一次；刷新页面后从这里兜底，保持文档不变
@@ -890,6 +891,12 @@ async function closeTab(id: string): Promise<boolean> {
   const discarded = t.path ? await invoke<boolean>('discard_new_note', { path: t.path }).catch(() => false) : false
   const i = tabs.indexOf(t)
   tabs.splice(i, 1)
+  // Pour Ctrl+Shift+T : seuls les onglets avec chemin, et ce chemin doit être dans les récents.
+  if (t.path && !discarded) {
+    closedPaths.push(t.path)
+    if (closedPaths.length > 20) closedPaths.shift()
+    if (!settings.recent.includes(t.path)) rememberRecent(t.path)
+  }
   if (curId === id) {
     curId = ''
     const next = tabs[Math.min(i, tabs.length - 1)]
@@ -1611,7 +1618,27 @@ async function applyReloadBehind(t: Tab, out: EditOut) {
 function rememberRecent(path: string) {
   if (!path) return
   settings.recent = [path, ...settings.recent.filter((p) => p !== path)].slice(0, 20)
-  void invoke('save_settings', { settings })
+  void persistRecent()
+}
+
+/** Enregistre la liste des récents : `claim_recent` la relit sur le disque, pas dans le front. */
+function persistRecent(): Promise<void> {
+  library.setRecent([...settings.recent])
+  return invoke<void>('save_settings', { settings })
+}
+
+/** Retire un chemin de la liste (fichier disparu ou illisible). */
+function forgetRecent(path: string | undefined) {
+  if (!path || !settings.recent.includes(path)) return
+  settings.recent = settings.recent.filter((p) => p !== path)
+  void persistRecent()
+}
+
+/** « Vider la liste » du menu Fichier. */
+function clearRecent() {
+  settings.recent = []
+  void persistRecent()
+  renderStats(i18n.appRecentCleared)
 }
 
 // --- 输入接线 -----------------------------------------------------------
@@ -1791,7 +1818,17 @@ function wireInput() {
   const setMenu = (open: boolean): void => {
     moreMenu.hidden = !open
     moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (open) paintRecentMenu()
   }
+  // Section « Ouverts récemment » : le clic la déplie sans refermer le menu.
+  const recentToggle = document.querySelector<HTMLButtonElement>('#recent-toggle')!
+  const recentList = document.querySelector<HTMLElement>('#recent-list')!
+  recentToggle.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const open = recentList.hidden
+    recentList.hidden = !open
+    recentToggle.setAttribute('aria-expanded', open ? 'true' : 'false')
+  })
   moreBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     setMenu(moreMenu.hasAttribute('hidden'))
@@ -1908,6 +1945,15 @@ function wireInput() {
       case 'default':
         void setDefaultApp()
         break
+      case 'reopen-tab':
+        reopenClosedTab()
+        break
+      case 'recent-clear':
+        clearRecent()
+        break
+      default:
+        // Entrées dynamiques du menu « Ouverts récemment » : `recent:<rang>`.
+        if (cmd?.startsWith('recent:')) openRecentDocument(Number(cmd.slice('recent:'.length)))
     }
   }
   moreMenu.addEventListener('click', (e) => {
@@ -1998,6 +2044,11 @@ function wireInput() {
     if (k === 'w') {
       e.preventDefault()
       if (curId) await_closeTab(curId)
+      return
+    }
+    if (k === 't' && e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      reopenClosedTab()
       return
     }
     if (k === 'f' && !e.shiftKey) {
@@ -3234,6 +3285,7 @@ const outlinePanel = createOutlinePanel((block) => void jumpTo(block, 0))
 
 const library = createLibrary({
   onOpen: (path) => void openLibraryNote(path),
+  onOpenRecent: (index) => openRecentDocument(index),
   onToggleStar: (note) => void updateNote(note, { starred: !note.starred }),
   onPickRoot: () => void pickNotesRoot(),
   onCreate: () => void createLibraryNote(),
@@ -3574,6 +3626,7 @@ const baseCommands: CommandItem[] = [
   { id: 'outline-fold', group: i18n.htmlMenuView, label: i18n.sideToggleOutline, run: () => { if (prefs.mode !== 'detailed') setMode('detailed'); outlineSide.toggleCollapsed() } },
   { id: 'new', group: i18n.htmlMenuFile, label: i18n.tabsNew, hint: 'Ctrl+N', run: () => void newDoc() },
   { id: 'open', group: i18n.htmlMenuFile, label: i18n.appCmdOpen, hint: 'Ctrl+O', run: () => void doOpen() },
+  { id: 'reopen-tab', group: i18n.htmlMenuFile, label: i18n.htmlReopenTab, hint: 'Ctrl+Shift+T', run: () => reopenClosedTab() },
   { id: 'save', group: i18n.htmlMenuFile, label: i18n.commonSave, hint: 'Ctrl+S', run: () => void doSave() },
   { id: 'save-as', group: i18n.htmlMenuFile, label: i18n.appCmdSaveAs, hint: 'Ctrl+Shift+S', run: () => void doSaveAs() },
   { id: 'save-all', group: i18n.htmlMenuFile, label: i18n.htmlSaveAll, hint: 'Ctrl+Alt+S', run: () => void saveAll() },
@@ -3602,15 +3655,77 @@ function openSettingsCategory(category: string): void {
   void openSettings(category)
 }
 
+/** Ouvre le récent de rang `index` : le droit de lecture passe toujours par `claim_recent`. */
 function openRecentDocument(index: number): void {
+  const wanted = settings.recent[index]
   void (async () => {
     try {
       const path = await invoke<string | null>('claim_recent', { index })
       if (path) await openDoc(path, true)
     } catch (e) {
+      // Fichier disparu ou illisible : il sort de la liste pour ne plus être proposé.
+      forgetRecent(wanted)
       renderStats(i18n.appRecentFailed(String(e)))
     }
   })()
+}
+
+/** Chemins des onglets fermés (le dernier fermé en fin de pile) pour Ctrl+Shift+T. */
+const closedPaths: string[] = []
+
+/** Ctrl+Shift+T : rouvre le dernier onglet fermé qui avait un chemin. */
+function reopenClosedTab(): void {
+  void (async () => {
+    let path = closedPaths.pop()
+    // Déjà rouvert à la main depuis : on passe au précédent.
+    while (path && tabs.some((t) => t.path === path)) path = closedPaths.pop()
+    if (!path) {
+      renderStats(i18n.appNoClosedTab)
+      return
+    }
+    // Vidée entre-temps : le chemin revient dans la liste, `claim_recent` ne lit que celle du disque.
+    if (!settings.recent.includes(path)) {
+      settings.recent = [path, ...settings.recent].slice(0, 20)
+      await persistRecent()
+    }
+    openRecentDocument(settings.recent.indexOf(path))
+  })()
+}
+
+/** Menu Fichier > Ouverts récemment : reconstruit à chaque ouverture du menu. */
+function paintRecentMenu(): void {
+  const list = document.getElementById('recent-list')!
+  list.replaceChildren()
+  const paths = settings.recent.slice(0, 12)
+  if (paths.length === 0) {
+    const p = document.createElement('p')
+    p.className = 'menu-empty'
+    p.textContent = i18n.appRecentEmpty
+    list.appendChild(p)
+    return
+  }
+  paths.forEach((path, index) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.setAttribute('role', 'menuitem')
+    b.dataset.cmd = `recent:${index}`
+    b.title = path
+    const name = document.createElement('span')
+    name.className = 'recent-name'
+    name.textContent = pathLabel(path)
+    const dir = document.createElement('span')
+    dir.className = 'recent-dir'
+    dir.textContent = pathLabel(path.replace(/[\\/][^\\/]*$/, ''))
+    b.append(name, dir)
+    list.appendChild(b)
+  })
+  const clear = document.createElement('button')
+  clear.type = 'button'
+  clear.setAttribute('role', 'menuitem')
+  clear.className = 'recent-clear'
+  clear.dataset.cmd = 'recent-clear'
+  clear.textContent = i18n.htmlRecentClear
+  list.appendChild(clear)
 }
 
 function openCommandPalette(): void {
