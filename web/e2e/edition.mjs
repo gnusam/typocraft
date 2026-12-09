@@ -19,12 +19,15 @@ const MERMAID = ['-fill', 'black', '+opaque', '#ECECFF', '-fill', 'white', '-opa
 /**
  * Pixels nettement bleus (bleu moins rouge > 35 %) : le curseur (#0969DA), y compris lissé sur
  * fond blanc à une échelle fractionnaire. Le texte gris et le schéma mermaid n'y passent pas.
- * Les liens (#0000EE) sont bleus aussi mais sans vert : ils sont écartés par le canal vert (le
- * curseur en a, #0969DA), sans quoi une phrase à lien passerait pour le curseur.
+ * Les liens (#0000EE) sont bleus aussi : ils sont écartés parce que leur vert ne dépasse jamais
+ * leur rouge, même lissé sur fond blanc, alors que le curseur a toujours plus de vert que de
+ * rouge (vert moins rouge > 8 %). Un seuil sur le vert seul ne suffisait pas : à 84 dpi, un
+ * jambage lissé de lien (1x11) passait pour le curseur quand celui-ci n'était pas encore
+ * dessiné, et le clic partait sur le lien.
  */
 const CARET = [
   '(', '+clone', '-color-matrix', '-1 0 1 -1 0 1 -1 0 1', '-threshold', '35%', ')',
-  '(', '-clone', '0', '-channel', 'G', '-separate', '+channel', '-threshold', '22%', ')',
+  '(', '-clone', '0', '-color-matrix', '-1 1 0 -1 1 0 -1 1 0', '-threshold', '8%', ')',
   '-delete', '0', '-compose', 'Multiply', '-composite', '-colorspace', 'sRGB',
 ]
 /**
