@@ -26,8 +26,16 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Lecture seule par défaut : la clé de signature est exposée à l'étape Build Windows, une
+# dépendance compromise ne doit pas y trouver un token en écriture. Seul publish écrit.
 permissions:
-  contents: write
+  contents: read
+
+# Une seule release à la fois, sans annuler celle en cours (un tag poussé pendant une
+# publication attend son tour).
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   versions:
@@ -38,6 +46,8 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Contrôler les versions
         id: ver
@@ -58,6 +68,8 @@ jobs:
       VERSION: ${{ needs.versions.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -116,6 +128,8 @@ jobs:
       VERSION: ${{ needs.versions.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Windows Defender prend nsis_tauri_utils.dll pour un malware et le met en quarantaine,
       # ce qui fait échouer makensis ("Plugin not found") : on exclut les dossiers de travail.
@@ -149,7 +163,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
+        run: npx tauri build --bundles nsis --config src-tauri/tauri.release.conf.json -- --locked
 
       # cp échoue si l'un des deux fichiers manque.
       - name: Noms stables
@@ -171,6 +185,8 @@ jobs:
     needs: [versions, linux, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.versions.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -218,10 +234,19 @@ jobs:
           find dist -type f -printf '%f\n' | LC_ALL=C sort | diff - "$RUNNER_TEMP/assets.txt"
 
       # Brouillon d'abord : la release n'est publiée (et marquée la plus récente) qu'une fois
-      # ses cinq assets constatés.
+      # ses cinq assets constatés. Rejouable : le brouillon laissé par une exécution interrompue
+      # est supprimé (le tag reste) ; une release déjà publiée fait échouer l'étape.
       - name: Publier la release
         if: github.event_name == 'push'
         run: |
+          if existing=$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$existing" = true ]; then
+              gh release delete "$GITHUB_REF_NAME" --yes
+            else
+              echo "La release $GITHUB_REF_NAME est déjà publiée : rien à rejouer." >&2
+              exit 1
+            fi
+          fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Typocraft $GITHUB_REF_NAME" --generate-notes dist/*
           gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | LC_ALL=C sort | diff - "$RUNNER_TEMP/assets.txt"
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

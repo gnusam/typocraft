@@ -536,6 +536,11 @@ impl UpdateState {
         let Some((update, bytes)) = pending else {
             return;
         };
+        // Le réglage a pu être coupé depuis la préparation : relu juste avant d'installer.
+        if !auto_update_enabled() {
+            eprintln!("typocraft: mise à jour : réglage coupé, version {} non installée", update.version); // i18n: diagnostic
+            return;
+        }
         eprintln!("typocraft: mise à jour : installation de la version {} à la fermeture", update.version); // i18n: diagnostic
         if let Err(e) = update.install(&bytes) {
             eprintln!("typocraft: mise à jour : {}", UpdateError::from(e));
@@ -675,6 +680,13 @@ pub fn start(app: &tauri::AppHandle, target: Option<PathBuf>) {
     let _ = (app, target);
 }
 
+/// Réglage `auto_update`, relu sur le disque (vrai par défaut). `load_settings_from` et non
+/// `load_settings` : ce dernier passerait par le trousseau Windows à chaque appel.
+#[cfg(any(target_os = "linux", windows))]
+fn auto_update_enabled() -> bool {
+    super::settings::load_settings_from(&super::settings::settings_path()).auto_update
+}
+
 /// Boucle du thread de contrôle : le réglage est relu à chaque cycle, une ligne de
 /// journal par cycle, et `update-ready` (la version en texte) après un succès.
 /// `check` reçoit la version déjà préparée et rend celle qu'il vient de préparer.
@@ -689,7 +701,7 @@ fn run_cycles(
     std::thread::sleep(delay);
     loop {
         let state = app.state::<UpdateState>();
-        let enabled = super::settings::load_settings().auto_update;
+        let enabled = auto_update_enabled();
         let step = state.step(enabled, |staged| check(app, staged));
         eprintln!("typocraft: mise à jour : {step}");
         if let Step::Staged(version) = &step {

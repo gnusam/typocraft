@@ -4748,6 +4748,8 @@ function showUpdateNotice(version: string): void {
   close.title = i18n.updDismiss
   close.setAttribute('aria-label', i18n.updDismiss)
   close.onclick = hideUpdateNotice
+  // Le clic ne doit pas voler le focus à l'éditeur.
+  close.addEventListener('mousedown', (e) => e.preventDefault())
   pill.appendChild(text)
   pill.appendChild(close)
   document.body.appendChild(pill)
