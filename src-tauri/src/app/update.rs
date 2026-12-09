@@ -1,5 +1,6 @@
 //! Mise à jour automatique sous Linux : fonctions pures du contrôle (manifeste,
-//! choix de la version, adresses admises, signature), sans réseau ni runtime Tauri.
+//! choix de la version, adresses admises, signature), puis téléchargement et
+//! remplacement atomique du binaire installé, sans runtime Tauri.
 //!
 //! Le manifeste `latest.json` est celui du plugin Tauri, lu aussi par Windows. Sa
 //! `version` n'est couverte par aucune signature : seule la signature minisign du
@@ -8,14 +9,32 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use minisign_verify::{PublicKey, Signature};
+use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
+use reqwest::StatusCode;
 use semver::Version;
 use serde::Deserialize;
 
+use super::atomic::atomic_write;
+
 /// Entrée du binaire Linux nu dans `platforms` (le plugin Tauri ne la lit jamais).
 pub const PLATFORM_KEY: &str = "linux-x86_64-bin";
+
+/// Délai total d'un téléchargement, en-têtes et corps compris.
+pub const TIMEOUT: Duration = Duration::from_secs(600);
+/// Taille maximale du binaire téléchargé.
+pub const MAX_BINARY: u64 = 256 << 20;
+/// Taille maximale du manifeste.
+pub const MAX_MANIFEST: u64 = 1 << 20;
+/// Redirections suivies au plus par requête (GitHub en fait deux :
+/// `latest/download` puis le stockage des assets).
+pub const MAX_REDIRECTS: usize = 5;
 
 /// Refus du contrôle. L'affichage sert le journal, derrière `typocraft: mise à jour :`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +54,17 @@ pub enum UpdateError {
         signed: String,
         expected: String,
     },
+    /// Réseau, TLS ou lecture du corps.
+    Download(String),
+    /// Statut HTTP autre que 200.
+    Status(u16),
+    /// Corps plus gros que le plafond donné.
+    TooLarge(u64),
+    TimedOut,
+    /// Plus de `MAX_REDIRECTS` redirections.
+    Redirects,
+    /// Échec de `atomic_write` ou des droits : le binaire installé n'a pas changé.
+    Write(String),
 }
 
 impl fmt::Display for UpdateError {
@@ -50,6 +80,12 @@ impl fmt::Display for UpdateError {
             Self::VersionMismatch { signed, expected } => {
                 write!(f, "version signée {signed}, {expected} annoncée") // i18n: diagnostic
             }
+            Self::Download(e) => write!(f, "téléchargement interrompu : {e}"), // i18n: diagnostic
+            Self::Status(code) => write!(f, "réponse HTTP {code}"), // i18n: diagnostic
+            Self::TooLarge(limit) => write!(f, "réponse de plus de {limit} octets"), // i18n: diagnostic
+            Self::TimedOut => write!(f, "délai de téléchargement dépassé"), // i18n: diagnostic
+            Self::Redirects => write!(f, "plus de {MAX_REDIRECTS} redirections"), // i18n: diagnostic
+            Self::Write(e) => write!(f, "remplacement du binaire : {e}"), // i18n: diagnostic
         }
     }
 }
@@ -64,6 +100,10 @@ pub struct UpdaterConfig {
     pub pubkey: String,
     /// Première entrée de `endpoints`.
     pub endpoint: String,
+    /// HTTP vers la boucle locale admis, pour le manifeste, le binaire et chaque
+    /// redirection. Faux dans `tauri.conf.json` ; vrai seulement quand
+    /// `TYPOCRAFT_UPDATE_URL` remplace l'endpoint.
+    pub loopback_http: bool,
 }
 
 impl UpdaterConfig {
@@ -86,6 +126,7 @@ impl UpdaterConfig {
                 updater.get("endpoints").and_then(|e| e.get(0)),
                 "plugins.updater.endpoints",
             )?,
+            loopback_http: false,
         })
     }
 }
@@ -201,6 +242,156 @@ pub fn verify(
         });
     }
     Ok(())
+}
+
+/// Binaire à remplacer, si cette copie est éligible (réglage mis à part) : build
+/// release, aucun profil, `exe` est `$HOME/.local/bin/typocraft` et ce chemin est un
+/// fichier régulier, pas un lien symbolique.
+///
+/// `exe` est `current_exe()` canonicalisé par l'appelant, ou brut si la
+/// canonicalisation échoue : un binaire déjà remplacé pendant qu'il tourne finit par
+/// ` (deleted)` et n'est donc jamais égal. Le dossier `$HOME/.local/bin` est
+/// canonicalisé ici, car `~/.local` est parfois un lien (dotfiles versionnés) ; seul
+/// le dernier composant doit être un vrai fichier.
+pub fn install_target(
+    exe: &Path,
+    home: &Path,
+    debug: bool,
+    profile: Option<&str>,
+) -> Option<PathBuf> {
+    if debug || profile.is_some() {
+        return None;
+    }
+    let target = std::fs::canonicalize(home.join(".local/bin"))
+        .ok()?
+        .join("typocraft");
+    let regular = std::fs::symlink_metadata(&target).ok()?.file_type().is_file();
+    (regular && exe == target).then_some(target)
+}
+
+/// Décision d'une redirection vers `next`, `previous` adresses ayant déjà été
+/// demandées (la première comprise) : chaque saut est soumis à `check_url`, et
+/// leur nombre est borné.
+fn follow_redirect(next: &str, previous: usize, loopback_http: bool) -> Result<(), UpdateError> {
+    if previous > MAX_REDIRECTS {
+        return Err(UpdateError::Redirects);
+    }
+    check_url(next, loopback_http)
+}
+
+fn client(loopback_http: bool) -> Result<Client, UpdateError> {
+    let policy = Policy::custom(move |attempt| {
+        match follow_redirect(attempt.url().as_str(), attempt.previous().len(), loopback_http) {
+            Ok(()) => attempt.follow(),
+            Err(e) => attempt.error(e),
+        }
+    });
+    Client::builder()
+        .user_agent(concat!("typocraft/", env!("CARGO_PKG_VERSION")))
+        .timeout(TIMEOUT)
+        .https_only(!loopback_http)
+        .redirect(policy)
+        .build()
+        .map_err(|e| UpdateError::Download(e.to_string()))
+}
+
+/// Erreur `reqwest` vers `UpdateError`, causes comprises pour le journal ; un refus
+/// de la politique de redirection ressort tel quel.
+fn http_error(e: reqwest::Error) -> UpdateError {
+    let mut message = e.to_string();
+    let mut source = std::error::Error::source(&e);
+    while let Some(inner) = source {
+        if let Some(own) = inner.downcast_ref::<UpdateError>() {
+            return own.clone();
+        }
+        message = format!("{message} : {inner}");
+        source = inner.source();
+    }
+    UpdateError::Download(message)
+}
+
+/// Corps de `url` en mémoire, `limit` octets au plus : adresse et redirections
+/// soumises à `check_url`, statut 200 exigé, `TIMEOUT` au total.
+pub fn download(url: &str, limit: u64, loopback_http: bool) -> Result<Vec<u8>, UpdateError> {
+    check_url(url, loopback_http)?;
+    // Le délai de `reqwest` blocking vaut pour chaque lecture : l'échéance totale
+    // est tenue ici.
+    let deadline = Instant::now() + TIMEOUT;
+    let response = client(loopback_http)?
+        .get(url)
+        .timeout(TIMEOUT)
+        .send()
+        .map_err(http_error)?;
+    if response.status() != StatusCode::OK {
+        return Err(UpdateError::Status(response.status().as_u16()));
+    }
+    if response.content_length().is_some_and(|len| len > limit) {
+        return Err(UpdateError::TooLarge(limit));
+    }
+    let mut reader = response.take(limit.saturating_add(1));
+    let mut body = Vec::new();
+    let mut chunk = vec![0; 64 << 10];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(UpdateError::TimedOut);
+        }
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(UpdateError::Download(e.to_string())),
+        }
+    }
+    if body.len() as u64 > limit {
+        return Err(UpdateError::TooLarge(limit));
+    }
+    Ok(body)
+}
+
+/// Remplace `target` par `bytes` (temporaire `typocraft.<pid>.tmp` dans le même
+/// dossier, puis `rename`), puis force les droits 0755. Le processus en cours garde
+/// l'ancien inode ; en cas d'échec, l'ancien binaire reste en place sans temporaire.
+pub fn replace_binary(bytes: &[u8], target: &Path) -> Result<(), UpdateError> {
+    atomic_write(target, bytes).map_err(UpdateError::Write)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| UpdateError::Write(format!("{} : {e}", target.display())))?;
+    }
+    Ok(())
+}
+
+/// Un contrôle complet : manifeste, choix, téléchargement, signature, puis
+/// remplacement de `target`. Rend la version installée, ou `None` s'il n'y a rien
+/// de plus récent que `current` et `staged`. Rien n'est écrit avant une signature
+/// valide.
+pub fn check_once(
+    cfg: &UpdaterConfig,
+    key: &str,
+    current: &Version,
+    staged: Option<&Version>,
+    target: &Path,
+) -> Result<Option<Version>, UpdateError> {
+    check_with_limit(cfg, key, current, staged, target, MAX_BINARY)
+}
+
+fn check_with_limit(
+    cfg: &UpdaterConfig,
+    key: &str,
+    current: &Version,
+    staged: Option<&Version>,
+    target: &Path,
+    limit: u64,
+) -> Result<Option<Version>, UpdateError> {
+    let manifest = Manifest::parse(&download(&cfg.endpoint, MAX_MANIFEST, cfg.loopback_http)?)?;
+    let Some(candidate) = pick(&manifest, key, current, staged) else {
+        return Ok(None);
+    };
+    let bytes = download(&candidate.url, limit, cfg.loopback_http)?;
+    verify(&bytes, &candidate.signature, &cfg.pubkey, &candidate.version)?;
+    replace_binary(&bytes, target)?;
+    Ok(Some(candidate.version))
 }
 
 #[cfg(test)]
@@ -374,10 +565,348 @@ mod tests {
             "https://github.com/gnusam/typocraft/releases/latest/download/latest.json"
         );
         PublicKey::decode(&decode_base64(&updater.pubkey).unwrap()).unwrap();
+        assert!(!updater.loopback_http);
         config.plugins.0.remove("updater");
         assert_eq!(
             UpdaterConfig::from_config(&config),
             Err(UpdateError::Config("plugins.updater"))
         );
+    }
+
+    #[test]
+    fn redirections_admises() {
+        let asset = "https://release-assets.githubusercontent.com/github-production-release-asset/1";
+        assert_eq!(follow_redirect(asset, 1, false), Ok(()));
+        assert_eq!(follow_redirect(asset, MAX_REDIRECTS, false), Ok(()));
+        assert_eq!(
+            follow_redirect(asset, MAX_REDIRECTS + 1, false),
+            Err(UpdateError::Redirects)
+        );
+        // Retour vers HTTP depuis HTTPS : refusé hors boucle locale.
+        assert!(matches!(
+            follow_redirect("http://github.com/x", 1, false),
+            Err(UpdateError::Url(_))
+        ));
+        assert!(matches!(
+            follow_redirect("http://127.0.0.1:8000/x", 1, false),
+            Err(UpdateError::Url(_))
+        ));
+        assert_eq!(follow_redirect("http://127.0.0.1:8000/x", 1, true), Ok(()));
+        assert!(matches!(
+            follow_redirect("file:///etc/passwd", 1, true),
+            Err(UpdateError::Url(_))
+        ));
+    }
+
+    /// Réseau sur la boucle locale et disque, avec les fixtures signées pour 1.2.3.
+    #[cfg(unix)]
+    mod transfer {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::{Arc, Mutex};
+
+        /// Serveur HTTP minimal : `route(base, chemin)` rend la réponse brute ;
+        /// chaque chemin demandé est noté avant la réponse.
+        struct Server {
+            base: String,
+            hits: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Server {
+            fn start(route: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> Self {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+                let hits = Arc::new(Mutex::new(Vec::new()));
+                let (b, h) = (base.clone(), hits.clone());
+                std::thread::spawn(move || {
+                    for stream in listener.incoming() {
+                        let Ok(stream) = stream else { continue };
+                        let mut reader = BufReader::new(&stream);
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).is_err() {
+                            continue;
+                        }
+                        let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+                        // En-têtes lus en entier : fermer avec des octets non lus
+                        // enverrait un RST au client.
+                        loop {
+                            let mut header = String::new();
+                            match reader.read_line(&mut header) {
+                                Ok(n) if n > 0 && header != "\r\n" => {}
+                                _ => break,
+                            }
+                        }
+                        h.lock().unwrap().push(path.clone());
+                        let _ = (&stream).write_all(&route(&b, &path));
+                    }
+                });
+                Self { base, hits }
+            }
+
+            fn hits(&self, path: &str) -> usize {
+                self.hits.lock().unwrap().iter().filter(|p| *p == path).count()
+            }
+
+            fn config(&self, path: &str) -> UpdaterConfig {
+                UpdaterConfig {
+                    pubkey: PUBKEY.to_owned(),
+                    endpoint: format!("{}{path}", self.base),
+                    loopback_http: true,
+                }
+            }
+        }
+
+        fn ok(body: &[u8]) -> Vec<u8> {
+            let mut response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            response.extend_from_slice(body);
+            response
+        }
+
+        fn found(location: &str) -> Vec<u8> {
+            format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .into_bytes()
+        }
+
+        fn not_found() -> Vec<u8> {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        }
+
+        fn manifest_json(version: &str, url: &str, signature: &str) -> Vec<u8> {
+            format!(
+                r#"{{"version":"{version}","platforms":{{"{PLATFORM_KEY}":{{"url":"{url}","signature":"{}"}}}}}}"#,
+                signature.trim()
+            )
+            .into_bytes()
+        }
+
+        /// Comme une release GitHub : manifeste et binaire derrière une redirection
+        /// `latest/download`, binaire servi par `/assets/bin`.
+        fn release(signature: &'static str) -> Server {
+            Server::start(move |base, path| match path {
+                "/latest/download/latest.json" => found(&format!("{base}/download/v1.2.3/latest.json")),
+                "/download/v1.2.3/latest.json" => {
+                    ok(&manifest_json("1.2.3", &format!("{base}/download/v1.2.3/bin"), signature))
+                }
+                "/download/v1.2.3/bin" => found(&format!("{base}/assets/bin")),
+                "/assets/bin" => ok(PAYLOAD),
+                _ => not_found(),
+            })
+        }
+
+        /// Dossier `.local/bin` d'un home temporaire, avec un ancien binaire en 0700.
+        fn installed(name: &str) -> (PathBuf, PathBuf) {
+            let home = std::env::temp_dir().join(format!("typocraft_update_{name}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+            let target = home.join(".local/bin/typocraft");
+            std::fs::write(&target, b"ancien").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+            (home, target)
+        }
+
+        fn temporaries(target: &Path) -> Vec<String> {
+            std::fs::read_dir(target.parent().unwrap())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("typocraft.") && n.ends_with(".tmp"))
+                .collect()
+        }
+
+        #[test]
+        fn mise_a_jour_faite() {
+            let (home, target) = installed("ok");
+            let server = release(SIG);
+            // Le processus en cours garde son inode : un descripteur ouvert avant
+            // le remplacement relit l'ancien contenu.
+            let mut running = std::fs::File::open(&target).unwrap();
+
+            let result = check_once(
+                &server.config("/latest/download/latest.json"),
+                PLATFORM_KEY,
+                &v("1.2.2"),
+                None,
+                &target,
+            );
+
+            assert_eq!(result, Ok(Some(v("1.2.3"))));
+            assert_eq!(std::fs::read(&target).unwrap(), PAYLOAD);
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755);
+            assert_eq!(temporaries(&target), Vec::<String>::new());
+            let mut old = Vec::new();
+            running.read_to_end(&mut old).unwrap();
+            assert_eq!(old, b"ancien");
+            assert_eq!(server.hits("/assets/bin"), 1);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn signature_fausse_binaire_intact() {
+            let (home, target) = installed("sig");
+            let server = release(SIG_OTHER_KEY);
+            let err = check_once(
+                &server.config("/latest/download/latest.json"),
+                PLATFORM_KEY,
+                &v("1.2.2"),
+                None,
+                &target,
+            )
+            .unwrap_err();
+            assert!(matches!(err, UpdateError::Invalid(_)), "{err:?}");
+            assert_eq!(server.hits("/assets/bin"), 1);
+            assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
+            assert_eq!(temporaries(&target), Vec::<String>::new());
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn version_non_superieure_rien_telecharge() {
+            let (home, target) = installed("same");
+            let server = release(SIG);
+            let cfg = server.config("/latest/download/latest.json");
+            assert_eq!(check_once(&cfg, PLATFORM_KEY, &v("1.2.3"), None, &target), Ok(None));
+            let staged = v("1.2.3");
+            assert_eq!(
+                check_once(&cfg, PLATFORM_KEY, &v("1.0.0"), Some(&staged), &target),
+                Ok(None)
+            );
+            assert_eq!(server.hits("/download/v1.2.3/latest.json"), 2);
+            assert_eq!(server.hits("/download/v1.2.3/bin"), 0);
+            assert_eq!(server.hits("/assets/bin"), 0);
+            assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn reponse_trop_grosse_binaire_intact() {
+            let (home, target) = installed("big");
+            let server = release(SIG);
+            let cfg = server.config("/latest/download/latest.json");
+            let limit = PAYLOAD.len() as u64 - 1;
+            assert_eq!(
+                check_with_limit(&cfg, PLATFORM_KEY, &v("1.2.2"), None, &target, limit),
+                Err(UpdateError::TooLarge(limit))
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
+            assert_eq!(temporaries(&target), Vec::<String>::new());
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn plafond_tenu_sans_content_length() {
+            // Taille annoncée au-delà du plafond : refus sur les seuls en-têtes.
+            // Corps sans `Content-Length` : refus à la lecture.
+            let server = Server::start(|_, path| match path {
+                "/annonce" => format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    MAX_BINARY + 1
+                )
+                .into_bytes(),
+                "/flux" => {
+                    let mut response = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+                    response.extend_from_slice(&[7; 4096]);
+                    response
+                }
+                _ => not_found(),
+            });
+            assert_eq!(
+                download(&format!("{}/annonce", server.base), MAX_BINARY, true),
+                Err(UpdateError::TooLarge(MAX_BINARY))
+            );
+            assert_eq!(
+                download(&format!("{}/flux", server.base), 1024, true),
+                Err(UpdateError::TooLarge(1024))
+            );
+            assert_eq!(
+                download(&format!("{}/flux", server.base), 4096, true).map(|b| b.len()),
+                Ok(4096)
+            );
+        }
+
+        #[test]
+        fn statut_autre_que_200_refuse() {
+            let server = Server::start(|_, _| not_found());
+            assert_eq!(
+                download(&format!("{}/absent", server.base), 1024, true),
+                Err(UpdateError::Status(404))
+            );
+        }
+
+        #[test]
+        fn redirection_hors_boucle_locale_refusee() {
+            let server = Server::start(|_, path| match path {
+                "/latest.json" => found("http://example.invalid/latest.json"),
+                _ => not_found(),
+            });
+            assert_eq!(
+                download(&format!("{}/latest.json", server.base), 1024, true),
+                Err(UpdateError::Url("http://example.invalid/latest.json".into()))
+            );
+            // HTTP vers la boucle locale refusé dès la première adresse sans
+            // `loopback_http`.
+            assert!(matches!(
+                download(&format!("{}/latest.json", server.base), 1024, false),
+                Err(UpdateError::Url(_))
+            ));
+            assert_eq!(server.hits("/latest.json"), 1);
+        }
+
+        #[test]
+        fn boucle_de_redirections_bornee() {
+            let server = Server::start(|base, _| found(&format!("{base}/boucle")));
+            assert_eq!(
+                download(&format!("{}/boucle", server.base), 1024, true),
+                Err(UpdateError::Redirects)
+            );
+            // La première requête, puis MAX_REDIRECTS redirections suivies.
+            assert_eq!(server.hits("/boucle"), MAX_REDIRECTS + 1);
+        }
+
+        #[test]
+        fn eligibilite_de_la_copie() {
+            let (home, target) = installed("target");
+            let exe = std::fs::canonicalize(&target).unwrap();
+            assert_eq!(install_target(&exe, &home, false, None), Some(exe.clone()));
+            assert_eq!(install_target(&exe, &home, true, None), None);
+            assert_eq!(install_target(&exe, &home, false, Some("dev")), None);
+            let deleted = PathBuf::from(format!("{} (deleted)", exe.display()));
+            assert_eq!(install_target(&deleted, &home, false, None), None);
+            let other = home.join("typocraft");
+            std::fs::write(&other, b"autre").unwrap();
+            assert_eq!(install_target(&other, &home, false, None), None);
+
+            // Binaire installé remplacé par un lien : refusé, que l'on compare le
+            // lien ou sa cible.
+            std::fs::remove_file(&target).unwrap();
+            std::os::unix::fs::symlink(&other, &target).unwrap();
+            assert_eq!(install_target(&target, &home, false, None), None);
+            assert_eq!(install_target(&other, &home, false, None), None);
+
+            // Binaire absent.
+            std::fs::remove_file(&target).unwrap();
+            assert_eq!(install_target(&exe, &home, false, None), None);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn eligible_quand_local_est_un_lien() {
+            // `~/.local -> etc/.local`, comme sur un poste aux dotfiles versionnés :
+            // `current_exe()` rend le chemin réel.
+            let home = std::env::temp_dir().join(format!("typocraft_update_link_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join("etc/.local/bin")).unwrap();
+            std::os::unix::fs::symlink("etc/.local", home.join(".local")).unwrap();
+            let real = home.join("etc/.local/bin/typocraft");
+            std::fs::write(&real, b"ancien").unwrap();
+            let exe = std::fs::canonicalize(home.join(".local/bin/typocraft")).unwrap();
+            assert_eq!(install_target(&exe, &home, false, None), Some(exe.clone()));
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 }
