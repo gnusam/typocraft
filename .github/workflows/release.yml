@@ -34,7 +34,7 @@ permissions:
 # Une seule release à la fois, sans annuler celle en cours (un tag poussé pendant une
 # publication attend son tour).
 concurrency:
-  group: release
+  group: release-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
