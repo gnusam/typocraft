@@ -3831,3 +3831,49 @@ textarea:focus-visible,
 #content.focus-mode .blk.focus {
   opacity: 1;
 }
+
+/* ---- Notice de mise à jour : pastille fixe, sans focus ni modale ---- */
+#update-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--menu-bg);
+  color: var(--fg);
+  box-shadow: 0 6px 20px var(--shadow);
+  font-family: var(--md-font);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+#update-notice button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#update-notice button:hover {
+  background: var(--chip-bg);
+  color: var(--fg);
+}
+
+@media print {
+  #update-notice {
+    display: none !important;
+  }
+}

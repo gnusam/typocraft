@@ -54,6 +54,7 @@ import {
   type SettingsPrefs,
   type ReadingView,
   type TabInfo,
+  type UpdateStatus,
   type TrashEntryInfo,
   type WindowMode,
 } from './ui'
@@ -636,6 +637,7 @@ async function main() {
   // Au démarrage, seul le premier fichier est ouvert plus haut : les autres suivent ici.
   void listenOpenRequests(pending.slice(1))
   void listenClose()
+  void listenUpdates()
   // 拖进来的 .md 文件（FA.6）
   void listenDragDrop()
   // Fichiers modifiés par un autre programme : rechargés sans bruit s'ils n'ont pas de modification locale.
@@ -3719,6 +3721,7 @@ const settingsPanel = createSettingsPage({
   onTestS3: (cfg) => testS3Config(cfg),
   onTestSync: (cfg) => invoke<string>('s3_sync_test', { config: cfg }),
   onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
+  onUpdateStatus: () => invoke<UpdateStatus>('update_status'),
 })
 
 let readingDockPreferred = localStorage.getItem(READING_DOCK_KEY) === '1'
@@ -4718,6 +4721,54 @@ async function listenClose() {
   // 告诉 Rust"关闭前确认"这套已经能接了 —— 在这之前，Rust 直接放行窗口关闭
   // （前端没起来时拦下来也没人处理，用户点 X 会毫无反应）。
   await invoke('set_close_ready')
+}
+
+// --- Mise à jour automatique : notice « prête au prochain démarrage » ------
+
+/** Versions déjà annoncées dans cette session : une seule pastille par version. */
+const announcedUpdates = new Set<string>()
+const UPDATE_NOTICE_MS = 15000
+let updateNoticeTimer = 0
+
+/**
+ * Pastille fixe en bas à droite, sur `body` : visible aussi en mode épuré, jamais de focus ni de modale.
+ */
+function showUpdateNotice(version: string): void {
+  if (announcedUpdates.has(version)) return
+  announcedUpdates.add(version)
+  hideUpdateNotice()
+  const pill = document.createElement('div')
+  pill.id = 'update-notice'
+  pill.setAttribute('role', 'status')
+  const text = document.createElement('span')
+  text.textContent = i18n.updReady(version)
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.textContent = '×'
+  close.title = i18n.updDismiss
+  close.setAttribute('aria-label', i18n.updDismiss)
+  close.onclick = hideUpdateNotice
+  pill.appendChild(text)
+  pill.appendChild(close)
+  document.body.appendChild(pill)
+  updateNoticeTimer = window.setTimeout(hideUpdateNotice, UPDATE_NOTICE_MS)
+}
+
+function hideUpdateNotice(): void {
+  window.clearTimeout(updateNoticeTimer)
+  document.getElementById('update-notice')?.remove()
+}
+
+async function listenUpdates() {
+  const { listen } = await import('@tauri-apps/api/event')
+  await listen<string>('update-ready', (event) => showUpdateNotice(event.payload))
+  // L'événement peut partir avant que cette écoute existe : l'état de Rust fait foi.
+  try {
+    const st = await invoke<UpdateStatus>('update_status')
+    if (st.staged) showUpdateNotice(st.staged)
+  } catch {
+    // Hors Tauri (page de test dans un navigateur) : pas de mise à jour, pas de notice.
+  }
 }
 
 /** 设为默认打开程序（只能引导，不能静默抢——见计划 17.3）。 */

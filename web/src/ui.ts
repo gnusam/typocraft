@@ -354,6 +354,15 @@ export type ReadingView = {
   colWidth: number
 }
 
+/** État de la mise à jour automatique, tel que le rend la commande Rust `update_status`. */
+export type UpdateStatus = {
+  current: string
+  /** La copie est éligible (réglage mis à part). */
+  supported: boolean
+  /** Version déjà téléchargée, qui s'ouvrira au prochain démarrage. */
+  staged: string | null
+}
+
 /** 设置面板的回调。 */
 export type SettingsPanelHandlers = {
   onSave: (s: Settings) => void
@@ -371,6 +380,7 @@ export type SettingsPanelHandlers = {
   onTestSync: (cfg: Settings['sync']) => Promise<string>
   onPickSyncRoot: () => Promise<string | null>
   onOpenTrash: () => void
+  onUpdateStatus: () => Promise<UpdateStatus>
 }
 
 /** 阅读设置独立浮层：只作用于当前文档，不进入应用设置。 */
@@ -722,6 +732,17 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   gExport.appendChild(rowEl(t.setExportDocument, null, exportBtn))
   appPane.appendChild(gExport)
 
+  // ---- Mises à jour ----
+  const gUpdates = group(t.setCatUpdates)
+  const autoUpdateSwitch = switchEl(() => autoUpdate, (v) => {
+    autoUpdate = v
+  })
+  gUpdates.appendChild(rowEl(t.setAutoUpdate, hintEl(t.setAutoUpdateHint), autoUpdateSwitch))
+  const updateLine = document.createElement('p')
+  updateLine.className = 'settings-note settings-update-line'
+  gUpdates.appendChild(updateLine)
+  appPane.appendChild(gUpdates)
+
   // ---- 分区导航 ----
   const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
     { id: 'appearance', label: t.setCatAppearance, hint: t.setCatAppearanceHint, items: [gAppearance, gWorkspace, gLanguage] },
@@ -730,6 +751,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     { id: 'sync', label: t.setCatSync, hint: t.setCatSyncHint, items: [syncDetails] },
     { id: 'history', label: t.setCatHistory, hint: t.setCatHistoryHint, items: [gHistory] },
     { id: 'export', label: t.setExport, hint: t.setCatExportHint, items: [gExport] },
+    { id: 'updates', label: t.setCatUpdates, hint: t.setCatUpdatesHint, items: [gUpdates] },
   ]
   const categoriesEl: HTMLElement[] = []
   const navButtons: HTMLButtonElement[] = []
@@ -1047,17 +1069,29 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     syncSecret.input.value = ''
     syncResult.textContent = ''
     langSel.value = ''
+    autoUpdate = true
     paintTheme()
     paintPrefs()
     paintS3State()
     paintSyncState()
+    paintSwitch(autoUpdateSwitch, autoUpdate)
     h.onThemePreview(theme)
     h.onPrefsChange(prefs)
   }
 
   let notesRoot = ''
-  // Sans interface pour l'instant : la valeur reçue par show() repart telle quelle.
   let autoUpdate = true
+  // Numéro de la dernière ouverture : une réponse tardive d'une ouverture précédente ne repeint pas la ligne.
+  let updateSeq = 0
+
+  /** Ligne d'état : copie non éligible, sinon version prête, sinon version installée. */
+  function paintUpdateStatus(st: UpdateStatus): void {
+    updateLine.textContent = !st.supported
+      ? t.setUpdateUnsupported
+      : st.staged
+        ? t.setUpdateStaged(st.staged)
+        : t.setUpdateCurrent(st.current)
+  }
 
   function collect(): Settings {
     return {
@@ -1144,6 +1178,16 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       paintPrefs()
       paintS3State()
       paintSyncState()
+      paintSwitch(autoUpdateSwitch, autoUpdate)
+      updateLine.textContent = ''
+      const seq = ++updateSeq
+      h.onUpdateStatus()
+        .then((st) => {
+          if (seq === updateSeq) paintUpdateStatus(st)
+        })
+        .catch(() => {
+          // Sans état (hors Tauri) : la ligne reste vide, le réglage garde son effet.
+        })
       setCategory(activeCategory)
       settingsDirty = false
       updateDirty()
