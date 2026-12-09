@@ -741,9 +741,15 @@ impl Editor {
         // 不一致说明窗口左端上下文不够（同一个块在窗口里和整篇里判成了不同的东西）
         // → 整篇重算。fuzz 真炸过：缩进的列表块从"块起点"切会丢掉那几格缩进，
         // 后面一个空列表项 `"*"` 在窗口里是 List、整篇里是 Paragraph。
+        //
+        // « Avant l'édition » veut dire strictement : un bloc qui finit pile au point d'édition
+        // est celui qu'on modifie (Retour arrière sur son dernier caractère le raccourcit, une
+        // frappe ou la suppression du retour qui suit l'allonge). Avec `<=`, chaque Retour arrière
+        // en fin de paragraphe passait pour une incohérence et reconstruisait tout l'index, donc
+        // renvoyait toute la vue au frontend (setBlocks : page vidée, hauteurs réestimées).
         let pre_ok = rel
             .iter()
-            .take_while(|b| win_start + b.end_byte <= edit_start)
+            .take_while(|b| win_start + b.end_byte < edit_start)
             .all(|b| {
                 let abs_start = win_start + b.start_byte;
                 let abs_end = win_start + b.end_byte;
@@ -1985,6 +1991,63 @@ mod tests {
         matches_rebuild(&e);
         e.undo().unwrap();
         assert_eq!(e.doc.text(), "A");
+        matches_rebuild(&e);
+    }
+
+    /// Frappe puis Retour arrière en fin de paragraphe, au milieu d'un long document (celui de
+    /// `web/e2e/edition.mjs`, cas `jumps`) : jamais de reconstruction de tout l'index, qui renvoie
+    /// toute la vue au frontend. Retour arrière sur le dernier caractère d'un bloc en provoquait
+    /// une à chaque fois (le bloc modifié passait pour un bloc d'avant l'édition).
+    #[test]
+    fn frappe_et_retour_arriere_en_fin_de_paragraphe_sans_reconstruction() {
+        let lorem = "texte de remplissage assez long pour que le paragraphe se replie sur plusieurs lignes affichées, avec des mots courts et d’autres un peu plus longs que les précédents, jusqu’à la fin de la phrase";
+        let mut parts: Vec<String> = Vec::new();
+        for s in 0..36 {
+            parts.push(format!("## Section {s}"));
+            parts.push(format!("Paragraphe {s} : {lorem}, {lorem}."));
+            if s % 5 == 1 {
+                parts.push("```text\nligne a\nligne b\nligne c\n```".into());
+            }
+            if s % 7 == 2 {
+                parts.push("| Colonne | Valeur |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |".into());
+            }
+            if s % 9 == 3 {
+                parts.push("```mermaid\nflowchart LR\n  A[Saisie] --> B[Rendu] --> C[Fichier]\n```".into());
+            }
+            if s % 6 == 4 {
+                parts.push("Formule $E = mc^2$ dans la phrase, puis :\n\n$$\\int_0^1 x^2 dx = \\frac{1}{3}$$".into());
+            }
+            if s % 4 == 0 {
+                parts.push(format!("- point {s} a\n- point {s} b"));
+            }
+            if s == 18 {
+                parts.push(format!("Cible au milieu : {lorem}, {lorem}, jusqu’à ZZMIDFIN"));
+                parts.push(format!("Cible début de ligne ZZDEB : {lorem}, {lorem}, {lorem}."));
+            }
+        }
+        let text = format!("{}\n", parts.join("\n\n"));
+        let mut e = Editor::new(&text);
+        let at = utf16_len(&text[..text.find("ZZMIDFIN").unwrap() + 8]) as u32;
+        let mut fulls = 0;
+        let mut at2 = at;
+        for _ in 0..24 {
+            let out = e.edit(at2, at2, " mot mot");
+            at2 += 8;
+            if out.full {
+                fulls += 1;
+            }
+        }
+        assert_eq!(fulls, 0, "frappe : reconstructions de tout l'index");
+        let mut fulls = 0;
+        for _ in 0..24 * 8 {
+            let out = e.edit(at2 - 1, at2, "");
+            at2 -= 1;
+            if out.full {
+                fulls += 1;
+            }
+        }
+        assert_eq!(fulls, 0, "Retour arrière : reconstructions de tout l'index");
+        assert_eq!(e.doc.text(), text);
         matches_rebuild(&e);
     }
 

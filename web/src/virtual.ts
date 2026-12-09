@@ -234,6 +234,11 @@ export class Virtualizer {
   /** offsets[i] = 前 i 个块的高度和；offsets[n] 是总高。 */
   private offsets: number[] = [0]
   private nodes = new Map<number, HTMLElement>()
+  /**
+   * Dernier HTML de Rust posé dans chaque nœud. Le DOM, lui, a été transformé depuis (KaTeX,
+   * schémas, images) : seul cet HTML dit si un bloc renvoyé par une édition a vraiment changé.
+   */
+  private rendered = new WeakMap<HTMLElement, string>()
   private inflight = new Set<number>()
   /** 窗口之后的块还没写进对象的 UTF-16 平移。 */
   private u16: U16Adjust = { from: 0, bias: 0 }
@@ -410,7 +415,9 @@ export class Virtualizer {
     if (n === 0) return
     const st = this.scroller.scrollTop
     const vh = this.scroller.clientHeight
-    const from = this.indexAt(st)
+    // Le contenu commence `content.offsetTop` px sous le haut du scroller (marge du haut) : un bloc
+    // qui finit jusqu'à cette distance au-dessus de scrollTop est encore à l'écran, dans la marge.
+    const from = this.indexAt(Math.max(0, st - this.content.offsetTop))
     const to = this.indexAt(st + vh + OVERSCAN_PX)
 
     for (const [i, el] of [...this.nodes]) {
@@ -470,6 +477,7 @@ export class Virtualizer {
       // 量"内容跳动"时量到的是"从 0 跳到正确位置"，不是真的跳。
       el.style.top = `${this.yAt(i)}px`
       el.innerHTML = htmls[k]
+      this.rendered.set(el, htmls[k])
       enableCheckboxes(el)
       keepShortHeaders(el)
       this.content.appendChild(el)
@@ -794,6 +802,7 @@ export class Virtualizer {
       if (!el) continue
       this.release(el)
       el.innerHTML = htmls[k]
+      this.rendered.set(el, htmls[k])
       enableCheckboxes(el)
       keepShortHeaders(el)
       measured.push({ i, h: el.offsetHeight })
@@ -808,11 +817,16 @@ export class Virtualizer {
    *
    * 高度：被替换的块用估算值（新块还没渲染过），其余块的高度整体平移——
    * 内容没变的块，真实高度仍然有效。
+   *
+   * Les `min(removed, inserted)` premiers blocs de la fenêtre gardent leur nœud et leur hauteur
+   * mesurée : `patchBlocks` ne remplace que ceux dont le HTML a changé. Seul le surplus est
+   * retiré (ou créé).
    */
   spliceBlocks(at: number, removed: number, inserted: BlockMeta[]): void {
-    // 被替换区间的 DOM 节点先摘掉（数量对不上，重建更省事）。
+    const keep = Math.min(removed, inserted.length)
+    // 被替换区间多出来的 DOM 节点摘掉。
     for (const [i, el] of [...this.nodes]) {
-      if (i >= at && i < at + removed) {
+      if (i >= at + keep && i < at + removed) {
         this.release(el)
         el.remove()
         this.nodes.delete(i)
@@ -829,24 +843,35 @@ export class Virtualizer {
       }
       this.nodes = moved
     }
+    const old = this.meta.slice(at, at + removed)
+    // Hauteur à garder : bloc conservé et soit monté (`patchBlocks` le remesure s'il change), soit
+    // de même forme. Un bloc démonté dont la forme a changé repasse à l'estimation.
+    const kept = (k: number) => {
+      if (k >= keep) return false
+      const a = old[k]
+      const b = inserted[k]
+      return this.nodes.has(at + k) || (a.kind === b.kind && a.lines === b.lines && a.chars === b.chars)
+    }
     clipU16(this.meta, this.u16, at + removed)
     this.meta.splice(at, removed, ...inserted)
     noteU16Splice(this.u16, inserted.length - removed)
     if (inserted.length === removed) {
-      for (let i = 0; i < inserted.length; i++) {
-        const h = estimateHeight(inserted[i], this.charsPerLine, this.scale)
-        const dh = h - this.heights[at + i]
-        this.heights[at + i] = h
-        this.measured[at + i] = false
-        this.addHeightDelta(at + i, dh)
+      // Même nombre de blocs : les hauteurs restent, `patchBlocks` remesure ceux qui changent.
+      for (let k = 0; k < inserted.length; k++) {
+        if (kept(k)) continue
+        const h = estimateHeight(inserted[k], this.charsPerLine, this.scale)
+        this.measured[at + k] = false
+        this.addHeightDelta(at + k, h - this.heights[at + k])
+        this.heights[at + k] = h
       }
     } else {
+      const keeps = inserted.map((_, k) => kept(k))
       this.heights.splice(
         at,
         removed,
-        ...inserted.map((b) => estimateHeight(b, this.charsPerLine, this.scale)),
+        ...inserted.map((b, k) => (keeps[k] ? this.heights[at + k] : estimateHeight(b, this.charsPerLine, this.scale))),
       )
-      this.measured.splice(at, removed, ...inserted.map(() => false))
+      this.measured.splice(at, removed, ...keeps.map((kp, k) => kp && this.measured[at + k]))
       this.recomputeFrom(at)
     }
     this.update()
@@ -879,9 +904,22 @@ export class Virtualizer {
   patchBlocks(from: number, htmls: string[]): void {
     if (htmls.length === 0) return
     const patched: { i: number; el: HTMLElement }[] = []
+    // Bloc de la fenêtre démonté et hors de la zone montée (au-dessus de la vue, typiquement) : on
+    // n'y touche pas. Le monter pour le mesurer remplacerait son estimation par sa vraie hauteur,
+    // et la vue glisserait de la différence (rattrapée à l'arrondi près, soit un pixel d'écart).
+    // Il se mesure à son montage normal.
+    const st = this.scroller.scrollTop
+    const lo = this.indexAt(Math.max(0, st - this.content.offsetTop))
+    const hi = this.indexAt(st + this.scroller.clientHeight + OVERSCAN_PX)
     for (let k = 0; k < htmls.length; k++) {
       const i = from + k
       let el = this.nodes.get(i)
+      if (!el && (i < lo || i > hi)) continue
+      // Bloc inchangé (la fenêtre de Rust déborde du bloc édité de quelques voisins) : son rendu
+      // et sa hauteur mesurée restent. Le remplacer rend le HTML brut jusqu'au rendu asynchrone
+      // des formules, schémas et images : le bloc rétrécit puis regrandit, et tout ce qui le suit
+      // saute, y compris la ligne en cours d'édition.
+      if (el && this.rendered.get(el) === htmls[k]) continue
       if (!el) {
         el = document.createElement('div')
         el.className = 'blk'
@@ -891,11 +929,18 @@ export class Virtualizer {
       }
       this.release(el)
       el.innerHTML = htmls[k]
+      this.rendered.set(el, htmls[k])
       enableCheckboxes(el)
       keepShortHeaders(el)
       patched.push({ i, el })
     }
     // 一次性量高度（一次布局），再统一重建偏移表 + 重排已挂载节点。
+    // Ancre comme `applyMeasured` : un bloc de la fenêtre au-dessus de la vue, jamais mesuré jusque
+    // là (hauteur estimée), change de taille en se montrant. Sans compensation tout ce qui est à
+    // l'écran, ligne éditée comprise, glisserait de cette différence.
+    const anchor = this.indexAt(this.scroller.scrollTop)
+    const anchorY = this.yAt(anchor)
+    const anchorDelta = this.scroller.scrollTop - anchorY
     for (const { i, el } of patched) {
       const h = el.offsetHeight
       if (h > 0 && i < this.heights.length) {
@@ -905,6 +950,9 @@ export class Virtualizer {
         this.addHeightDelta(i, dh)
       }
     }
+    // Seulement si l'ancre a vraiment bougé : réécrire scrollTop (fractionnaire à l'échelle 1,5,
+    // arrondi par le navigateur) décalerait la page d'un pixel à chaque frappe.
+    if (this.yAt(anchor) !== anchorY) this.scroller.scrollTop = this.yAt(anchor) + anchorDelta
     for (const [j, e] of this.nodes) {
       e.style.top = `${this.yAt(j)}px`
     }

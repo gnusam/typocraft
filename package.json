@@ -13,7 +13,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types web/test/virtual-fold.test.mjs && node --experimental-strip-types web/test/reload.test.mjs && node --experimental-strip-types web/test/coalesce.test.mjs && node --experimental-strip-types web/test/enter.test.mjs && node --experimental-strip-types web/test/align.test.mjs && node --experimental-strip-types web/test/i18n-catalog.test.mjs && node web/test/i18n-literals.test.mjs",
+    "test": "node --experimental-strip-types web/test/virtual-fold.test.mjs && node --experimental-strip-types web/test/reload.test.mjs && node --experimental-strip-types web/test/coalesce.test.mjs && node --experimental-strip-types web/test/enter.test.mjs && node --experimental-strip-types web/test/align.test.mjs && node --experimental-strip-types web/test/selection.test.mjs &&node --experimental-strip-types web/test/i18n-catalog.test.mjs && node web/test/i18n-literals.test.mjs",
+    "build:debug": "vite build && cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol",
     "tauri": "tauri"
   },
   "dependencies": {

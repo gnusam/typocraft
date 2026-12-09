@@ -45,8 +45,9 @@ export class Proxy {
       if (h.onKey?.(e)) e.preventDefault()
     })
 
-    // textarea 里的方向键/Home/End 改的是 textarea 的选区 = 块内源码偏移，
-    // 正好是我们要的语义 → 选区一变就重画光标。
+    // Les flèches changent la sélection du textarea = offsets dans la source du bloc → on
+    // redessine curseur et sélection. Origine/Fin natifs visent les lignes de source, pas les
+    // lignes affichées : `onKey` les reprend (main.ts `handleLineEdge`).
     document.addEventListener('selectionchange', () => {
       if (document.activeElement === ta) h.onSelection?.()
     })

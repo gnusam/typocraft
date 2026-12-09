@@ -28,6 +28,7 @@ import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragr
 import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
 import { coalesce } from './coalesce'
+import { paragraphRange, wordAt } from './selection'
 // `i18n` plutôt que `t` : dans ce fichier, `t` désigne l'onglet.
 import { applyStatic, locale, t as i18n } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
@@ -474,7 +475,10 @@ const proxy = new Proxy(overlay, {
   },
   onKey: (e) => onKey(e),
   onSelection: () => {
-    caretRaw = normToRaw(activeRaw, proxy.ta.selectionStart ?? 0)
+    // Le curseur suit le bout mobile de la sélection (Maj+Fin, Maj+flèche droite), pas son début.
+    const ta = proxy.ta
+    caretRaw = normToRaw(activeRaw, (ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd) ?? 0)
+    if (eolCaret?.raw !== caretRaw) eolCaret = null
     drawCaret()
   },
 })
@@ -575,7 +579,11 @@ async function main() {
   updateDocInfo()
   syncTopbarHeight()
   // 窗口模式切换 / 侧栏开合会改滚动容器尺寸 → 虚拟滚动器要重新算视口。
-  new ResizeObserver(() => v?.update()).observe(scroller)
+  // Marge sous la dernière ligne : on peut la remonter jusqu'au milieu de l'écran.
+  new ResizeObserver(() => {
+    spacer.style.paddingBottom = `${Math.round(scroller.clientHeight / 2)}px`
+    v?.update()
+  }).observe(scroller)
   // 窗口尺寸变了（含最大化 / 拖边）：宽度变了要重新校准折行与高度。
   let resizeTimer = 0
   window.addEventListener('resize', () => {
@@ -1692,15 +1700,23 @@ function wireInput() {
     if (!Number.isFinite(index)) return
     e.preventDefault() // 别让浏览器把焦点/原生光标抢走
     const seq = ++dragSeq
-    dragging = true
     const shift = e.shiftKey
+    // Le preventDefault ci-dessus retire aussi au navigateur le double clic (mot) et le triple
+    // clic (paragraphe) : ils sont refaits ici, sur la source du bloc. Pas de glissé derrière.
+    const clicks = shift ? 1 : Math.min(e.detail, 3)
+    dragging = clicks < 2
+    const para = clicks === 3 ? (t.closest?.('p, li, h1, h2, h3, h4, h5, h6, td, th') as HTMLElement | null) : null
     void (async () => {
       if (shift && activeBlock >= 0) {
         dragBlock = activeBlock
-        dragRaw = caretRaw
+        dragRaw = anchorRaw()
       }
       await activateAt(index, e.clientX, e.clientY)
       if (seq !== dragSeq) return
+      if (clicks >= 2) {
+        if (index === activeBlock) selectUnit(clicks, para && blk.contains(para) ? para : null)
+        return
+      }
       if (!shift) {
         dragBlock = activeBlock
         dragRaw = caretRaw
@@ -2136,6 +2152,7 @@ async function activateBlock(
   const blk = v.nodeAt(index)
   if (!blk) return
   if (!keepSpan) clearSpan()
+  eolCaret = null
   activeBlock = index
   activeRaw = src
   activeNorm = normalizeSource(src)
@@ -2181,6 +2198,33 @@ async function activateAt(index: number, x: number, y: number) {
   const blk = v.nodeAt(index)
   if (!blk) return
   await activateBlock(index, src, pointToSource(blk, src, x, y) ?? 0)
+}
+
+/**
+ * Double clic : le mot sous le pointeur ; triple clic : le paragraphe `para`, ou le point de
+ * liste sans son marqueur, comme dans Typora. La sélection va au proxy du bloc actif : une
+ * frappe, Retour arrière ou Ctrl+X la remplacent comme une sélection faite au clavier.
+ */
+function selectUnit(clicks: number, para: HTMLElement | null) {
+  const f = rawToNorm(activeRaw, caretRaw)
+  const r = para ? srcRange(para) : null
+  let s: number
+  let e: number
+  if (clicks === 2) [s, e] = wordAt(activeNorm, f)
+  else if (para && r && v.metaAt(activeBlock)?.kind !== KIND.CODE) {
+    const sub = para.tagName === 'LI' ? para.querySelector(':scope > ul, :scope > ol') : null
+    const [rs, re] = paragraphRange(para.tagName, activeRaw, r.s, r.e, sub ? srcRange(sub)?.s : undefined)
+    s = rawToNorm(activeRaw, rs)
+    e = rawToNorm(activeRaw, re)
+  } else {
+    // Bloc de code, ou élément sans intervalle dans la source : la ligne de source.
+    s = activeNorm.lastIndexOf('\n', f - 1) + 1
+    const nl = activeNorm.indexOf('\n', f)
+    e = nl < 0 ? activeNorm.length : nl
+  }
+  proxy.ta.setSelectionRange(s, e, 'forward')
+  caretRaw = normToRaw(activeRaw, e)
+  drawCaret()
 }
 
 /**
@@ -2466,8 +2510,7 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
     v.shiftU16(out.win_from + out.win_new_len, out.u16_delta)
     v.shiftLines(out.win_from + out.win_new_len, out.line_delta)
     // 窗口内的块一起重渲染（批量：一次重排、一次重建偏移表）。
-    v.patchBlocks(out.win_from, out.html)
-    // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
+    v.patchBlocks(out.win_from, out.html)    // 定义变了（改了 URL、加了脚注引用…）→ 引用它的块要重新渲染，
     // 否则链接还指着旧 URL、脚注编号还是旧的。
     if (out.defs_changed) void v.refreshMounted()
   }
@@ -2529,13 +2572,49 @@ function spanOrdered(): { b0: number; r0: number; b1: number; r1: number } | nul
   return { b0: fBlock, r0: fRaw, b1: aBlock, r1: aRaw }
 }
 
+/**
+ * Sélection du proxy dans le bloc actif (Maj+flèche, Maj+Origine/Fin, double ou triple clic),
+ * peinte comme une sélection entre blocs : le proxy est invisible, sans cela rien n'était surligné.
+ */
+function proxyRange(): { b0: number; r0: number; b1: number; r1: number } | null {
+  const s = proxy.ta.selectionStart ?? 0
+  const e = proxy.ta.selectionEnd ?? s
+  if (s === e || activeBlock < 0 || wholeDoc || srcModeOn || proxy.ime.isComposing) return null
+  return { b0: activeBlock, r0: normToRaw(activeRaw, s), b1: activeBlock, r1: normToRaw(activeRaw, e) }
+}
+
+/** Bout fixe de la sélection en cours dans le bloc actif (le curseur s'il n'y en a pas). */
+function anchorRaw(): number {
+  const ta = proxy.ta
+  const s = ta.selectionStart ?? 0
+  const e = ta.selectionEnd ?? s
+  if (s === e || wholeDoc) return caretRaw
+  return normToRaw(activeRaw, ta.selectionDirection === 'backward' ? e : s)
+}
+
+/**
+ * Curseur posé par Fin au bout d'une ligne repliée : après l'espace de coupure, son offset est
+ * aussi celui du début de la ligne suivante, où `caretRect` le dessine. Tant qu'il n'a pas bougé,
+ * il se dessine au bout de sa ligne, d'où partent Origine/Fin et les flèches verticales.
+ */
+let eolCaret: { block: number; raw: number } | null = null
+
+/** Rectangle du curseur : au bout de la ligne repliée quand Fin l'y a posé. */
+function caretBox(blk: HTMLElement): DOMRect | null {
+  if (eolCaret && eolCaret.block === activeBlock && eolCaret.raw === caretRaw && caretRaw > 0) {
+    const r = sourceRangeRects(blk, activeRaw, caretRaw - 1, caretRaw)[0]
+    if (r?.height) return new DOMRect(r.right, r.top, 0, r.height)
+  }
+  return caretRect(blk, activeRaw, caretRaw)
+}
+
 function queueNav(job: () => Promise<void>) {
   navTail = navTail.then(job, job)
 }
 
 async function drawSpan() {
   clearSpanPaint()
-  const ord = spanOrdered()
+  const ord = spanOrdered() ?? proxyRange()
   if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) return
   const gen = ++spanPaint
   const host = overlay.getBoundingClientRect()
@@ -2562,8 +2641,9 @@ async function drawSpan() {
 
 async function placeCaret(block: number, src: string, raw: number, shift: boolean) {
   raw = Math.max(0, Math.min(raw, src.length))
+  eolCaret = null
   if (shift) {
-    if (!spanSel) spanSel = { aBlock: activeBlock, aRaw: caretRaw, fBlock: block, fRaw: raw }
+    if (!spanSel) spanSel = { aBlock: activeBlock, aRaw: anchorRaw(), fBlock: block, fRaw: raw }
     else {
       spanSel.fBlock = block
       spanSel.fRaw = raw
@@ -2602,7 +2682,7 @@ async function moveToBlock(index: number, dir: -1 | 1, x: number, shift: boolean
 
 async function crossVertical(dir: -1 | 1, shift: boolean) {
   const blk = v.nodeAt(activeBlock)
-  const rect = blk ? caretRect(blk, activeRaw, caretRaw) : null
+  const rect = blk ? caretBox(blk) : null
   if (blk && rect) {
     const x = rect.left + 1
     const y = dir < 0 ? rect.top - 8 : rect.bottom + 8
@@ -2696,8 +2776,10 @@ function handleArrow(e: KeyboardEvent): boolean {
   }
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
     const dir = key === 'ArrowLeft' ? -1 : 1
-    const atStart = pos === 0 && end === 0
-    const atEnd = pos === ta.value.length && end === ta.value.length
+    // Avec Maj, c'est le bout mobile de la sélection du proxy qui doit toucher le bord du bloc.
+    const focus = ta.selectionDirection === 'backward' ? pos : end
+    const atStart = shift ? focus === 0 : pos === 0 && end === 0
+    const atEnd = shift ? focus === ta.value.length : pos === ta.value.length && end === ta.value.length
     if (!spanSel && ((dir < 0 && !atStart) || (dir > 0 && !atEnd))) return false
     if (spanSel && ((dir < 0 && pos > 0) || (dir > 0 && pos < ta.value.length))) {
       queueNav(async () => {
@@ -2711,6 +2793,66 @@ function handleArrow(e: KeyboardEvent): boolean {
     return true
   }
   queueNav(() => crossVertical(key === 'ArrowUp' ? -1 : 1, shift))
+  return true
+}
+
+/**
+ * Origine / Fin, avec ou sans Maj : début ou fin de la ligne affichée, comme dans Typora. Le
+ * proxy tient la source du bloc sur ses lignes de source (`white-space: pre`) : ses Origine/Fin
+ * natifs prenaient tout un paragraphe replié, et le marqueur d'un point de liste. Bloc de code
+ * (lignes affichées = lignes de source) ou ligne sans équivalent dans la source : le proxy garde
+ * la main.
+ */
+function handleLineEdge(e: KeyboardEvent): boolean {
+  const blk = v.nodeAt(activeBlock)
+  if (!blk || v.metaAt(activeBlock)?.kind === KIND.CODE) return false
+  const rect = caretBox(blk)
+  const pos = sourceToDom(blk, activeRaw, caretRaw)
+  if (!rect || !rect.height || !pos) return false
+  // Cellule de tableau : la ligne s'arrête à ses bords.
+  const cell = pos.node.parentElement?.closest('td, th')
+  const box = (cell && blk.contains(cell) ? cell : blk).getBoundingClientRect()
+  const toEnd = e.key === 'End'
+  const y = rect.top + rect.height / 2
+  const hit = pointToSource(blk, activeRaw, toEnd ? box.right - 1 : box.left + 1, y)
+  if (hit === null) return false
+  // Jamais hors de la ligne de source du curseur.
+  const f = rawToNorm(activeRaw, caretRaw)
+  const lineStart = activeNorm.lastIndexOf('\n', f - 1) + 1
+  const nl = activeNorm.indexOf('\n', f)
+  const lineEnd = nl < 0 ? activeNorm.length : nl
+  let n = Math.max(lineStart, Math.min(rawToNorm(activeRaw, hit), lineEnd))  // Fin d'une ligne repliée : le point rend l'offset d'avant l'espace de coupure. Typora va
+  // après, Maj+Fin puis Retour arrière l'emporte avec la ligne. Cet offset est aussi le début
+  // de la ligne suivante : le curseur reste dessiné au bout de la sienne (`eolCaret`).
+  let wrap = false
+  if (toEnd) {
+    let t = n
+    while (t < lineEnd && (activeNorm[t] === ' ' || activeNorm[t] === '\t')) t++
+    const next = t < lineEnd ? caretRect(blk, activeRaw, normToRaw(activeRaw, t)) : null
+    if (next && next.top > y) {
+      n = t
+      wrap = true
+    }
+  }
+  const at = normToRaw(activeRaw, n)
+  const block = activeBlock
+  const mark = () => {
+    eolCaret = wrap ? { block, raw: at } : null
+  }
+  if (spanSel) {
+    const src = activeRaw
+    queueNav(async () => {
+      await placeCaret(block, src, at, e.shiftKey)
+      mark()
+      drawCaret()
+    })
+    return true
+  }
+  const a = e.shiftKey ? rawToNorm(activeRaw, anchorRaw()) : n
+  proxy.ta.setSelectionRange(Math.min(a, n), Math.max(a, n), n < a ? 'backward' : 'forward')
+  caretRaw = at
+  mark()
+  drawCaret()
   return true
 }
 
@@ -2764,6 +2906,18 @@ function onKey(e: KeyboardEvent): boolean {
     (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
   ) {
     if (handleArrow(e)) return true
+  }
+  if (
+    !mod &&
+    !e.altKey &&
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !proxy.ime.isComposing &&
+    (e.key === 'Home' || e.key === 'End') &&
+    handleLineEdge(e)
+  ) {
+    return true
   }
   if (!mod) return false
   const k = e.key.toLowerCase()
@@ -2897,7 +3051,7 @@ function drawCaret() {
   if (pendingNow()) rect = pendingLine(blk, pending!.tail)
   else {
     clearPendingLine()
-    rect = caretRect(blk, activeRaw, caretRaw)
+    rect = caretBox(blk)
   }
   if (!rect) {
     caretEl.style.display = 'none'

@@ -4,11 +4,13 @@
 FROM node:22-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl file pkg-config \
+      build-essential ca-certificates curl file pkg-config mold \
       libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+# mold : le link du binaire debug (près de 400 Mo) est la part dominante d'un build ; limité à cette image, la CI et Windows/macOS gardent leur linker.
+ENV RUSTFLAGS="-C link-arg=-fuse-ld=mold"
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable -c clippy -c rustfmt
 
 # Les volumes de cache héritent du propriétaire de ces dossiers (node = uid 1000).

@@ -292,5 +292,28 @@ export function caretRect(
     const rs = range.getClientRects()
     if (rs.length) rect = rs[0]
   }
+  // Juste avant l'espace où une ligne se replie, WebKit ne rend aucun rectangle (0,0,0,0) :
+  // l'espace n'appartient à aucune des deux lignes. Le curseur se dessinait alors hors de la
+  // vue, et Origine/Fin ne trouvaient plus sa ligne. Il se pose au bord du caractère voisin.
+  if (!rect || rect.height === 0) rect = besideRect(pos) ?? rect
   return rect
+}
+
+/** Bord droit du caractère avant `pos`, à défaut bord gauche de celui d'après, ou null. */
+function besideRect(pos: DomPos): DOMRect | null {
+  const range = document.createRange()
+  if (pos.off > 0) {
+    range.setStart(pos.node, pos.off - 1)
+    range.setEnd(pos.node, pos.off)
+    const rs = range.getClientRects()
+    const r = rs[rs.length - 1]
+    if (r && r.height > 0) return new DOMRect(r.right, r.top, 0, r.height)
+  }
+  if (pos.off < pos.node.length) {
+    range.setStart(pos.node, pos.off)
+    range.setEnd(pos.node, pos.off + 1)
+    const r = range.getClientRects()[0]
+    if (r && r.height > 0) return new DOMRect(r.left, r.top, 0, r.height)
+  }
+  return null
 }

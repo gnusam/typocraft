@@ -42,4 +42,9 @@ keyring = { version = "3.6", default-features = false, features = ["windows-nati
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 
+# Build debug plus court : infos de debug réduites aux numéros de ligne (le binaire passait 390 Mo), donc un link bien plus rapide.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
 [workspace]
