@@ -197,6 +197,8 @@ assert.deepEqual(
 const root = new URL('../../', import.meta.url)
 const sources = (dir, ext) =>
   readdirSync(new URL(dir, root), { recursive: true })
+    // Windows rend `i18n\es.ts` : sans cette normalisation, les catalogues ne sont pas écartés.
+    .map((f) => f.replaceAll('\\', '/'))
     .filter((f) => f.endsWith(ext) && !f.startsWith('i18n/'))
     .map((f) => `${dir}${f}`)
     .sort()
