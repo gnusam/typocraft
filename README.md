@@ -46,23 +46,26 @@ English | [Français](README.fr.md) | [Español](README.es.md)
 | `Ctrl+Shift+O` | Outline |
 | `F8` | Focus mode |
 
-## Install on Linux
+## Install
 
-Typocraft is built from source. The build runs in Docker, so you need neither Node.js nor Rust on your machine.
+Typocraft ships for Linux and Windows, both x86_64. Every release is published on [GitHub Releases](https://github.com/gnusam/typocraft/releases) with signed binaries.
+
+### Linux, from a release
+
+This installs the signed binary of the latest release under `~/.local`, without compiling anything.
 
 You need:
 
-- Docker with Compose and Buildx, run by a user with UID 1000.
 - At run time: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `glib2`, `cairo`, `gdk-pixbuf2`, `dbus`, `wayland` (Arch package names).
 - For file dialogs: `xdg-desktop-portal` with a backend such as GTK or KDE.
-- For the install script: `xdg-utils`.
+- For the install script: `xdg-utils`, `curl` and `minisign` (`sudo pacman -S minisign` or `sudo apt install minisign`), which checks the signature before anything is installed.
 - `~/.local/bin` in your `PATH`.
 
 ```bash
 git clone https://github.com/gnusam/typocraft.git
 cd typocraft
-docker buildx bake --allow=network.host dev   # build image, once
-scripts/install-linux.sh                      # release build, installed under ~/.local
+scripts/install-linux.sh --release            # latest release
+scripts/install-linux.sh --release v0.3.0     # or a given version
 ```
 
 Then open files, or a folder to use it as your notes library:
@@ -73,6 +76,52 @@ typocraft ~/notes
 ```
 
 The installer adds Typocraft to "Open with" for Markdown files and leaves your default application unchanged. Logs go to `~/.cache/typocraft/typocraft.log`; set `TYPOCRAFT_FOREGROUND=1` to keep the app attached to the terminal.
+
+### Linux, from source
+
+The build runs in Docker, so you need neither Node.js nor Rust on your machine. The run-time requirements are the same as above, plus Docker with Compose and Buildx, run by a user with UID 1000.
+
+```bash
+git clone https://github.com/gnusam/typocraft.git
+cd typocraft
+docker buildx bake --allow=network.host dev   # build image, once
+scripts/install-linux.sh                      # release build, installed under ~/.local
+```
+
+### Windows
+
+Download `typocraft-windows-x86_64-setup.exe` from the [latest release](https://github.com/gnusam/typocraft/releases/latest/download/typocraft-windows-x86_64-setup.exe) and run it. The installer works per user and needs no administrator rights.
+
+The installer is not signed with an Authenticode certificate, so SmartScreen warns you the first time: click "More info", then "Run anyway". Updates are signed separately and checked by Typocraft itself.
+
+## Updates
+
+Typocraft looks for a new release 60 seconds after it starts, then every 6 hours. A new version is downloaded silently, its signature is verified, and a small notice tells you it is ready. It runs at the next launch, so an open document is never interrupted. On Windows the update is installed when you close the app.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#333333", "primaryTextColor": "#ffffff", "primaryBorderColor": "#F5A623", "lineColor": "#F5A623", "clusterBkg": "#FFF8EC", "clusterBorder": "#F5A623", "titleColor": "#333333", "background": "#ffffff", "textColor": "#333333", "secondaryColor": "#FFF8EC", "secondaryTextColor": "#333333", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#333333", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "fontFamily": "system-ui, sans-serif"}, "themeCSS": ".edgeLabel, .edgeLabel p, .edgeLabel span, .edgeLabel div { color: #333333 !important; background: #ffffff !important; } .edgeLabel rect, .edgeLabel foreignObject div { fill: #ffffff !important; background: #ffffff !important; }"}}%%
+flowchart TB
+    subgraph PU["Publication"]
+        TG["Tag<br/>vX.Y.Z"]:::main
+        CI["CI builds<br/>and signs"]:::worker
+        RL["GitHub<br/>release"]:::lead
+    end
+    subgraph PC["Your machine"]
+        CK["Check at launch,<br/>then every 6 h"]:::main
+        VF["Signature<br/>verified"]:::worker
+        RP["Binary<br/>replaced"]:::worker
+        RS["New version at<br/>next launch"]:::lead
+    end
+    TG --> CI --> RL --> CK --> VF --> RP --> RS
+    classDef worker fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
+    classDef lead fill:#F5A623,stroke:#333333,color:#333333,stroke-width:2px;
+    classDef main fill:#FFF8EC,stroke:#F5A623,color:#333333,stroke-width:1px;
+```
+
+- Binaries are signed, and nothing is written to disk before the signature is valid. A failed update leaves the installed version untouched and is retried at the next check.
+- On Linux, only the copy in `~/.local/bin/typocraft` updates itself. A development build, a binary run from elsewhere or a copy started with a profile never does.
+- To turn updates off, use the "Updates" category in the settings. The same page shows the installed version and any version waiting for the next launch.
+- If a version does not start, reinstall a known one with `scripts/install-linux.sh --release vX.Y.Z` (or `scripts/install-linux.sh` to build from source). On Windows, run the installer of that release again.
 
 ## Development
 

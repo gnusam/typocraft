@@ -46,23 +46,26 @@ Escriba sobre la página ya renderizada y conserve archivos `.md` simples. Const
 | `Ctrl+Shift+O` | Esquema |
 | `F8` | Modo concentración |
 
-## Instalación en Linux
+## Instalación
 
-Typocraft se compila desde el código fuente. La compilación se ejecuta en Docker, así que no necesita ni Node.js ni Rust en su máquina.
+Typocraft está disponible para Linux y Windows, ambos en x86_64. Cada release se publica en [GitHub Releases](https://github.com/gnusam/typocraft/releases) con binarios firmados.
+
+### Linux, desde una release
+
+Este método instala en `~/.local` el binario firmado de la última release, sin compilar nada.
 
 Necesita:
 
-- Docker con Compose y Buildx, ejecutado por un usuario con UID 1000.
 - Para la ejecución: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `glib2`, `cairo`, `gdk-pixbuf2`, `dbus`, `wayland` (nombres de los paquetes de Arch).
 - Para los diálogos de archivos: `xdg-desktop-portal` con un backend como GTK o KDE.
-- Para el script de instalación: `xdg-utils`.
+- Para el script de instalación: `xdg-utils`, `curl` y `minisign` (`sudo pacman -S minisign` o `sudo apt install minisign`), que comprueba la firma antes de instalar nada.
 - `~/.local/bin` en su `PATH`.
 
 ```bash
 git clone https://github.com/gnusam/typocraft.git
 cd typocraft
-docker buildx bake --allow=network.host dev   # imagen de build, una sola vez
-scripts/install-linux.sh                      # build release, instalado en ~/.local
+scripts/install-linux.sh --release            # última release
+scripts/install-linux.sh --release v0.3.0     # o una versión concreta
 ```
 
 Después abra archivos, o una carpeta para usarla como biblioteca de notas:
@@ -73,6 +76,52 @@ typocraft ~/notes
 ```
 
 El instalador añade Typocraft a «Abrir con» para los archivos Markdown y no cambia su aplicación predeterminada. Los logs van a `~/.cache/typocraft/typocraft.log`; defina `TYPOCRAFT_FOREGROUND=1` para mantener la aplicación vinculada a la terminal.
+
+### Linux, desde el código fuente
+
+La compilación se ejecuta en Docker, así que no necesita ni Node.js ni Rust en su máquina. Los requisitos de ejecución son los mismos de arriba, más Docker con Compose y Buildx, ejecutado por un usuario con UID 1000.
+
+```bash
+git clone https://github.com/gnusam/typocraft.git
+cd typocraft
+docker buildx bake --allow=network.host dev   # imagen de build, una sola vez
+scripts/install-linux.sh                      # build release, instalado en ~/.local
+```
+
+### Windows
+
+Descargue `typocraft-windows-x86_64-setup.exe` desde la [última release](https://github.com/gnusam/typocraft/releases/latest/download/typocraft-windows-x86_64-setup.exe) y ejecútelo. El instalador trabaja por usuario y no pide derechos de administrador.
+
+El instalador no está firmado con un certificado Authenticode, así que SmartScreen avisa la primera vez. Haga clic en «Más información» y después en «Ejecutar de todas formas». Las actualizaciones se firman aparte y las verifica el propio Typocraft.
+
+## Actualizaciones
+
+Typocraft busca una nueva release 60 segundos después de arrancar y luego cada 6 horas. Una versión nueva se descarga en silencio, se verifica su firma y un pequeño aviso le indica que está lista. Se abre en el próximo inicio, de modo que un documento abierto nunca se interrumpe. En Windows, la actualización se instala al cerrar la aplicación.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#333333", "primaryTextColor": "#ffffff", "primaryBorderColor": "#F5A623", "lineColor": "#F5A623", "clusterBkg": "#FFF8EC", "clusterBorder": "#F5A623", "titleColor": "#333333", "background": "#ffffff", "textColor": "#333333", "secondaryColor": "#FFF8EC", "secondaryTextColor": "#333333", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#333333", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "fontFamily": "system-ui, sans-serif"}, "themeCSS": ".edgeLabel, .edgeLabel p, .edgeLabel span, .edgeLabel div { color: #333333 !important; background: #ffffff !important; } .edgeLabel rect, .edgeLabel foreignObject div { fill: #ffffff !important; background: #ffffff !important; }"}}%%
+flowchart TB
+    subgraph PU["Publicación"]
+        TG["Tag<br/>vX.Y.Z"]:::main
+        CI["La CI compila<br/>y firma"]:::worker
+        RL["Release de<br/>GitHub"]:::lead
+    end
+    subgraph PC["Su máquina"]
+        CK["Comprobación al inicio,<br/>luego cada 6 h"]:::main
+        VF["Firma<br/>verificada"]:::worker
+        RP["Binario<br/>reemplazado"]:::worker
+        RS["Versión nueva en el<br/>próximo inicio"]:::lead
+    end
+    TG --> CI --> RL --> CK --> VF --> RP --> RS
+    classDef worker fill:#333333,stroke:#F5A623,color:#ffffff,stroke-width:2px;
+    classDef lead fill:#F5A623,stroke:#333333,color:#333333,stroke-width:2px;
+    classDef main fill:#FFF8EC,stroke:#F5A623,color:#333333,stroke-width:1px;
+```
+
+- Los binarios están firmados y no se escribe nada en disco antes de que la firma sea válida. Una actualización fallida deja intacta la versión instalada y se reintenta en la siguiente comprobación.
+- En Linux, solo se actualiza la copia `~/.local/bin/typocraft`. Una compilación de desarrollo, un binario ejecutado desde otro lugar o una copia iniciada con un perfil nunca se actualizan.
+- Para desactivar las actualizaciones, use la categoría «Actualizaciones» de los ajustes. La misma página muestra la versión instalada y la versión que espera al próximo inicio, si la hay.
+- Si una versión no arranca, reinstale una conocida con `scripts/install-linux.sh --release vX.Y.Z` (o `scripts/install-linux.sh` para compilar desde el código fuente). En Windows, vuelva a ejecutar el instalador de esa release.
 
 ## Desarrollo
 
