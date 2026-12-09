@@ -58,5 +58,12 @@
         "languages": ["French"]
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJEQjE4NTg5RUEyQjM1NDAKUldSQU5TdnFpWVd4TFhLc2krbjVBMUNPdWdBbWxVOTVSN09paVhuL1g3S21nN0cyaWNnM2ZsV2gK",
+      "endpoints": ["https://github.com/gnusam/typocraft/releases/latest/download/latest.json"],
+      "windows": { "installMode": "quiet" }
+    }
   }
 }
