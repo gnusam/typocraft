@@ -1618,6 +1618,15 @@ function rememberRecent(path: string) {
 
 function wireInput() {
   // 点击渲染层 → 把点击位置换算成源码偏移 → 激活该块。
+  // La webview est l'application : un lien ne doit jamais la faire naviguer. Le mousedown
+  // ci-dessous ouvre les liens externes dans le navigateur, mais le click qui suit gardait son
+  // action par défaut et remplaçait l'éditeur par la page. Les ancres internes (#) restent.
+  const blockNavigation = (e: MouseEvent): void => {
+    const a = (e.target as HTMLElement | null)?.closest?.('a[href]')
+    if (a && !(a.getAttribute('href') ?? '').startsWith('#')) e.preventDefault()
+  }
+  document.addEventListener('click', blockNavigation, true)
+  document.addEventListener('auxclick', blockNavigation, true)
   content.addEventListener('mousedown', (e) => {
     const t = e.target as HTMLElement
     // 任务列表的勾选框：点击 = 勾选/取消勾选（改源码里的 "[ ]" ↔ "[x]"）。
