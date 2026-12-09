@@ -969,6 +969,13 @@ fn save_settings(settings: Settings) -> Result<(), String> {
     app::settings::save_settings(&settings)
 }
 
+/// État de la mise à jour automatique : version courante, copie éligible ou non,
+/// version déjà préparée pour le prochain démarrage.
+#[tauri::command]
+fn update_status(state: tauri::State<'_, app::update::UpdateState>) -> app::update::UpdateStatus {
+    state.status()
+}
+
 /// 当前平台（`windows` / `macos` / `linux`）。
 ///
 /// "设为默认 Markdown 编辑器"要走各平台不同的入口（计划 17.3 节）。
@@ -1177,6 +1184,10 @@ pub fn run() {
         identifier.push_str(profile);
     }
 
+    // Copie éligible à la mise à jour automatique : décidée une fois, avant la
+    // fenêtre, pour que `update_status` réponde dès le premier appel.
+    let update_target = app::update::eligible_target();
+
     let app = tauri::Builder::default()
         // single-instance 必须第一个注册，否则热启动不生效
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
@@ -1219,6 +1230,11 @@ pub fn run() {
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(library_root),
             created_notes: Mutex::new(HashSet::new()),
+        })
+        .manage(app::update::UpdateState::new(update_target.is_some()))
+        .setup(move |app| {
+            app::update::start(app.handle(), update_target);
+            Ok(())
         })
         .menu(build_menu)
         // 菜单条目不做任何事：把 id 发给前端，由前端的命令分发统一处理。
@@ -1275,6 +1291,7 @@ pub fn run() {
             save_image,
             load_settings,
             save_settings,
+            update_status,
             app_platform,
             set_close_ready,
             close_main_window,

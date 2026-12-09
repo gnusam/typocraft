@@ -51,6 +51,14 @@ pub struct Settings {
     /// Langue de l'interface : "fr", "en", "es", ou "" pour suivre le système.
     #[serde(default)]
     pub language: String,
+    /// Mise à jour automatique (Linux : binaire installé ; relu à chaque contrôle).
+    #[serde(default = "default_auto_update")]
+    pub auto_update: bool,
+}
+
+/// Vrai pour un `settings.json` existant qui n'a pas encore le champ.
+fn default_auto_update() -> bool {
+    true
 }
 
 /// Default 手写而不是 derive：主题的合法值只有 light/dark/auto，
@@ -69,6 +77,7 @@ impl Default for Settings {
             recent: Vec::new(),
             notes_root: String::new(),
             language: String::new(),
+            auto_update: default_auto_update(),
         }
     }
 }
@@ -450,6 +459,29 @@ mod tests {
             std::fs::write(&p, format!(r#"{{"language":"{code}"}}"#)).unwrap();
             assert_eq!(load_settings_from(&p).language, code);
         }
+
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn mise_a_jour_automatique_vraie_par_defaut() {
+        let p = tmp_settings_path("auto_update");
+        // Champ absent d'un settings.json existant.
+        std::fs::write(&p, r#"{"theme":"dark"}"#).unwrap();
+        assert!(load_settings_from(&p).auto_update);
+        // JSON illisible.
+        std::fs::write(&p, "{not json").unwrap();
+        assert!(load_settings_from(&p).auto_update);
+        // Fichier absent.
+        std::fs::remove_file(&p).unwrap();
+        assert!(load_settings_from(&p).auto_update);
+        assert!(Settings::default().auto_update);
+
+        // Faux conservé à l'aller-retour.
+        let mut s = Settings::default();
+        s.auto_update = false;
+        save_settings_to(&p, &s).unwrap();
+        assert!(!load_settings_from(&p).auto_update);
 
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }

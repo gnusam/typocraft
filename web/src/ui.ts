@@ -330,6 +330,8 @@ export type Settings = {
   notes_root: string
   /** Langue de l'interface : 'fr', 'en', 'es', ou '' pour suivre le système. */
   language: string
+  /** Mise à jour automatique (Linux : binaire installé). */
+  auto_update: boolean
 }
 
 /** 窗口模式：极简只留顶栏与多标签；详细展开上下文栏、大纲、设置停靠与状态栏。 */
@@ -1054,6 +1056,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   }
 
   let notesRoot = ''
+  // Sans interface pour l'instant : la valeur reçue par show() repart telle quelle.
+  let autoUpdate = true
 
   function collect(): Settings {
     return {
@@ -1068,6 +1072,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       recent: [],
       notes_root: notesRoot,
       language: langSel.value,
+      auto_update: autoUpdate,
     }
   }
 
@@ -1133,6 +1138,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       syncResult.className = 'settings-test-result'
       syncDetails.open = !!s.sync?.enabled || !!s.sync?.endpoint
       notesRoot = s.notes_root ?? ''
+      autoUpdate = s.auto_update ?? true
       langSel.value = s.language
       paintTheme()
       paintPrefs()

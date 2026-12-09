@@ -318,6 +318,7 @@ let settings: Settings = {
   recent: [],
   notes_root: '',
   language: '',
+  auto_update: true,
 }
 
 // --- 前端本地偏好（窗口模式 / 版心 / 拼写 / 粘贴上传 / 大纲）-------------

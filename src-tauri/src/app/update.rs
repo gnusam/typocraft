@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -19,7 +20,7 @@ use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use reqwest::StatusCode;
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::atomic::atomic_write_mode;
 
@@ -454,6 +455,180 @@ fn check_with_limit(
     Ok(Some(candidate.version))
 }
 
+/// Délai avant le premier contrôle, sauf `TYPOCRAFT_UPDATE_DELAY`.
+pub const FIRST_DELAY: Duration = Duration::from_secs(60);
+/// Intervalle entre deux contrôles.
+pub const INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+/// Issue d'un cycle. L'affichage est la ligne de journal, derrière
+/// `typocraft: mise à jour :`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Réglage `auto_update` coupé : rien n'a été demandé au réseau.
+    Disabled,
+    UpToDate,
+    /// Nouvelle version en place, pour le prochain démarrage.
+    Staged(Version),
+    Failed(UpdateError),
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Disabled => write!(f, "désactivée dans les réglages"), // i18n: diagnostic
+            Self::UpToDate => write!(f, "à jour"),                       // i18n: diagnostic
+            Self::Staged(v) => write!(f, "version {v} préparée pour le prochain démarrage"), // i18n: diagnostic
+            Self::Failed(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// Ce que la page des réglages affiche (commande `update_status`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UpdateStatus {
+    pub current: String,
+    /// Copie éligible, réglage mis à part.
+    pub supported: bool,
+    /// Version déjà en place, qui tournera au prochain démarrage.
+    pub staged: Option<String>,
+}
+
+/// État partagé entre le cycle de contrôle et l'interface.
+pub struct UpdateState {
+    supported: bool,
+    staged: Mutex<Option<String>>,
+}
+
+impl UpdateState {
+    pub fn new(supported: bool) -> Self {
+        Self {
+            supported,
+            staged: Mutex::new(None),
+        }
+    }
+
+    pub fn status(&self) -> UpdateStatus {
+        UpdateStatus {
+            current: env!("CARGO_PKG_VERSION").to_owned(),
+            supported: self.supported,
+            staged: self.staged.lock().unwrap().clone(),
+        }
+    }
+
+    /// Un cycle : sans réseau quand `enabled` est faux, sinon `check` reçoit la
+    /// version déjà préparée et son succès devient la nouvelle. Le verrou n'est pas
+    /// tenu pendant `check`, qui dure jusqu'à `TIMEOUT` par téléchargement.
+    pub fn step(
+        &self,
+        enabled: bool,
+        check: impl FnOnce(Option<&Version>) -> Result<Option<Version>, UpdateError>,
+    ) -> Step {
+        if !enabled {
+            return Step::Disabled;
+        }
+        let staged = self
+            .staged
+            .lock()
+            .unwrap()
+            .as_deref()
+            .and_then(|s| Version::parse(s).ok());
+        match check(staged.as_ref()) {
+            Ok(Some(version)) => {
+                *self.staged.lock().unwrap() = Some(version.to_string());
+                Step::Staged(version)
+            }
+            Ok(None) => Step::UpToDate,
+            Err(e) => Step::Failed(e),
+        }
+    }
+}
+
+/// Binaire que cette copie remplacerait, si elle est éligible : `install_target` sur
+/// `current_exe()` canonicalisé (brut si la canonicalisation échoue, pour qu'un
+/// ` (deleted)` reste refusé) et `$HOME` brut. Toujours `None` hors Linux.
+pub fn eligible_target() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        install_target(&exe, &home, cfg!(debug_assertions), super::settings::profile())
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Secondes de `TYPOCRAFT_UPDATE_DELAY`.
+fn parse_delay(text: &str) -> Option<Duration> {
+    text.trim().parse().ok().map(Duration::from_secs)
+}
+
+/// Lance le cycle de contrôle dans un thread à lui, depuis `.setup` : jamais sur le
+/// thread principal ni pendant un appel IPC. `target` vient de `eligible_target` ;
+/// `None` : une ligne de journal et rien d'autre. Sans effet hors Linux.
+pub fn start(app: &tauri::AppHandle, target: Option<PathBuf>) {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(target) = target else {
+            eprintln!("typocraft: mise à jour : copie non installée, aucun contrôle");
+            return;
+        };
+        let mut cfg = match UpdaterConfig::from_config(app.config()) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                eprintln!("typocraft: mise à jour : {e}");
+                return;
+            }
+        };
+        if let Some(url) = std::env::var("TYPOCRAFT_UPDATE_URL").ok().filter(|u| !u.is_empty()) {
+            eprintln!("typocraft: mise à jour : manifeste de test {url}");
+            cfg.endpoint = url;
+            cfg.loopback_http = true;
+        }
+        let mut delay = FIRST_DELAY;
+        if let Ok(text) = std::env::var("TYPOCRAFT_UPDATE_DELAY") {
+            match parse_delay(&text) {
+                Some(d) => {
+                    eprintln!("typocraft: mise à jour : premier contrôle dans {} s (essai)", d.as_secs());
+                    delay = d;
+                }
+                None => eprintln!("typocraft: mise à jour : TYPOCRAFT_UPDATE_DELAY ignoré : {text:?}"),
+            }
+        }
+        let app = app.clone();
+        let spawned = std::thread::Builder::new()
+            .name("typocraft-update".into())
+            .spawn(move || run_cycles(&app, &cfg, &target, delay));
+        if let Err(e) = spawned {
+            eprintln!("typocraft: mise à jour : thread non lancé : {e}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, target);
+}
+
+/// Boucle du thread de contrôle : le réglage est relu à chaque cycle, une ligne de
+/// journal par cycle, et `update-ready` (la version en texte) après un succès.
+#[cfg(target_os = "linux")]
+fn run_cycles(app: &tauri::AppHandle, cfg: &UpdaterConfig, target: &Path, delay: Duration) {
+    use tauri::{Emitter, Manager};
+
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("version de Cargo.toml");
+    std::thread::sleep(delay);
+    loop {
+        let state = app.state::<UpdateState>();
+        let enabled = super::settings::load_settings().auto_update;
+        let step = state.step(enabled, |staged| {
+            check_once(cfg, PLATFORM_KEY, &current, staged, target)
+        });
+        eprintln!("typocraft: mise à jour : {step}");
+        if let Step::Staged(version) = &step {
+            let _ = app.emit("update-ready", version.to_string());
+        }
+        std::thread::sleep(INTERVAL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,6 +853,65 @@ mod tests {
         assert!(!is_elf_x86_64(&PAYLOAD[..19]));
         // La signature de not-elf.bin est valide : seul l'en-tête le refuse.
         assert_eq!(verify(NOT_ELF, SIG_NOT_ELF, PUBKEY, &v("1.2.3")), Ok(()));
+    }
+
+    #[test]
+    fn cycle_coupe_sans_controle() {
+        let state = UpdateState::new(true);
+        let step = state.step(false, |_| panic!("aucun contrôle quand le réglage est coupé"));
+        assert_eq!(step, Step::Disabled);
+        assert_eq!(state.status().staged, None);
+    }
+
+    #[test]
+    fn cycle_garde_la_version_preparee() {
+        let state = UpdateState::new(true);
+        assert_eq!(state.step(true, |staged| {
+            assert_eq!(staged, None);
+            Ok(None)
+        }), Step::UpToDate);
+
+        assert_eq!(state.step(true, |_| Ok(Some(v("0.3.1")))), Step::Staged(v("0.3.1")));
+        assert_eq!(state.status().staged.as_deref(), Some("0.3.1"));
+
+        // Le contrôle suivant reçoit la version préparée ; une erreur ou un « à jour »
+        // ne l'efface pas.
+        let step = state.step(true, |staged| {
+            assert_eq!(staged, Some(&v("0.3.1")));
+            Err(UpdateError::TimedOut)
+        });
+        assert_eq!(step, Step::Failed(UpdateError::TimedOut));
+        assert_eq!(state.step(true, |_| Ok(None)), Step::UpToDate);
+        assert_eq!(state.status().staged.as_deref(), Some("0.3.1"));
+    }
+
+    #[test]
+    fn etat_rend_version_courante_et_support() {
+        let status = UpdateState::new(false).status();
+        assert_eq!(status.current, env!("CARGO_PKG_VERSION"));
+        assert!(!status.supported);
+        assert_eq!(status.staged, None);
+        let json = serde_json::to_string(&UpdateState::new(true).status()).unwrap();
+        assert!(json.contains(r#""supported":true"#) && json.contains(r#""staged":null"#), "{json}");
+    }
+
+    #[test]
+    fn delai_d_essai_en_secondes() {
+        assert_eq!(parse_delay("2"), Some(Duration::from_secs(2)));
+        assert_eq!(parse_delay(" 30\n"), Some(Duration::from_secs(30)));
+        for bad in ["", "-1", "2.5", "deux"] {
+            assert_eq!(parse_delay(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn journal_d_un_cycle() {
+        assert_eq!(Step::UpToDate.to_string(), "à jour");
+        assert_eq!(
+            Step::Staged(v("0.3.1")).to_string(),
+            "version 0.3.1 préparée pour le prochain démarrage"
+        );
+        assert_eq!(Step::Failed(UpdateError::Status(404)).to_string(), "réponse HTTP 404");
     }
 
     /// Réseau sur la boucle locale et disque, avec les fixtures signées pour 1.2.3.
