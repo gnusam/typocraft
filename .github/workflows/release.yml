@@ -1,37 +1,133 @@
-# MarkEditor 发布流程
+# Release de Typocraft
 #
-# 触发：push 一个 v* tag（例如 v0.1.0）
-# 流程：三平台出安装包 → 归一化文件名 → 上传成 artifact → 合并后创建 GitHub Release
+# Déclenchement : push d'un tag vX.Y.Z (publie), ou lancement manuel (répétition à blanc)
+# Jobs :
+#   versions - les cinq fichiers de version sont d'accord, et avec le tag
+#   linux    - binaire nu x86_64, plafond glibc contrôlé, signature
+#   windows  - installeur NSIS x86_64, signature produite par tauri build
+#   publish  - vérifie chaque .sig contre la clé publique, produit latest.json, publie
 #
-# ⚠ 签名说明：本仓库目前**没有**代码签名证书。
-#    没配置下面的 secret 时，流程照常出包，只是产物是**未签名**的（不会因此失败）：
-#      - macOS：首次打开需右键打开，或 xattr -dr com.apple.quarantine <app>
-#      - Windows：会弹 SmartScreen「未知发布者」警告
-#    需要哪些 secret、怎么配，见本文件的环境变量说明。
+# Assets d'une release (noms stables, pour que releases/latest/download/<asset> serve toujours
+# la dernière version) :
+#   typocraft-linux-x86_64              typocraft-linux-x86_64.sig
+#   typocraft-windows-x86_64-setup.exe  typocraft-windows-x86_64-setup.exe.sig
+#   latest.json
+#
+# Secrets : TAURI_SIGNING_PRIVATE_KEY (contenu du fichier de clé) et
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD. La clé publique est dans src-tauri/tauri.conf.json.
+#
+# La release est créée en brouillon, ses assets sont contrôlés, puis elle est publiée : le
+# manifeste de latest/download ne désigne jamais une release incomplète.
 name: Release
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: 打包 ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    env:
-      # secrets 不能直接写进 step 的 if 表达式，先在 job 级 env 里折成布尔字符串
-      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
-      HAS_WIN_CERT: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+  versions:
+    name: Versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Contrôler les versions
+        id: ver
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            scripts/release.sh --check "$GITHUB_REF_NAME"
+          else
+            scripts/release.sh --check
+          fi
+          echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux x86_64
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.versions.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # vite 8 et typescript 7 demandent Node 20 minimum : on fixe 22.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Installer les dépendances front
+        run: npm ci
+
+      - name: Installer les dépendances Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      # Pas de build front séparé : tauri build lance beforeBuildCommand (npm run build).
+      - name: Build
+        run: npx tauri build --no-bundle -- --locked
+
+      # Construit sur 24.04 (glibc 2.39) : le binaire ne doit pas exiger plus.
+      - name: Contrôler le plafond glibc
+        run: |
+          max=$(objdump -T src-tauri/target/release/typocraft | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -V | tail -n1)
+          echo "glibc maximale requise : $max"
+          [ "$(printf '%s\n2.39\n' "$max" | sort -V | tail -n1)" = 2.39 ]
+
+      # --app-version pose version:X.Y.Z dans le commentaire de confiance, couvert par la signature.
+      - name: Signer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          mkdir dist
+          cp src-tauri/target/release/typocraft dist/typocraft-linux-x86_64
+          npx tauri signer sign --app-version "$VERSION" dist/typocraft-linux-x86_64
+          test -s dist/typocraft-linux-x86_64.sig
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64
+    needs: versions
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.versions.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Windows Defender prend nsis_tauri_utils.dll pour un malware et le met en quarantaine,
+      # ce qui fait échouer makensis ("Plugin not found") : on exclut les dossiers de travail.
+      # Les erreurs sont ignorées : l'exclusion est un confort, pas un prérequis.
+      - name: Exclure les dossiers de build de Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\tauri", $env:GITHUB_WORKSPACE -ErrorAction Stop
+          } catch {
+            Write-Host "Exclusion Defender ignorée : $_"
+          }
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -44,156 +140,96 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: 读取版本号
-        id: ver
-        shell: bash
-        run: echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
-
-      - name: 安装前端依赖
+      - name: Installer les dépendances front
         run: npm ci
 
-      - name: 前端构建
-        run: npm run build
+      # tauri.release.conf.json active createUpdaterArtifacts : tauri build signe l'installeur
+      # et écrit le .sig à côté. Ni les builds locaux ni la CI n'ont besoin de la clé.
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
 
-      - name: 安装 Linux 依赖
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-          # AppImage 运行时依赖 FUSE：Ubuntu 24.04 上包名是 libfuse2t64，22.04 上是 libfuse2
-          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
-
-      - name: 打包（Linux）
-        if: runner.os == 'Linux'
-        run: npx tauri build --bundles "deb,appimage"
-
-      # 配了 APPLE_* secret 时，tauri 会自己导入证书 → 签名 → notarytool 公证；
-      # 没配就是未签名包，不影响出包。
-      # 只注入**非空**的变量：secret 不存在时 GitHub 会给出一个空字符串，
-      # 而 tauri 是用 env::var 判断有没有配置的，空字符串会被当成"已配置"而直接构建失败。
-      - name: 注入 Apple 签名环境变量（仅在配置了证书时）
-        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+      # cp échoue si l'un des deux fichiers manque.
+      - name: Noms stables
         shell: bash
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            if [ -n "${!v}" ]; then echo "$v=${!v}" >> "$GITHUB_ENV"; fi
-          done
-
-      - name: 打包（macOS）
-        if: runner.os == 'macOS'
-        run: npx tauri build --bundles dmg
-
-      # MSI 是通用安装包；NSIS 是带安装选项（快捷方式/关联/右键菜单）的自定义安装器。
-      # NSIS 依赖的 nsis_tauri_utils.dll 有概率被 Defender 误报，失败时不让整个 Release 挂掉。
-      - name: 打包（Windows MSI）
-        if: runner.os == 'Windows'
-        run: npx tauri build --bundles msi
-
-      - name: 打包（Windows NSIS 自定义安装器，可选）
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        run: npx tauri build --bundles nsis
-
-      # MSI 出来后再用 signtool 签名：tauri.conf.json 里的 bundle.windows.certificateThumbprint
-      # 走的是「证书装在系统证书库里」的路子，CI 里用 PFX 更省事。
-      - name: 签名 MSI（仅在配置了证书时）
-        if: runner.os == 'Windows' && env.HAS_WIN_CERT == 'true'
-        shell: pwsh
-        env:
-          PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
-          $msi = Get-ChildItem 'src-tauri\target\release\bundle\msi\*.msi' | Select-Object -First 1
-          if ($null -eq $msi) { throw '没找到 MSI 产物' }
-          $signArgs = @('sign', '/fd', 'sha256', '/td', 'sha256', '/tr', 'http://timestamp.digeststamps.com', '/f', $pfx)
-          if ($env:PFX_PASSWORD) { $signArgs += @('/p', $env:PFX_PASSWORD) }
-          $signArgs += $msi.FullName
-          & signtool @signArgs
-          if ($LASTEXITCODE -ne 0) { throw "signtool 失败，退出码 $LASTEXITCODE" }
-          & signtool verify /pa $msi.FullName
-
-      - name: 校验签名（仅在配置了证书时）
-        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
-        run: codesign -dv --verbose=4 "src-tauri/target/release/bundle/macos/Typocraft.app"
-
-      # 产物名归一化成带版本号的格式（Release 里挂的是这些名字）
-      - name: 归一化文件名
-        shell: bash
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          node -e '
-          const fs = require("fs");
-          const path = require("path");
-          const ver = process.env.VERSION;
-          const src = path.join("src-tauri", "target", "release", "bundle");
-          const out = "dist";
-          fs.mkdirSync(out, { recursive: true });
-          const pick = (dir, ext) => {
-            const d = path.join(src, dir);
-            if (!fs.existsSync(d)) return [];
-            return fs.readdirSync(d).filter(f => f.toLowerCase().endsWith(ext));
-          };
-          const arch = f => (/aarch64|arm64/i.test(f) ? "aarch64" : "x64");
-          for (const f of pick("msi", ".msi")) fs.copyFileSync(path.join(src, "msi", f), path.join(out, "MarkEditor_" + ver + "_" + arch(f) + ".msi"));
-          for (const f of pick("nsis", ".exe").filter(f => !/uninstall/i.test(f))) fs.copyFileSync(path.join(src, "nsis", f), path.join(out, "MarkEditor_" + ver + "_" + arch(f) + "-setup.exe"));
-          for (const f of pick("dmg", ".dmg")) fs.copyFileSync(path.join(src, "dmg", f), path.join(out, "MarkEditor_" + ver + "_macOS_" + arch(f) + ".dmg"));
-          for (const f of pick("deb", ".deb")) fs.copyFileSync(path.join(src, "deb", f), path.join(out, "MarkEditor_" + ver + "_amd64.deb"));
-          for (const f of pick("appimage", ".appimage")) fs.copyFileSync(path.join(src, "appimage", f), path.join(out, "MarkEditor_" + ver + "_amd64.AppImage"));
-          console.log(fs.readdirSync(out).join(" "));
-          '
+          nsis=src-tauri/target/release/bundle/nsis
+          mkdir dist
+          cp "$nsis/Typocraft_${VERSION}_x64-setup.exe" dist/typocraft-windows-x86_64-setup.exe
+          cp "$nsis/Typocraft_${VERSION}_x64-setup.exe.sig" dist/typocraft-windows-x86_64-setup.exe.sig
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MarkEditor-${{ matrix.os }}-${{ steps.ver.outputs.version }}
-          path: dist/
+          name: dist-windows
+          path: dist/*
           if-no-files-found: error
 
-  release:
-    name: 创建 Release
-    needs: build
-    runs-on: ubuntu-latest
+  publish:
+    name: Publication
+    needs: [versions, linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.versions.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
-      # tag 必须和 package.json 的版本对得上，否则发出去的包名会骗人
-      - name: 校验 tag 与版本号一致
-        shell: bash
-        run: |
-          version=$(node -p 'require("./package.json").version')
-          echo "tag=$GITHUB_REF_NAME version=$version"
-          test "$GITHUB_REF_NAME" = "v$version"
-
       - uses: actions/download-artifact@v4
         with:
-          path: dist
+          pattern: dist-*
           merge-multiple: true
+          path: dist
 
-      - name: 生成 Release 说明
-        shell: bash
-        env:
-          SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      - name: Installer minisign
         run: |
-          if [ "$SIGNED" = "true" ]; then
-            note="macOS 产物已签名并完成公证。"
-          else
-            note="> 仓库暂未配置代码签名证书：macOS 产物**未签名**，首次打开需右键打开（或 xattr -dr com.apple.quarantine <app>）；Windows 产物会弹 SmartScreen 警告。"
-          fi
-          printf '%s\n\n%s\n' "由 GitHub Actions 自动发布（见 .github/workflows/release.yml）。" "$note" > NOTES.md
+          sudo apt-get update
+          sudo apt-get install -y minisign
 
-      - uses: softprops/action-gh-release@v2
+      # La clé publique de tauri.conf.json et chaque .sig sont en base64 : minisign lit leur
+      # décodage. Le commentaire de confiance est couvert par la signature : sa version doit être
+      # celle de la release, sinon un ancien binaire signé passerait pour le nouveau.
+      - name: Vérifier les signatures
+        run: |
+          jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json | base64 -d > "$RUNNER_TEMP/updater.pub"
+          for f in typocraft-linux-x86_64 typocraft-windows-x86_64-setup.exe; do
+            base64 -d < "dist/$f.sig" > "$RUNNER_TEMP/$f.minisig"
+            minisign -V -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/$f.minisig" -m "dist/$f"
+            signed=$(sed -n 's/^trusted comment: .*[[:space:]]version:\([^[:space:]]*\).*/\1/p' "$RUNNER_TEMP/$f.minisig")
+            if [ "$signed" != "$VERSION" ]; then
+              echo "$f : version signée « $signed », release $VERSION" >&2
+              exit 1
+            fi
+          done
+
+      - name: Produire latest.json
+        run: |
+          node scripts/latest-json.mjs --version "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --linux-sig dist/typocraft-linux-x86_64.sig \
+            --windows-sig dist/typocraft-windows-x86_64-setup.exe.sig > dist/latest.json
+
+      - name: Contrôler les cinq assets
+        run: |
+          printf '%s\n' latest.json typocraft-linux-x86_64 typocraft-linux-x86_64.sig \
+            typocraft-windows-x86_64-setup.exe typocraft-windows-x86_64-setup.exe.sig \
+            | LC_ALL=C sort > "$RUNNER_TEMP/assets.txt"
+          find dist -type f -printf '%f\n' | LC_ALL=C sort | diff - "$RUNNER_TEMP/assets.txt"
+
+      # Brouillon d'abord : la release n'est publiée (et marquée la plus récente) qu'une fois
+      # ses cinq assets constatés.
+      - name: Publier la release
+        if: github.event_name == 'push'
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Typocraft $GITHUB_REF_NAME" --generate-notes dist/*
+          gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | LC_ALL=C sort | diff - "$RUNNER_TEMP/assets.txt"
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+      - name: Aperçu de la release
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          tag_name: ${{ github.ref_name }}
-          name: MarkEditor ${{ github.ref_name }}
-          body_path: NOTES.md
+          name: release-preview
+          path: dist/
+          if-no-files-found: error
