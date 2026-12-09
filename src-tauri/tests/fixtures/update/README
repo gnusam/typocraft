@@ -1,0 +1,2 @@
+Clé de test sans mot de passe et sans valeur, pour les seuls tests de src-tauri/src/app/update.rs ; payload-other-key.bin.sig vient d'une seconde clé, jetée.
+Régénération, depuis /app dans le container dev, avec D=src-tauri/tests/fixtures/update : npx tauri signer generate --ci -p "" -w $D/test.key, puis npx tauri signer sign -f $D/test.key -p "" [--app-version 1.2.3] $D/payload.bin, qui écrit $D/payload.bin.sig (sans --app-version : à renommer en payload-no-version.bin.sig ; avec une clé jetable générée dans /tmp : en payload-other-key.bin.sig).

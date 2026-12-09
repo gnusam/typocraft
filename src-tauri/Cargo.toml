@@ -32,6 +32,11 @@ quick-xml = "0.41"
 # cli 拖进 clap，syntect-onig 需要 C 编译器（本机没有），只保留 syntect-fancy。
 comrak = { version = "=1.1.0", default-features = false, features = ["syntect-fancy"] }
 syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+# Mise à jour Linux (app::update) : signature et version vérifiées comme le fait
+# tauri-plugin-updater ; minisign-verify 0.3 est aussi celle du plugin (2.14).
+minisign-verify = "0.3"
+base64 = "0.22"
+semver = "1.0"
 
 # WebView2 的 PrintToPdf：直接落盘 PDF，不弹系统打印框（只有 Windows 有 WebView2）。
 [target.'cfg(windows)'.dependencies]
