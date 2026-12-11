@@ -734,6 +734,11 @@ html[data-mode='minimal'] #statusbar {
   border-color: var(--fg-faint);
 }
 
+/* Sinon `input:focus-visible` remet son contour : la bordure suffit. */
+.lib-filter:focus-visible {
+  outline: none;
+}
+
 .lib-tags {
   display: flex;
   flex-wrap: wrap;

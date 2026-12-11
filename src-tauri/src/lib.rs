@@ -46,8 +46,8 @@ pub struct AppState {
     library_root: Mutex<Option<String>>,
     /// Notes créées vides par « Nouveau » pendant la session : fermées sans contenu, elles disparaissent.
     created_notes: Mutex<HashSet<String>>,
-    /// Document ouvert depuis la bibliothèque -> dossier de l'onglet qui l'a réclamé. Écrit
-    /// seulement par `claim_note`, revérifié à chaque lecture par `pinned_root`.
+    /// Document ouvert depuis la bibliothèque -> dossier de l'onglet qui l'a réclamé. Ajouté
+    /// seulement par `claim_note`, retiré par `close_doc`, revérifié par `pinned_root`.
     library_pins: Mutex<HashMap<String, String>>,
 }
 
@@ -210,7 +210,25 @@ fn new_document(tab: String, state: tauri::State<AppState>) -> Result<DocMeta, S
 /// 关掉一个标签页（把文档从内存里放掉）。返回是否真的关掉了。
 #[tauri::command]
 fn close_document(tab: String, state: tauri::State<AppState>) -> bool {
-    state.docs.lock().unwrap().remove(&tab).is_some()
+    close_doc(&state, &tab)
+}
+
+/// Le dossier conservé d'un document (`library_pins`) part avec son dernier onglet.
+fn close_doc(state: &AppState, tab: &str) -> bool {
+    let (closed, last) = {
+        let mut docs = state.docs.lock().unwrap();
+        match docs.remove(tab) {
+            Some(s) => {
+                let shared = docs.values().any(|d| d.path == s.path);
+                (true, (!shared && !s.path.is_empty()).then_some(s.path))
+            }
+            None => (false, None),
+        }
+    };
+    if let Some(path) = last {
+        state.library_pins.lock().unwrap().remove(&path);
+    }
+    closed
 }
 
 /// 列出某个文件的本地历史版本（磁盘上的快照）。
@@ -322,8 +340,9 @@ fn no_notes_root() -> String {
 }
 
 /// Note ouverte depuis la bibliothèque : revérifiée contre le dossier de l'onglet, puis autorisée.
-/// Un dossier déduit d'un document reste celui de la note (`library_pins`) : l'arbre affiché ne
-/// se ré-enracine pas sur son sous-dossier. Celui de la session ou des réglages ne s'épingle pas.
+/// Un dossier déduit d'un document ou des réglages reste celui de la note (`library_pins`) :
+/// l'arbre affiché ne se ré-enracine pas sur son sous-dossier. Celui de la session prime de
+/// toute façon et ne s'épingle pas.
 fn claim_note(state: &AppState, tab: &str, path: &str) -> Result<String, String> {
     let (root, origin) = library_root(state, tab);
     if root.is_empty() {
@@ -331,7 +350,7 @@ fn claim_note(state: &AppState, tab: &str, path: &str) -> Result<String, String>
     }
     let key = app::notes::note_in_root(&root, path)?;
     let key = grant(state, &key)?;
-    if origin == RootOrigin::Document {
+    if origin != RootOrigin::Session {
         let mut pins = state.library_pins.lock().unwrap();
         if pins.len() >= 512 {
             pins.clear();
@@ -1681,6 +1700,16 @@ mod tests {
         assert!(!st.library_pins.lock().unwrap().contains_key(&k(&prive)));
         *st.library_root.lock().unwrap() = None;
         assert_eq!(library_root(&st, "u"), (k(&dir), RootOrigin::Document));
+
+        // Fermeture : le pin reste tant qu'un autre onglet montre le document, puis part avec lui.
+        ouvrir("u2", Path::new(&cle));
+        assert!(close_doc(&st, "u2"));
+        assert_eq!(library_root(&st, "u"), (k(&dir), RootOrigin::Document));
+        assert!(close_doc(&st, "u"));
+        assert!(!st.library_pins.lock().unwrap().contains_key(&cle));
+        ouvrir("u", Path::new(&cle));
+        assert_eq!(library_root(&st, "u"), (k(&dir.join("doc")), RootOrigin::Document));
+        assert!(!close_doc(&st, "absent"));
 
         // Table bornée : pleine, elle repart de zéro.
         {

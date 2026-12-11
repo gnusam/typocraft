@@ -939,6 +939,8 @@ async function closeTab(id: string): Promise<boolean> {
   const discarded = t.path ? await invoke<boolean>('discard_new_note', { path: t.path }).catch(() => false) : false
   const i = tabs.indexOf(t)
   tabs.splice(i, 1)
+  // Comme `close_doc` côté Rust : le pin part avec le dernier onglet du document.
+  if (t.path && !tabs.some((x) => x.path === t.path)) syncLibraryPin(t.path, '', '')
   // Pour Ctrl+Shift+T : seuls les onglets avec chemin, et ce chemin doit être dans les récents.
   if (t.path && !discarded) {
     closedPaths.push(t.path)
@@ -3816,20 +3818,38 @@ const dirOf = (path: string) => path.replace(/[^\\/]*$/, '')
 const libraryPins = new Map<string, string>()
 /** Dossier du document et racine épinglée : deux documents voisins peuvent différer de racine. */
 const libraryKey = (path: string) => `${dirOf(path)}\0${libraryPins.get(path) ?? ''}`
+/** Changements de `libraryPins` : un parcours lancé avant l'un d'eux ne les écrase pas. */
+let libraryPinsRev = 0
+/** Suit la racine que Rust donne au document ; son propre dossier n'a pas besoin de pin. */
+function syncLibraryPin(path: string, root: string, origin: string) {
+  libraryPinsRev++
+  if (root && origin !== 'session' && dirOf(path).replace(/(.)[\\/]$/, '$1') !== root) libraryPins.set(path, root)
+  else libraryPins.delete(path)
+}
 
 /** Un seul parcours à la fois (le dossier peut être `~`), relancé au plus une fois à la fin. */
 const refreshLibrary = coalesce(async (stale) => {
   libraryDocKey = libraryKey(docPath)
   library.setActive(docPath)
   const tab = tid()
+  const doc = docPath
+  const rev = libraryPinsRev
   let next: { root: string; origin: string; notes: NoteCard[] } = { root: '', origin: '', notes: [] }
+  let listed = false
   try {
     next = await invoke('list_notes', { tab })
+    listed = true
   } catch (e) {
     renderStats(i18n.appLibraryFailed(String(e).replace(/^Error:\s*/, '')))
   }
   // Une demande arrivée pendant le parcours le relance : celui-ci est périmé.
   if (stale()) return
+  // Table Rust vidée à 512 entrées ou pin refusé : le pin suit ce que Rust a rendu, sauf
+  // si une note réclamée ou un onglet fermé l'a changé pendant le parcours.
+  if (listed && doc && libraryPinsRev === rev && tabs.some((x) => x.path === doc)) {
+    syncLibraryPin(doc, next.root, next.origin)
+    if (doc === docPath) libraryDocKey = libraryKey(doc)
+  }
   libraryTab = tab
   libraryRoot = next.root
   libraryOrigin = next.origin
@@ -3849,8 +3869,8 @@ async function openLibraryNote(path: string) {
   const origin = libraryOrigin
   try {
     const key = await invoke<string>('claim_library_note', { tab: libraryTab || tid(), path })
-    // Avant l'ouverture, qui compare déjà la clé du document.
-    if (origin === 'document') libraryPins.set(key, root)
+    // Avant l'ouverture, qui compare déjà la clé du document. Rust épingle hors session.
+    syncLibraryPin(key, root, origin)
     await openDoc(key, true)
   } catch (e) {
     renderStats(i18n.appOpenFailed(String(e)))
