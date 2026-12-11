@@ -31,7 +31,7 @@ Escriba sobre la página ya renderizada y conserve archivos `.md` simples. Const
 
 - Los cambios hechos por otros programas se recargan. Si tiene cambios sin guardar, usted elige qué versión prevalece.
 - Historial local de versiones y papelera dentro de la aplicación.
-- Una carpeta de archivos Markdown sirve de biblioteca de notas, con etiquetas y favoritos.
+- Una carpeta de archivos Markdown sirve de biblioteca de notas, con un árbol de subcarpetas desplegable, un filtro difuso por nombre de archivo, etiquetas y favoritos.
 - Las imágenes pegadas se guardan en una carpeta `<nombre>.assets` junto al documento.
 - Sincronización opcional con un almacenamiento compatible con S3. Un conflicto genera una copia aparte, nunca una sobrescritura silenciosa.
 - Exportación a HTML o PNG.

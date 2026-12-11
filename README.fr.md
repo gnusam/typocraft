@@ -31,7 +31,7 @@
 
 - Les changements faits par d'autres programmes sont rechargés. Si vous avez des modifications non enregistrées, vous choisissez la version qui l'emporte.
 - Historique local des versions et corbeille intégrée à l'application.
-- Un dossier de fichiers Markdown sert de bibliothèque de notes, avec tags et favoris.
+- Un dossier de fichiers Markdown sert de bibliothèque de notes, avec une arborescence dépliable des sous-dossiers, un filtre fuzzy par nom de fichier, des tags et des favoris.
 - Les images collées sont enregistrées dans un dossier `<nom>.assets` à côté du document.
 - Synchronisation facultative avec un stockage compatible S3. Un conflit donne une copie séparée, jamais un écrasement silencieux.
 - Export en HTML ou PNG.

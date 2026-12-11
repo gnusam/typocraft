@@ -31,7 +31,7 @@ English | [Français](README.fr.md) | [Español](README.es.md)
 
 - Files changed by other programs reload automatically. If you have unsaved edits, you choose which version wins.
 - Local version history and an in-app trash.
-- A folder of Markdown files works as a notes library, with tags and stars.
+- A folder of Markdown files works as a notes library, with a collapsible subfolder tree, a fuzzy filter by file name, tags and stars.
 - Pasted images are saved in a `<name>.assets` folder next to the document.
 - Optional sync with S3-compatible storage. Conflicts become a separate copy, never a silent overwrite.
 - Export to HTML or PNG.
