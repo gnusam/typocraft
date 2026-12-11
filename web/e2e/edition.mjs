@@ -175,7 +175,6 @@ const sameArea = (a, b, area) => changedPixels(a, b, area) <= 400
 async function main() {
   mkdirSync(join(work, 'doc'), { recursive: true })
   // E2E_ONLY=sauts, selections ou images : ce seul cas, pour itérer sans rejouer toute la suite.
-  // `images` n'est pas dans la suite complète.
   const only = { sauts: jumps, selections, images }[process.env.E2E_ONLY]
   if (only) {
     await only()
@@ -400,6 +399,7 @@ async function main() {
   await races()
   await selections()
   await jumps()
+  await images()
   if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
 }
 

@@ -485,11 +485,24 @@ export class Virtualizer {
       added.push({ i, el })
     }
     if (added.length) {
+      // Bloc déjà mesuré qui revient (en remontant, typiquement) : son rendu asynchrone (images,
+      // schémas, formules) n'est pas refait. Sa hauteur connue est réservée jusque-là, sinon il
+      // rétrécit puis regrandit au chargement, et la vue recule d'autant. `remeasureEl` la retire.
+      for (const { i, el } of added) {
+        if (!this.measured[i]) continue
+        el.style.minHeight = `${this.heights[i]}px`
+        el.dataset.reserved = '1'
+      }
       // **一次性**强制布局再读所有高度：逐个读 offsetHeight 会触发 O(n²) 次布局
       const t0 = performance.now()
       const measured = added.map(({ i, el }) => ({ i, h: el.offsetHeight }))
       const dt = performance.now() - t0
       if (this.layoutMs === 0) this.layoutMs = dt
+      // Plus haut que sa réserve (`.blk` est en border-box, sans padding vertical) : le contenu a
+      // vraiment grandi, la réserve ne sert à rien.
+      added.forEach(({ i, el }, k) => {
+        if (el.dataset.reserved && measured[k].h > this.heights[i]) this.unreserve(el)
+      })
       this.applyMeasured(measured, added.map((a) => a.i))
       // 前端渲染完（KaTeX / mermaid）高度会变 → 重新量一次
       for (const { i, el } of added) this.onMount?.(el, i)
@@ -514,6 +527,26 @@ export class Virtualizer {
     }
     const measured = [...this.nodes].map(([i, el]) => ({ i, h: el.offsetHeight }))
     if (measured.length) this.applyMeasured(measured)
+  }
+
+  /**
+   * Remesure `el` une fois son rendu asynchrone fini, réserve de hauteur retirée. L'index est relu
+   * sur le nœud : une insertion au-dessus l'a peut-être décalé depuis le montage. Hauteur
+   * inchangée : rien ne bouge. `keepBelow` : si le bloc déborde au-dessus de la vue, c'est ce qui
+   * est dessous qui reste immobile.
+   */
+  remeasureEl(el: HTMLElement, keepBelow = true): void {
+    this.unreserve(el)
+    const i = Number(el.dataset.index)
+    if (this.nodes.get(i) !== el) return
+    const h = el.offsetHeight
+    if (h !== this.heights[i]) this.applyMeasured([{ i, h }], [], keepBelow)
+  }
+
+  private unreserve(el: HTMLElement) {
+    if (!el.dataset.reserved) return
+    el.style.minHeight = ''
+    delete el.dataset.reserved
   }
 
   /**
@@ -601,8 +634,12 @@ export class Virtualizer {
     return out
   }
 
-  /** 用真实高度替换估算值，并做视口补偿。 */
-  private applyMeasured(measured: { i: number; h: number }[], fresh: number[] = []) {
+  /**
+   * 用真实高度替换估算值，并做视口补偿。
+   * `keepBelow` : les blocs mesurés comptent comme `fresh` pour le choix de l'ancre (rendu
+   * asynchrone fini après coup).
+   */
+  private applyMeasured(measured: { i: number; h: number }[], fresh: number[] = [], keepBelow = false) {
     // 视口内可见块的位置——用来测"内容跳动"。
     // **新挂上的块要排除**：它们在这一帧之前从没被画过，
     // 它们的"估计位置 → 真实位置"这一下位移用户根本看不到。
@@ -629,8 +666,17 @@ export class Virtualizer {
     // 为什么不能只补"视口上方的块"：向下滚时装载的是视口**下方**的块
     // （偏移变大，视口里的块被推走），向上滚时装载的是视口**上方**的块
     // （偏移变小，视口里的块被拉回）——两个方向要一起对，锚点法才都对。
-    const anchor = this.indexAt(this.scroller.scrollTop)
-    const anchorDelta = this.scroller.scrollTop - this.yAt(anchor)
+    let anchor = this.indexAt(this.scroller.scrollTop)
+    let anchorDelta = this.scroller.scrollTop - this.yAt(anchor)
+    // Ancre jamais peinte (tout juste montée) ou qui change de hauteur après coup (image chargée),
+    // son haut au-dessus de la vue : c'est le bloc suivant qui reste immobile. Ancrée sur elle,
+    // toute la vue sous son haut suivrait sa variation (la vue recule en remontant). Pas quand son
+    // haut est au bord (`anchorDelta` nul) : à l'ouverture tout est neuf, la vue reste en haut.
+    const skip = keepBelow ? new Set([...fresh, ...touched]) : freshSet
+    if (anchorDelta > 0 && skip.has(anchor) && this.nodes.has(anchor + 1) && !skip.has(anchor + 1)) {
+      anchor++
+      anchorDelta = this.scroller.scrollTop - this.yAt(anchor)
+    }
 
     const ordered = [...measured].sort((a, b) => a.i - b.i)
     for (const m of ordered) {

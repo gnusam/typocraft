@@ -509,14 +509,24 @@ async function main() {
       // 前端渲染的重元素（KaTeX / mermaid / 本地图片）：块挂上之后才处理。
       void (async () => {
         const h0 = el.offsetHeight
-        await renderMath(el)
-        await renderDiagrams(el)
-        await resolveLocalImages(el, i)
-        // 公式和图表的盒子要算进块高，否则下一块会盖上来。
-        // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
-        // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
-        const heavy = !!el.querySelector('.md-math, .md-math-display, .md-mermaid')
-        if (heavy || el.offsetHeight !== h0) v.remeasure(i)
+        try {
+          await renderMath(el)
+          await renderDiagrams(el)
+          await resolveLocalImages(el, i)
+        } finally {
+          if (el.dataset.reserved) {
+            // Bloc remonté sous sa hauteur réservée : il la garde jusqu'au chargement de ses
+            // images, puis seulement se remesure (rien ne bouge si sa hauteur est la même).
+            await waitImages(el)
+            v.remeasureEl(el)
+          } else {
+            // 公式和图表的盒子要算进块高，否则下一块会盖上来。
+            // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
+            // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
+            const heavy = !!el.querySelector('.md-math, .md-math-display, .md-mermaid')
+            if (heavy || el.offsetHeight !== h0) v.remeasureEl(el)
+          }
+        }
       })()
     },
   )
@@ -4521,7 +4531,11 @@ async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void
       img.dataset.blob = url
       img.src = url
       if (index !== undefined) {
-        img.addEventListener('load', () => v.remeasure(index), { once: true })
+        // Par le nœud, pas par `index` : un bloc inséré au-dessus l'a décalé depuis. Bloc sous
+        // réserve : c'est le montage qui le remesure, une fois toutes ses images chargées.
+        img.addEventListener('load', () => {
+          if (!el.dataset.reserved) v.remeasureEl(el, true)
+        }, { once: true })
       }
     } catch (e) {
       /* 出了文档目录，或文件不存在：不显示，也不去读 */
