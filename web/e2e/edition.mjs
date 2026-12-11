@@ -400,6 +400,7 @@ async function main() {
   await selections()
   await jumps()
   await images()
+  await longdoc()
   if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
 }
 

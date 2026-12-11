@@ -2837,69 +2837,100 @@ function handleArrow(e: KeyboardEvent): boolean {
   return true
 }
 
+/** Cible d'Origine / Fin : offset brut, et fin d'une ligne repliée (`eolCaret`). */
+type LineEdge = { at: number; wrap: boolean }
+
+/** Début et fin de la ligne de source du curseur, offsets normalisés. */
+function sourceLine(): { start: number; end: number } {
+  const f = rawToNorm(activeRaw, caretRaw)
+  const nl = activeNorm.indexOf('\n', f)
+  return { start: activeNorm.lastIndexOf('\n', f - 1) + 1, end: nl < 0 ? activeNorm.length : nl }
+}
+
 /**
- * Origine / Fin, avec ou sans Maj : début ou fin de la ligne affichée, comme dans Typora. Le
- * proxy tient la source du bloc sur ses lignes de source (`white-space: pre`) : ses Origine/Fin
- * natifs prenaient tout un paragraphe replié, et le marqueur d'un point de liste. Bloc de code
- * (lignes affichées = lignes de source) ou ligne sans équivalent dans la source : le proxy garde
- * la main.
+ * Bout de la ligne affichée du curseur, ou null quand elle ne se mesure pas : bloc démonté,
+ * ligne hors de la vue (le point n'y rend rien) ou sans équivalent dans la source.
  */
-function handleLineEdge(e: KeyboardEvent): boolean {
-  if (v.metaAt(activeBlock)?.kind === KIND.CODE) return false
+function lineEdgeTarget(toEnd: boolean): LineEdge | null {
   const blk = v.nodeAt(activeBlock)
-  // Bloc démonté (vue défilée loin du curseur) : le natif prendrait toute la ligne de source.
-  // La vue revient sur le curseur.
-  if (!blk) {
-    queueNav(revealCaret)
-    return true
-  }
+  if (!blk) return null
   const rect = caretBox(blk)
   const pos = sourceToDom(blk, activeRaw, caretRaw)
-  if (!rect || !rect.height || !pos) return false
+  if (!rect || !rect.height || !pos) return null
   // Cellule de tableau : la ligne s'arrête à ses bords.
   const cell = pos.node.parentElement?.closest('td, th')
   const box = (cell && blk.contains(cell) ? cell : blk).getBoundingClientRect()
-  const toEnd = e.key === 'End'
   const y = rect.top + rect.height / 2
   const hit = pointToSource(blk, activeRaw, toEnd ? box.right - 1 : box.left + 1, y)
-  if (hit === null) return false
-  // Jamais hors de la ligne de source du curseur.
-  const f = rawToNorm(activeRaw, caretRaw)
-  const lineStart = activeNorm.lastIndexOf('\n', f - 1) + 1
-  const nl = activeNorm.indexOf('\n', f)
-  const lineEnd = nl < 0 ? activeNorm.length : nl
-  let n = Math.max(lineStart, Math.min(rawToNorm(activeRaw, hit), lineEnd))  // Fin d'une ligne repliée : le point rend l'offset d'avant l'espace de coupure. Typora va
+  if (hit === null) return null
+  const line = sourceLine()
+  let n = rawToNorm(activeRaw, hit)
+  // Un point qui ne se dessine pas sur la ligne du curseur ne sort pas de sa ligne de source.
+  const r = caretRect(blk, activeRaw, hit)
+  if (!r || Math.abs(r.top + r.height / 2 - y) >= rect.height / 2) {
+    n = Math.max(line.start, Math.min(n, line.end))
+  }
+  // Fin d'une ligne repliée : le point rend l'offset d'avant l'espace de coupure. Typora va
   // après, Maj+Fin puis Retour arrière l'emporte avec la ligne. Cet offset est aussi le début
   // de la ligne suivante : le curseur reste dessiné au bout de la sienne (`eolCaret`).
   let wrap = false
   if (toEnd) {
     let t = n
-    while (t < lineEnd && (activeNorm[t] === ' ' || activeNorm[t] === '\t')) t++
-    const next = t < lineEnd ? caretRect(blk, activeRaw, normToRaw(activeRaw, t)) : null
+    while (t < line.end && (activeNorm[t] === ' ' || activeNorm[t] === '\t')) t++
+    const next = t < line.end ? caretRect(blk, activeRaw, normToRaw(activeRaw, t)) : null
     if (next && next.top > y) {
       n = t
       wrap = true
     }
   }
-  const at = normToRaw(activeRaw, n)
+  return { at: normToRaw(activeRaw, n), wrap }
+}
+
+/**
+ * Pose le curseur sur la cible, la sélection étendue avec Maj et repliée sans. Sans sélection
+ * entre blocs, rien n'est attendu : la sélection du proxy est posée avant la touche suivante.
+ */
+async function applyLineEdge({ at, wrap }: LineEdge, shift: boolean) {
   const block = activeBlock
-  const mark = () => {
-    eolCaret = wrap ? { block, raw: at } : null
-  }
   if (spanSel) {
-    const src = activeRaw
-    queueNav(async () => {
-      await placeCaret(block, src, at, e.shiftKey)
-      mark()
-      drawCaret()
-    })
+    await placeCaret(block, activeRaw, at, shift)
+  } else {
+    const n = rawToNorm(activeRaw, at)
+    const a = shift ? rawToNorm(activeRaw, anchorRaw()) : n
+    proxy.ta.setSelectionRange(Math.min(a, n), Math.max(a, n), n < a ? 'backward' : 'forward')
+    caretRaw = at
+  }
+  eolCaret = wrap ? { block, raw: at } : null
+  drawCaret()
+}
+
+/**
+ * Origine / Fin, avec ou sans Maj : début ou fin de la ligne affichée, comme dans Typora. Le
+ * proxy tient la source du bloc sur ses lignes de source (`white-space: pre`) : ses Origine/Fin
+ * natifs prenaient tout un paragraphe replié, et le marqueur d'un point de liste. Il ne garde la
+ * main que dans un bloc de code (lignes affichées = lignes de source). Curseur hors de la vue :
+ * elle revient dessus avant la mesure ; ligne qui ne se mesure pas : bouts de la ligne de source.
+ */
+function handleLineEdge(e: KeyboardEvent): boolean {
+  if (v.metaAt(activeBlock)?.kind === KIND.CODE) return false
+  const toEnd = e.key === 'End'
+  const shift = e.shiftKey
+  const now = !spanSel && caretVisible() ? lineEdgeTarget(toEnd) : null
+  if (now) {
+    void applyLineEdge(now, shift)
     return true
   }
-  const a = e.shiftKey ? rawToNorm(activeRaw, anchorRaw()) : n
-  proxy.ta.setSelectionRange(Math.min(a, n), Math.max(a, n), n < a ? 'backward' : 'forward')
-  caretRaw = at
-  mark()
-  drawCaret()
+  queueNav(async () => {
+    // Curseur à l'écran, même près d'un bord : la vue ne bouge pas.
+    if (!caretVisible()) await revealCaret()
+    if (activeBlock < 0 || wholeDoc || srcModeOn) return
+    let target = lineEdgeTarget(toEnd)
+    if (!target) {
+      const line = sourceLine()
+      target = { at: normToRaw(activeRaw, toEnd ? line.end : line.start), wrap: false }
+    }
+    await applyLineEdge(target, shift)
+  })
   return true
 }
 
