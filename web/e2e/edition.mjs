@@ -1016,6 +1016,22 @@ async function span() {
       await saved(doc, rest, `${name} sur une sélection entre blocs ne retire qu’elle`)
       await restore(name)
     }
+
+    /** Depuis le bout de la ligne de Bravo (`End`) ou le début de `token`, `keys` puis `then`. */
+    const word = async (token, keys, then, want, label) => {
+      await clickAt(token)
+      if (token === 'Bravo') await press('End')
+      for (const k of keys) await press(k)
+      await then()
+      await saved(doc, want, label)
+      await restore(label)
+    }
+    const z = () => type('Z')
+    const del = () => press('BackSpace')
+    await word('Bravo', ['ctrl+Right'], z, text.replace('Charlie', 'CharlieZ'), 'Ctrl+Droite en fin de bloc va au bout du premier mot du suivant')
+    await word('Charlie', ['ctrl+Left'], z, text.replace('deuxième bloc', 'deuxième Zbloc'), 'Ctrl+Gauche en début de bloc va au début du dernier mot du précédent')
+    await word('Bravo', ['ctrl+shift+Right'], del, text.replace('\n\nCharlie', ''), 'Ctrl+Maj+Droite en fin de bloc sélectionne jusqu’au premier mot du suivant')
+    await word('Delta', ['ctrl+Right'], z, text.replace('Delta', 'DeltaZ'), 'Ctrl+Droite au milieu d’un bloc inchangé')
   } finally {
     app.kill()
   }

@@ -29,6 +29,7 @@ import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
 import { coalesce } from './coalesce'
 import { paragraphRange, wordAt } from './selection'
+import { wordStep } from './wordnav'
 // `i18n` plutôt que `t` : dans ce fichier, `t` désigne l'onglet.
 import { applyStatic, locale, t as i18n } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
@@ -2807,6 +2808,32 @@ async function crossHorizontal(dir: -1 | 1, shift: boolean) {
   await placeCaret(index, src, raw, shift)
 }
 
+/** Saut de mot au bord d'un bloc : il continue dans le bloc voisin au lieu de buter. */
+async function crossWord(dir: -1 | 1, shift: boolean) {
+  const index = activeBlock + dir
+  if (index < 0 || index >= v.metaCount()) return
+  await v.scrollToBlock(index)
+  const src = await sourceOf(index)
+  if (src == null) return
+  const norm = normalizeSource(src)
+  const n = wordStep(norm, dir > 0 ? 0 : norm.length, dir)
+  await placeCaret(index, src, normToRaw(src, n), shift)
+}
+
+/** Ctrl+Gauche / Ctrl+Droite : le proxy garde la main tant que le bout mobile n'est pas au bord. */
+function handleWordArrow(e: KeyboardEvent): boolean {
+  const dir = e.key === 'ArrowLeft' ? -1 : 1
+  const shift = e.shiftKey
+  const ta = proxy.ta
+  const pos = ta.selectionStart ?? 0
+  const end = ta.selectionEnd ?? pos
+  if (!shift && pos !== end) return false
+  const focus = ta.selectionDirection === 'backward' ? pos : end
+  if (focus !== (dir < 0 ? 0 : ta.value.length)) return false
+  queueNav(() => crossWord(dir, shift))
+  return true
+}
+
 async function collapseSpan(key: string) {
   const ord = spanOrdered()
   clearSpan()
@@ -3139,6 +3166,18 @@ function onKey(e: KeyboardEvent): boolean {
     (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
   ) {
     if (handleArrow(e)) return true
+  }
+  if (
+    mod &&
+    !e.altKey &&
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !proxy.ime.isComposing &&
+    (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+    handleWordArrow(e)
+  ) {
+    return true
   }
   if (
     !mod &&
