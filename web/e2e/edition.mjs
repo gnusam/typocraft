@@ -1048,6 +1048,26 @@ async function span() {
     check(widths[0] > 0 && widths[1] > widths[0] && widths[2] < widths[1] && widths[2] > widths[0], 'le surlignage suit la sélection mot par mot', JSON.stringify(widths))
     await word('Bravo', span3, del, text.replace('\n\nCharlie troisième bloc', ''), 'Ctrl+Maj+Droite étend la sélection entre blocs mot par mot')
     await word('Bravo', ['ctrl+shift+Right', 'ctrl+Left'], z, text.replace('deuxième bloc.', 'deuxième bloc.Z'), 'Ctrl+Gauche replie la sélection entre blocs sur son début')
+
+    /** `copy` copie, puis le texte est collé sur la sélection des trois premiers blocs. */
+    const over = async (copy, clip, label) => {
+      await copy()
+      await press('ctrl+c')
+      await clickAt('Charlie')
+      await press('End')
+      await press('ctrl+shift+Home')
+      await press('ctrl+v')
+      await saved(doc, clip + rest, label)
+      await restore(label)
+    }
+    await over(async () => {
+      await clickAt('Foxtrot')
+      await key(...Array(7).fill('shift+Right'))
+    }, 'Foxtrot', 'Ctrl+V remplace une sélection entre blocs, une seule fois')
+    await over(async () => {
+      await clickAt('Echo')
+      await press('ctrl+shift+End')
+    }, text.slice(text.indexOf('Echo'), -1), 'Ctrl+V de plusieurs lignes sur une sélection entre blocs')
   } finally {
     app.kill()
   }

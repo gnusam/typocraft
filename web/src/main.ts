@@ -493,6 +493,22 @@ proxy.ta.addEventListener('cut', (e) => {
   e.preventDefault()
   void cutSpan()
 })
+// Coller sur une sélection entre blocs : le natif écrirait au curseur sans la remplacer. Une
+// image garde son chemin (écouteur du document).
+proxy.ta.addEventListener(
+  'paste',
+  (e) => {
+    const data = e.clipboardData
+    if (!spanSel || srcModeOn || wholeDoc || !data) return
+    if ([...data.items].some((it) => it.type.startsWith('image/'))) return
+    e.preventDefault()
+    const text = data.getData('text/plain')
+    // Lecture seule ou rechargement en cours : rien ne part.
+    if (!text || proxy.ta.readOnly) return
+    void replaceSpan(text.replace(/\r\n?/g, '\n'))
+  },
+  true,
+)
 
 // --- 打开 ---------------------------------------------------------------
 
