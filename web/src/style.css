@@ -662,6 +662,13 @@ html[data-mode='minimal'] #statusbar {
   line-height: 1.5;
 }
 
+.lib-partial {
+  margin: 8px;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 #lib-list {
   width: auto;
   flex: 1;

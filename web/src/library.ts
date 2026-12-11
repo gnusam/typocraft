@@ -2,7 +2,7 @@
 
 import { fuzzyRank } from './fuzzy'
 import { locale, t } from './i18n'
-import { ancestors, baseName, dirName, missing, readExpanded, rows, writeExpanded } from './libtree'
+import { ancestors, baseName, dirName, mergeByPath, missing, readExpanded, rows, writeExpanded } from './libtree'
 
 /** Dossiers dépliés, mémorisés par racine. */
 const EXPANDED_KEY = 'typocraft.lib.expanded'
@@ -77,6 +77,10 @@ export function createLibrary(h: Handlers) {
   search.setAttribute('aria-label', t.libFilter)
 
   let notes: NoteCard[] = []
+  /** L'index de la racine est arrivé : avant, ni compteur ni liste annoncée vide. */
+  let indexed = false
+  /** L'index n'a pas tout parcouru. */
+  let truncated = false
   /** Chemins récents, du plus récent au plus ancien : indépendants du dossier de notes. */
   let recent: string[] = []
   let root = ''
@@ -146,19 +150,25 @@ export function createLibrary(h: Handlers) {
     paint()
   }
 
+  /** L'index, complété des notes des dossiers lus qu'il n'a pas atteintes. */
+  let known: NoteCard[] = []
+
   const filtered = (): NoteCard[] => {
     const current = filter
-    if (current.kind === 'starred') return notes.filter((n) => n.starred)
-    if (current.kind === 'untagged') return notes.filter((n) => n.tags.length === 0)
-    if (current.kind === 'tag') return notes.filter((n) => n.tags.includes(current.tag))
-    return notes
+    if (current.kind === 'starred') return known.filter((n) => n.starred)
+    if (current.kind === 'untagged') return known.filter((n) => n.tags.length === 0)
+    if (current.kind === 'tag') return known.filter((n) => n.tags.includes(current.tag))
+    return known
   }
 
   const paint = () => {
     const current = filter
-    const tags = [...new Set(notes.flatMap((n) => n.tags))].sort((a, b) => a.localeCompare(b, locale))
+    known = mergeByPath(notes, ...[...cache.values()].map((l) => l.notes))
+    const tags = [...new Set(known.flatMap((n) => n.tags))].sort((a, b) => a.localeCompare(b, locale))
+    /** Compteur tiré de l'index ; `partial` : un index tronqué n'en donne qu'un minimum. */
+    const tally = (count: number, partial = false) => (!indexed ? '' : partial && truncated ? `${count}+` : `${count}`)
     nav.replaceChildren()
-    const addBtn = (label: string, count: number, on: boolean, click: () => void) => {
+    const addBtn = (label: string, count: string, on: boolean, click: () => void) => {
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'lib-nav-btn' + (on ? ' on' : '')
@@ -168,22 +178,22 @@ export function createLibrary(h: Handlers) {
     }
     if (!root) {
       // Les récents ne dépendent pas du dossier de notes : accessibles même sans bibliothèque.
-      addBtn(t.libRecent, recent.length, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
+      addBtn(t.libRecent, `${recent.length}`, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
     } else {
-      addBtn(t.libAll, notes.length, filter.kind === 'all', () => setFilter({ kind: 'all' }))
+      addBtn(t.libAll, tally(known.length, true), filter.kind === 'all', () => setFilter({ kind: 'all' }))
       addBtn(
         t.libUntagged,
-        notes.filter((n) => n.tags.length === 0).length,
+        tally(known.filter((n) => n.tags.length === 0).length, true),
         filter.kind === 'untagged',
         () => setFilter({ kind: 'untagged' }),
       )
       addBtn(
         t.libStarred,
-        notes.filter((n) => n.starred).length,
+        tally(known.filter((n) => n.starred).length),
         filter.kind === 'starred',
         () => setFilter({ kind: 'starred' }),
       )
-      addBtn(t.libRecent, recent.length, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
+      addBtn(t.libRecent, `${recent.length}`, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
       const trash = document.createElement('button')
       trash.type = 'button'
       trash.className = 'lib-nav-btn'
@@ -198,7 +208,7 @@ export function createLibrary(h: Handlers) {
         for (const tag of tags) {
           addBtn(
             `#${tag}`,
-            notes.filter((n) => n.tags.includes(tag)).length,
+            tally(known.filter((n) => n.tags.includes(tag)).length),
             current.kind === 'tag' && current.tag === tag,
             () => setFilter({ kind: 'tag', tag }),
           )
@@ -242,15 +252,25 @@ export function createLibrary(h: Handlers) {
     }
     if (query) {
       paintMatches(list)
+      paintPartial()
       paintTags()
       return
     }
     if (filter.kind === 'all') paintTree()
     else {
-      if (list.length === 0) paintEmpty(notes.length === 0 ? t.libNoFile : t.libNoNote)
+      if (list.length === 0 && indexed) paintEmpty(known.length === 0 ? t.libNoFile : t.libNoNote)
       for (const note of list) cards.appendChild(cardRow(note, 0, true))
+      paintPartial()
     }
     paintTags()
+  }
+
+  const paintPartial = () => {
+    if (!truncated) return
+    const p = document.createElement('p')
+    p.className = 'lib-partial'
+    p.textContent = t.libPartial
+    cards.appendChild(p)
   }
 
   const paintEmpty = (text: string): HTMLParagraphElement => {
@@ -265,7 +285,7 @@ export function createLibrary(h: Handlers) {
   const paintMatches = (list: NoteCard[]) => {
     const found = fuzzyRank(query, list, (n) => ({ name: baseName(n.rel), rel: n.rel })).slice(0, 200)
     if (found.length === 0) {
-      paintEmpty(t.libNoMatch)
+      if (indexed) paintEmpty(t.libNoMatch)
       return
     }
     openFirst = () => h.onOpen(found[0].path)
@@ -365,7 +385,7 @@ export function createLibrary(h: Handlers) {
 
   const paintTags = () => {
     tagRow.replaceChildren()
-    const cur = notes.find((n) => n.path === active)
+    const cur = known.find((n) => n.path === active)
     if (!cur) {
       tagRow.hidden = true
       return
@@ -437,6 +457,8 @@ export function createLibrary(h: Handlers) {
         root = path
         // L'index de l'ancienne racine ne vaut plus ; le nouveau arrive après l'arbre.
         notes = []
+        indexed = false
+        truncated = false
         cache.clear()
         pending.clear()
         docRel = ''
@@ -452,8 +474,10 @@ export function createLibrary(h: Handlers) {
       paint()
     },
     /** Index récursif : filtre, catégories et compteurs, pas l'arbre. */
-    setNotes(next: NoteCard[], _truncated = false) {
+    setNotes(next: NoteCard[], cut = false) {
       notes = next
+      indexed = true
+      truncated = cut
       paint()
     },
     setActive(path: string) {
@@ -464,7 +488,7 @@ export function createLibrary(h: Handlers) {
       return notes
     },
     titleOf(path: string): string {
-      return notes.find((n) => n.path === path)?.title ?? ''
+      return known.find((n) => n.path === path)?.title ?? ''
     },
   }
 }

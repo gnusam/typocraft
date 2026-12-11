@@ -226,6 +226,7 @@ export const fr = {
   libAddTag: 'Ajouter un tag',
   libFilter: 'Filtrer par nom',
   libNoMatch: 'Aucun fichier ne correspond.',
+  libPartial: 'Index partiel : seuls les fichiers proches de la racine et les dossiers dépliés sont couverts.',
   // para
   paraHeading: (level: number) => `Titre ${level}`,
   paraText: 'Corps de texte',
@@ -350,7 +351,7 @@ export const fr = {
   appReplacedCapped: (n: number, total: number, capped: number) =>
     `Remplacements : ${n} (${total} occurrences, seules les ${capped} premières remplacées)`,
   appLibraryFailed: (detail: string) => `Bibliothèque de notes : ${detail}`,
-  appCreateNoteConfirm: (dir: string) => `Créer une note « Sans titre » dans le dossier du document ?\n\n${dir}`,
+  appCreateNoteConfirm: (dir: string) => `Créer une note « Sans titre » dans ce dossier ?\n\n${dir}`,
   appCreateFailed: (detail: string) => `Création impossible : ${detail}`,
   appOutlineFailed: (detail: string) => `Impossible de lire le plan : ${detail}`,
   appExportCancelled: 'Export annulé',

@@ -224,6 +224,7 @@ export const es: Messages = {
   libAddTag: 'Añadir una etiqueta',
   libFilter: 'Filtrar por nombre',
   libNoMatch: 'Ningún archivo coincide.',
+  libPartial: 'Índice parcial: solo se cubren los archivos cercanos a la raíz y las carpetas desplegadas.',
   // para
   paraHeading: (level: number) => `Título ${level}`,
   paraText: 'Texto normal',
@@ -348,7 +349,7 @@ export const es: Messages = {
   appReplacedCapped: (n: number, total: number, capped: number) =>
     `Reemplazos: ${n} (${total} coincidencias, solo se han reemplazado las primeras ${capped})`,
   appLibraryFailed: (detail: string) => `Biblioteca de notas: ${detail}`,
-  appCreateNoteConfirm: (dir: string) => `¿Crear una nota «Sin título» en la carpeta del documento?\n\n${dir}`,
+  appCreateNoteConfirm: (dir: string) => `¿Crear una nota «Sin título» en esta carpeta?\n\n${dir}`,
   appCreateFailed: (detail: string) => `No se puede crear: ${detail}`,
   appOutlineFailed: (detail: string) => `No se puede leer el esquema: ${detail}`,
   appExportCancelled: 'Exportación cancelada',

@@ -224,6 +224,7 @@ export const en: Messages = {
   libAddTag: 'Add a tag',
   libFilter: 'Filter by name',
   libNoMatch: 'No matching file.',
+  libPartial: 'Partial index: only files close to the root and expanded folders are covered.',
   // para
   paraHeading: (level: number) => `Heading ${level}`,
   paraText: 'Body text',
@@ -348,7 +349,7 @@ export const en: Messages = {
   appReplacedCapped: (n: number, total: number, capped: number) =>
     `Replacements: ${n} (${total} matches, only the first ${capped} replaced)`,
   appLibraryFailed: (detail: string) => `Notes library: ${detail}`,
-  appCreateNoteConfirm: (dir: string) => `Create an “Untitled” note in the document folder?\n\n${dir}`,
+  appCreateNoteConfirm: (dir: string) => `Create an “Untitled” note in this folder?\n\n${dir}`,
   appCreateFailed: (detail: string) => `Could not create: ${detail}`,
   appOutlineFailed: (detail: string) => `Could not read the outline: ${detail}`,
   appExportCancelled: 'Export cancelled',
