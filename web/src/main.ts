@@ -2766,6 +2766,8 @@ async function placeCaret(block: number, src: string, raw: number, shift: boolea
       proxy.ta.setSelectionRange(n, n)
       drawCaret()
     }
+    // Revenue à son ancre, la sélection est vide : sans cela Ctrl+V et la frappe se perdaient.
+    if (spanSel && spanSel.aBlock === spanSel.fBlock && spanSel.aRaw === spanSel.fRaw) clearSpan()
     return
   }
   clearSpan()
@@ -2927,8 +2929,10 @@ async function copySpan(): Promise<boolean> {
 async function cutSpan() {
   const tab = tid()
   const cut = JSON.stringify(spanOrdered())
+  // Une édition appliquée pendant la copie (Ctrl+Z, frappe en file) déplace les offsets.
+  const rev = cur()?.rev
   if (!(await copySpan())) return
-  if (proxy.ta.readOnly || tab !== tid() || JSON.stringify(spanOrdered()) !== cut) return
+  if (proxy.ta.readOnly || tab !== tid() || cur()?.rev !== rev || JSON.stringify(spanOrdered()) !== cut) return
   await replaceSpan('')
 }
 

@@ -1069,6 +1069,22 @@ async function span() {
       await clickAt('Echo')
       await press('ctrl+shift+End')
     }, text.slice(text.indexOf('Echo'), -1), 'Ctrl+V de plusieurs lignes sur une sélection entre blocs')
+
+    // Sélection entre blocs ramenée à son ancre : il ne reste qu'un curseur, Ctrl+V colle là.
+    await clickAt('Foxtrot')
+    await key(...Array(7).fill('shift+Right'))
+    await press('ctrl+c')
+    await clickAt('Charlie')
+    await press('End')
+    await press('ctrl+shift+Home')
+    await press('ctrl+shift+End')
+    await clickAt('Charlie')
+    await press('End')
+    await press('shift+Down')
+    await press('shift+Up')
+    await press('ctrl+v')
+    await saved(doc, text.replace(/(Charlie[^\n]*)/, '$1Foxtrot'), 'Ctrl+V après une sélection revenue à son ancre colle au curseur')
+    await restore('collage au curseur')
   } finally {
     app.kill()
   }
