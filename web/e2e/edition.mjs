@@ -174,8 +174,8 @@ const sameArea = (a, b, area) => changedPixels(a, b, area) <= 400
 
 async function main() {
   mkdirSync(join(work, 'doc'), { recursive: true })
-  // E2E_ONLY=sauts, selections ou images : ce seul cas, pour itérer sans rejouer toute la suite.
-  const only = { sauts: jumps, selections, images }[process.env.E2E_ONLY]
+  // E2E_ONLY=sauts, selections, images ou longdoc : ce seul cas, pour itérer sans rejouer toute la suite.
+  const only = { sauts: jumps, selections, images, longdoc }[process.env.E2E_ONLY]
   if (only) {
     await only()
     if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
@@ -484,6 +484,42 @@ function selBox(file, x0 = 420) {
   return { x: Number(m[3]) + x0, y: Number(m[4]) + TOP, w: Number(m[1]), h: Number(m[2]) }
 }
 
+/** Clic au début de `token` (+ `dx`), une fois la vue immobile ; rend la position du curseur. */
+async function clickAt(token, dx = 1) {
+  let c = await caretAt(token)
+  xdo('mousemove', String(c.x + dx), String(c.y + Math.floor(c.h / 2)), 'click', '1')
+  for (let i = 0; i < 10; i++) {
+    await sleep(400)
+    const next = await caretAt(token)
+    const still = next.x === c.x && next.y === c.y
+    c = next
+    if (still) break
+  }
+  xdo('mousemove', String(c.x + dx), String(c.y + Math.floor(c.h / 2)), 'click', '1')
+  await sleep(400)
+  return c
+}
+
+/**
+ * Position du curseur posé par la recherche sur `token`. Juste après la recherche, la vue peut
+ * encore bouger : la position est reprise jusqu'à deux fois la même.
+ */
+async function steadyAt(token) {
+  let c = await caretAt(token)
+  for (let n = 0; n < 10; n++) {
+    await sleep(200)
+    const next = await waitCaret()
+    if (next.x === c.x && next.y === c.y) break
+    c = next
+  }
+  return c
+}
+
+/** Le surlignage : une seule ligne, celle de `c`, de `x0` à `x1` à 4 pixels près (bord non vérifié si null). */
+const oneLine = (hl, c, x0, x1) =>
+  !!hl && hl.h <= c.h * 1.6 && Math.abs(hl.y + hl.h / 2 - (c.y + c.h / 2)) <= c.h / 2 &&
+  (x0 === null || Math.abs(hl.x - x0) <= 4) && (x1 === null || Math.abs(hl.x + hl.w - x1) <= 4)
+
 /**
  * Sélections dans un bloc : Maj+Origine et Maj+Fin vont au bout de la ligne affichée (pas de la
  * ligne de source que tient le proxy : tout un paragraphe replié, ou le marqueur d'un point de
@@ -515,34 +551,8 @@ async function selections() {
     const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
     xdo('windowfocus', '--sync', win)
     await sleep(3000)
-    /** Clic au début de `token` (+ `dx`), une fois la vue immobile ; rend la position du curseur. */
-    const clickAt = async (token, dx = 1) => {
-      let c = await caretAt(token)
-      xdo('mousemove', String(c.x + dx), String(c.y + Math.floor(c.h / 2)), 'click', '1')
-      for (let i = 0; i < 10; i++) {
-        await sleep(400)
-        const next = await caretAt(token)
-        const still = next.x === c.x && next.y === c.y
-        c = next
-        if (still) break
-      }
-      xdo('mousemove', String(c.x + dx), String(c.y + Math.floor(c.h / 2)), 'click', '1')
-      await sleep(400)
-      return c
-    }
     // Lignes affichées du long paragraphe, qui changent avec le DPI : premier mot de la deuxième
-    // ligne, par dichotomie sur la hauteur du curseur posé par la recherche. Juste après la
-    // recherche, la vue peut encore bouger : la position est reprise jusqu'à deux fois la même.
-    const steadyAt = async (token) => {
-      let c = await caretAt(token)
-      for (let n = 0; n < 10; n++) {
-        await sleep(200)
-        const next = await waitCaret()
-        if (next.x === c.x && next.y === c.y) break
-        c = next
-      }
-      return c
-    }
+    // ligne, par dichotomie sur la hauteur du curseur posé par la recherche.
     const yOf = async (i) => (await steadyAt(word(i))).y
     const y0 = await yOf(0)
     let lo = 1
@@ -557,10 +567,6 @@ async function selections() {
     check(l2 > 6 && l2 + 6 < words.length, 'long paragraphe replié sur plusieurs lignes', `deuxième ligne au mot ${l2}`)
     const k1 = 3
     const k2 = l2 + 3
-    /** Le surlignage : une seule ligne, celle de `c`, de `x0` à `x1` à 4 pixels près (bord non vérifié si null). */
-    const oneLine = (hl, c, x0, x1) =>
-      !!hl && hl.h <= c.h * 1.6 && Math.abs(hl.y + hl.h / 2 - (c.y + c.h / 2)) <= c.h / 2 &&
-      (x0 === null || Math.abs(hl.x - x0) <= 4) && (x1 === null || Math.abs(hl.x + hl.w - x1) <= 4)
     /** Retour arrière ou frappe, contenu attendu, puis Ctrl+Z rend le texte. */
     const replaced = async (press, want, label) => {
       if (press.length === 1) await type(press)
@@ -632,6 +638,143 @@ async function selections() {
     r = await clicks('second', 3)
     check(oneLine(r.hl, r.at, r.at.x, null), 'triple clic : point de liste surligné', JSON.stringify(r))
     await replaced('Q', text.replace('- second point de liste', '- Q'), 'triple clic dans un point de liste')
+  } finally {
+    app.kill()
+  }
+  await closed(app)
+}
+
+/**
+ * Origine / Fin avec Maj loin dans un long document (300 blocs, cibles à 80 %) : le surlignage
+ * tient sur la ligne affichée du curseur et Retour arrière ou la frappe n'emporte qu'elle, dans
+ * un paragraphe replié, un paragraphe à retours simples, un point de liste et une citation, puis
+ * après un défilement qui a emmené le curseur hors de la vue (son bloc démonté, ou encore monté)
+ * et après une descente aux flèches.
+ */
+async function longdoc() {
+  const doc = join(work, 'doc', 'longdoc.md')
+  const words = (stem, n) => Array.from({ length: n }, (_, i) => `${stem}${String(i).padStart(2, '0')}`)
+  const a = words('alfa', 60)
+  const b = words('bravo', 48)
+  const parts = Array.from({ length: 300 }, (_, i) => `Remplissage ${i}, une seule ligne affichée, assez longue pour y viser le milieu.`)
+  parts[0] = '# Long document'
+  parts[240] = `${a.join(' ')} et sa fin.`
+  parts[246] = Array.from({ length: 6 }, (_, i) => b.slice(i * 8, i * 8 + 8).join(' ')).join('\n')
+  const c = words('charli', 50)
+  const d = words('delta', 50)
+  parts[252] = `- ${c.join(' ')} et sa fin.`
+  parts[258] = `> ${d.join(' ')} et sa fin.`
+  const text = `${parts.join('\n\n')}\n`
+  writeFileSync(doc, text)
+  const app = spawn(bin, [doc], { stdio: ['ignore', 'inherit', 'inherit'] })
+  try {
+    const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
+    xdo('windowfocus', '--sync', win)
+    await sleep(3000)
+    /** Ctrl+Z jusqu'à retrouver le document de départ : chaque cas repart de lui. */
+    const restore = async (label) => {
+      for (let i = 0; i < 3 && readFileSync(doc, 'utf8') !== text; i++) {
+        await key('ctrl+z', 'ctrl+s')
+        await sleep(500)
+      }
+      await saved(doc, text, `annulé (${label})`)
+    }
+    /** Maj+Fin ou Maj+Origine depuis `at` : surlignage d'une ligne, Retour arrière, contenu `want`. */
+    const select = async (press, at, left, want, label) => {
+      await key(press)
+      await sleep(300)
+      const hl = selBox(shot(), left - 20)
+      const ok = press === 'shift+End' ? oneLine(hl, at, at.x, null) : oneLine(hl, at, left, at.x)
+      check(ok, `${label} : surlignage d’une ligne`, JSON.stringify({ hl, at, left }))
+      await key('BackSpace')
+      await saved(doc, want, label)
+      await restore(label)
+    }
+    const span = (ws, from, to) => `${ws.slice(from, to).join(' ')} `
+    /** Paragraphe, point ou citation replié : curseur au milieu de la deuxième ligne affichée. */
+    const wrapped = async (name, ws) => {
+      const yOf = async (i) => (await steadyAt(ws[i])).y
+      /** Premier mot de la ligne affichée qui suit celle du mot `from`, par dichotomie. */
+      const nextLine = async (from) => {
+        const y0 = await yOf(from)
+        let lo = from + 1
+        let hi = ws.length - 1
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if ((await yOf(mid)) > y0) hi = mid
+          else lo = mid + 1
+        }
+        return lo
+      }
+      const l2 = await nextLine(0)
+      const l3 = await nextLine(l2)
+      const left = (await steadyAt(ws[l2])).x
+      check(l3 - l2 > 4 && l3 + 4 < ws.length, `${name} : replié sur plusieurs lignes`, JSON.stringify({ l2, l3 }))
+      const k = (l2 + l3) >> 1
+      await select('shift+End', await clickAt(ws[k]), left, text.replace(span(ws, k, l3), ''), `${name}, Maj+Fin`)
+      await select('shift+Home', await clickAt(ws[k]), left, text.replace(span(ws, l2, k), ''), `${name}, Maj+Origine`)
+      return { l3, left, k }
+    }
+
+    const first = await wrapped('A paragraphe replié', a)
+
+    const left = (await steadyAt(b[16])).x
+    const lineB = 'B retours simples'
+    check((await steadyAt(b[16])).y === (await steadyAt(b[23])).y, `${lineB} : la ligne de source tient sur une ligne affichée`)
+    await select('shift+End', await clickAt(b[20]), left, text.replace(b.slice(20, 24).join(' '), ''), `${lineB}, Maj+Fin`)
+    await select('shift+Home', await clickAt(b[20]), left, text.replace(span(b, 16, 20), ''), `${lineB}, Maj+Origine`)
+
+    await wrapped('C point de liste', c)
+    await wrapped('D citation', d)
+
+    // Curseur sur A, puis la molette l'emmène hors de la vue : Maj+Fin et la frappe le ramènent.
+    const away = async (name, scroll) => {
+      const at = await clickAt(a[first.k])
+      xdo('mousemove', String(at.x), String(at.y))
+      await scroll()
+      await sleep(1500)
+      check(!caretBox(shot()), `${name} : curseur hors de la vue`)
+      await key('shift+End')
+      await sleep(700)
+      await type('ZZ')
+      await sleep(500)
+      check(!!caretBox(shot()), `${name} : la vue revient sur le curseur`)
+      await saved(doc, text.replace(span(a, first.k, first.l3), 'ZZ'), `${name} : la frappe remplace la fin de la ligne affichée`)
+      await restore(name)
+    }
+    await away('E bloc démonté', async () => xdo('click', '--repeat', '100', '--delay', '20', '4'))
+    // Vers le haut, les blocs restent montés loin sous la vue (marge de rendu).
+    await away('G bloc monté, ligne sous la vue', async () => {
+      for (let i = 0; i < 20 && caretBox(shot()); i++) {
+        xdo('click', '--repeat', '4', '--delay', '30', '4')
+        await sleep(500)
+      }
+    })
+
+    // Jeton sans accent : `xdotool type` les refuse ici. La première flèche Bas d'un paragraphe
+    // d'une ligne mène au bout de celle-ci : 20 flèches Gauche ramènent le curseur dedans.
+    await clickAt('Remplissage 150,', 300)
+    xdo('key', '--repeat', '40', '--delay', '100', 'Down')
+    await sleep(1500)
+    xdo('key', '--repeat', '20', '--delay', '50', 'Left')
+    await sleep(800)
+    const at = await waitCaret()
+    await key('shift+End')
+    await sleep(300)
+    const hl = selBox(shot())
+    check(oneLine(hl, at, at.x, null), 'F après 40 flèches Bas : surlignage d’une ligne', JSON.stringify({ hl, at }))
+    await key('BackSpace', 'ctrl+s')
+    await sleep(1000)
+    const got = readFileSync(doc, 'utf8').split('\n')
+    const was = text.split('\n')
+    const changed = was.flatMap((line, i) => (line === got[i] ? [] : [i]))
+    const i = changed[0]
+    check(
+      got.length === was.length && changed.length === 1 && was[i].startsWith(got[i]) &&
+        was[i].length - got[i].length > 10 && i >= 2 * 180,
+      'F après 40 flèches Bas : Maj+Fin n’emporte que la fin de la ligne',
+      JSON.stringify(changed.slice(0, 3).map((n) => [n, got[n]])),
+    )
   } finally {
     app.kill()
   }
