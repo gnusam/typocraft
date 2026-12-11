@@ -396,8 +396,9 @@ fn is_elf_x86_64(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x7fELF\x02\x01") && bytes.get(18..20) == Some(&[0x3E, 0][..])
 }
 
-/// Supprime les temporaires `typocraft.<pid>.tmp` qu'une écriture interrompue (arrêt
-/// de Typocraft en plein remplacement) a laissés à côté de `target`. Fichiers
+/// Supprime les temporaires `typocraft.<pid>.<n>.tmp` (`typocraft.<pid>.tmp` avant la
+/// 0.4.0) qu'une écriture interrompue (arrêt de Typocraft en plein remplacement) a
+/// laissés à côté de `target`. Fichiers
 /// réguliers seulement, jamais un lien ; au mieux, sans bloquer la mise à jour.
 fn remove_stale_temporaries(target: &Path) {
     let (Some(dir), Some(name)) = (target.parent(), target.file_name().and_then(|n| n.to_str()))
@@ -414,7 +415,10 @@ fn remove_stale_temporaries(target: &Path) {
             .and_then(|n| n.strip_prefix(name))
             .and_then(|n| n.strip_prefix('.'))
             .and_then(|n| n.strip_suffix(".tmp"));
-        let stale = pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        let stale = pid.is_some_and(|p| {
+            p.split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
         let path = entry.path();
         if stale && std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
             let _ = std::fs::remove_file(&path);
@@ -422,7 +426,7 @@ fn remove_stale_temporaries(target: &Path) {
     }
 }
 
-/// Remplace `target` par `bytes` : temporaire `typocraft.<pid>.tmp` dans le même
+/// Remplace `target` par `bytes` : temporaire `typocraft.<pid>.<n>.tmp` dans le même
 /// dossier, mis en 0755 avant d'être écrit, puis `rename`. Le processus en cours
 /// garde l'ancien inode. `Err` : l'ancien binaire est intact, sans temporaire ;
 /// `Ok` : le nouveau est en place, en 0755.
@@ -1252,6 +1256,7 @@ mod tests {
             let (home, target) = installed("orphans");
             let dir = target.parent().unwrap();
             std::fs::write(dir.join("typocraft.4242.tmp"), b"interrompu").unwrap();
+            std::fs::write(dir.join("typocraft.4242.7.tmp"), b"interrompu").unwrap();
             std::fs::write(dir.join("typocraft.notes.tmp"), b"autre").unwrap();
             std::fs::write(dir.join("ailleurs"), b"cible").unwrap();
             std::os::unix::fs::symlink("ailleurs", dir.join("typocraft.4243.tmp")).unwrap();
@@ -1259,6 +1264,7 @@ mod tests {
             replace_binary(PAYLOAD, &target).unwrap();
 
             assert!(!dir.join("typocraft.4242.tmp").exists());
+            assert!(!dir.join("typocraft.4242.7.tmp").exists());
             // Un lien n'est jamais suivi ni supprimé, un nom hors motif reste.
             let link = std::fs::symlink_metadata(dir.join("typocraft.4243.tmp")).unwrap();
             assert!(link.file_type().is_symlink());

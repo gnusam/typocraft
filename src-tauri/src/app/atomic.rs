@@ -3,6 +3,7 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::tr;
 
@@ -39,8 +40,12 @@ pub fn atomic_write_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(|e| mkdir_error(parent, e))?;
 
+    // Un nom par écriture : deux écritures simultanées du même fichier ne doivent
+    // pas partager leur temporaire.
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(format!(".{}.tmp", std::process::id()));
+    tmp_name.push(format!(".{}.{seq}.tmp", std::process::id()));
     let tmp = parent.join(&tmp_name);
     let write_tmp = (|| {
         let mut file = std::fs::File::create(&tmp)?;
@@ -145,6 +150,28 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new", "内容没写对");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "保存一次把权限位改了（600 → {:o}）", mode);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ecritures_simultanees_du_meme_fichier() {
+        let d = tmp_dir("concurrent");
+        let path = d.join("meta.json");
+        let contents: Vec<Vec<u8>> = (1..=8u8).map(|i| vec![b'0' + i; usize::from(i) * 512]).collect();
+
+        std::thread::scope(|s| {
+            for bytes in &contents {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..50 {
+                        atomic_write(path, bytes).unwrap();
+                    }
+                });
+            }
+        });
+
+        assert!(contents.contains(&std::fs::read(&path).unwrap()), "contenu mélangé");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "temporaire oublié");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
