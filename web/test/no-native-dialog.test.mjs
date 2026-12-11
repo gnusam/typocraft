@@ -2,8 +2,9 @@
 // des fonctions asynchrones, la promesse de confirm étant toujours vraie. Passer par askConfirm.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const SRC = new URL('../src', import.meta.url).pathname
+const SRC = fileURLToPath(new URL('../src', import.meta.url))
 const NATIF = /(?<![\w$.])(confirm|alert|prompt)\s*\(|\b(window|globalThis|self)\s*(\??\.\s*|\[\s*['"])(confirm|alert|prompt)\b/
 // Lignes de commentaire entières seulement : retirer les autres demanderait de lire les chaînes.
 const COMMENTAIRE = /^\s*(\/\/|\/\*|\*)/
