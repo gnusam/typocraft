@@ -770,16 +770,74 @@ async function jumps() {
   await closed(app)
 }
 
-/** Aplat d'une couleur de marqueur de la fixture `images`, relevé sur capture. */
-const flat = (color) => ['-fuzz', '3%', '-fill', 'black', '+opaque', color, '-fill', 'white', '-opaque', color]
-const MAGENTA = flat('#FF00FF')
-const GREEN = flat('#00FF00')
+/** Aplat magenta du marqueur du haut de la fixture `images`, relevé sur capture. */
+const MAGENTA = ['-fuzz', '3%', '-fill', 'black', '+opaque', '#FF00FF', '-fill', 'white', '-opaque', '#FF00FF']
+/** Gris sous lequel une ligne de la colonne observée porte un motif (code-barres, marqueur). */
+const INK = 190
+
+/**
+ * Colonne de 40 px de la zone observée, à l'abscisse `x` : gris moyen de chaque ligne, première
+ * ligne magenta (-1 si aucune) et présence du vert. Une capture réduite à la colonne suffit, pour
+ * en relever une par cran de molette.
+ */
+function column(x) {
+  const h = 990 - TOP
+  const rgb = execFileSync('import', ['-window', 'root', '-crop', `40x${h}+${x}+${TOP}`, '-depth', '8', 'rgb:-'])
+  assert.equal(rgb.length, 40 * h * 3, 'colonne capturée de taille inattendue')
+  const gray = new Float64Array(h)
+  let magenta = -1
+  let green = false
+  let ink = 0
+  for (let y = 0; y < h; y++) {
+    let r = 0
+    let g = 0
+    let b = 0
+    for (let i = y * 120; i < (y + 1) * 120; i += 3) {
+      r += rgb[i]
+      g += rgb[i + 1]
+      b += rgb[i + 2]
+    }
+    gray[y] = (r + g + b) / 120
+    if (gray[y] < INK) ink++
+    if (magenta < 0 && r > 9600 && g < 1200 && b > 9600) magenta = y
+    if (r < 1200 && g > 9600 && b < 1200) green = true
+  }
+  return { rgb, gray, magenta, green, ink }
+}
+
+/**
+ * Déplacement du contenu d'une colonne à la suivante, en pixels (positif : le contenu descend à
+ * l'écran, la vue remonte), ou null si elles ne se recoupent nulle part de façon sûre (image pas
+ * encore dessinée).
+ */
+function shift(a, b) {
+  const h = a.gray.length
+  let best = null
+  for (let d = 150 - h; d <= h - 150; d++) {
+    let sum = 0
+    let n = 0
+    let both = 0
+    for (let y = Math.max(0, -d); y < Math.min(h, h - d); y++) {
+      const p = a.gray[y]
+      const q = b.gray[y + d]
+      if (p >= INK && q >= INK) continue
+      sum += Math.abs(p - q)
+      n++
+      if (p < INK && q < INK) both++
+    }
+    if (both >= 100 && (!best || sum / n < best.err)) best = { d, err: sum / n }
+  }
+  return best && best.err <= 10 ? best.d : null
+}
 
 /**
  * Molette dans un document à grandes images : le haut doit rester atteignable. Les blocs sortis de
  * la vue sont démontés ; remontés au retour, leurs images se rechargent et changent leur hauteur.
- * Deux allers-retours : descente jusqu'au marqueur vert du bas, remontée jusqu'au marqueur magenta
- * du haut, vue immobile à cinq positions de la remontée. Les images sont fabriquées ici.
+ * La molette tourne cran par cran, comme à la main, et le déplacement du contenu est mesuré sur le
+ * code-barres gris au bord gauche des images (unique d'une image à l'autre). Deux allers-retours,
+ * images laissées charger après chaque cran puis crans à 25 ms : aucun cran vers le haut ne fait
+ * reculer la vue, et le haut est atteint en à peine plus de crans que la descente n'en a pris. Les
+ * images sont fabriquées ici.
  */
 async function images() {
   const doc = join(work, 'doc', 'images.md')
@@ -789,10 +847,23 @@ async function images() {
   run('convert', ['-size', '600x80', 'xc:#00FF00', join(assets, 'bas.png')])
   const sentence = 'Texte de remplissage sous le titre, sur une seule ligne de source qui se replie à l’écran. '
   const parts = ['# Images', '![Haut](images.assets/haut.png)']
+  // Suite pseudo-aléatoire à graine fixe : les mêmes codes-barres à chaque exécution.
+  let seed = 1
+  const rand = (lo, hi) => {
+    seed = (seed * 48271) % 2147483647
+    return lo + (seed % (hi - lo + 1))
+  }
   for (let n = 1; n <= 14; n++) {
+    const bars = []
+    for (let y = 0; y < 1050; ) {
+      const next = Math.min(1050, y + rand(15, 60))
+      const v = rand(40, 170)
+      bars.push('-fill', `rgb(${v},${v},${v})`, '-draw', `rectangle 0,${y} 150,${next - 1}`)
+      y = next
+    }
     // Gros libellés blancs et noirs : un décalage se voit même quand une image remplit la vue.
     const label = `Image ${n}`
-    run('convert', ['-size', '1500x1050', 'gradient:#505050-#B0B0B0', '-font', 'DejaVu-Sans-Bold', '-pointsize', '220',
+    run('convert', ['-size', '1500x1050', 'gradient:#505050-#B0B0B0', ...bars, '-font', 'DejaVu-Sans-Bold', '-pointsize', '220',
       '-gravity', 'north', '-fill', 'white', '-annotate', '+0+40', label,
       '-gravity', 'center', '-fill', 'black', '-annotate', '+0+0', label,
       '-gravity', 'south', '-annotate', '+0+40', label, join(assets, `img-${n}.png`)])
@@ -817,49 +888,128 @@ async function images() {
     // Les détecteurs sont éprouvés avant que leur silence ne compte pour un échec.
     const opened = shot()
     const start = box(opened, MAGENTA)
-    if (!start || start.w < 300 || start.h < 40 || box(opened, GREEN)) {
+    const x = start ? start.x + 15 : 0
+    const first = start && column(x)
+    if (!start || start.w < 300 || start.h < 40 || first.magenta < 0 || first.green) {
       throw new Error(`fixture images : marqueurs inattendus à l’ouverture ${JSON.stringify(start)} (${opened})`)
     }
     const page = { x: 420, y: TOP, w: 1170, h: 990 - TOP }
     xdo('mousemove', '1000', '500')
-    /** Vingt crans de molette (4 : vers le haut, 5 : vers le bas), puis la capture. */
-    const wheel = async (button) => {
-      xdo('click', '--repeat', '20', '--delay', '25', button)
-      await sleep(500)
-      return shot()
-    }
-    for (const round of ['premier aller-retour', 'second aller-retour']) {
-      let file
-      let down = 0
-      do {
-        if (down === 60) throw new Error(`fixture images : marqueur vert jamais atteint (${file})`)
-        file = await wheel('5')
-        down++
-      } while (!box(file, GREEN))
-      const budget = 2 * down + 5
-      const watched = new Set([1, 2, 3, 4, 5].map((i) => Math.max(1, Math.round((down * i) / 6))))
-      const still = []
-      let up = 0
-      let top = null
-      while (!top && up < budget) {
-        file = await wheel('4')
-        up++
-        top = box(file, MAGENTA)
-        if (watched.has(up)) {
-          await sleep(1000)
-          still.push(changedPixels(file, shot(), page))
-        }
+    /** La colonne après `wait` ms, une fois deux relevés identiques de suite (2 s au plus). */
+    const settle = async (wait) => {
+      await sleep(wait)
+      let col = column(x)
+      for (let i = 0; i < 12; i++) {
+        await sleep(150)
+        const next = column(x)
+        if (next.rgb.equals(col.rgb)) return next
+        col = next
       }
-      // Un paquet de plus, hors budget : distingue une vue bloquée d'un budget trop court.
-      const extra = await wheel('4')
-      console.log(`  ${round} : ${down} paquets à la descente, ${up} à la remontée (budget ${budget}), ` +
-        `magenta ${JSON.stringify(box(extra, MAGENTA))} (à l’ouverture y=${start.y}), ` +
-        `un paquet de plus change ${changedPixels(file, extra, page)} pixels (${extra})`)
-      check(!!top, `${round} : haut du document atteint à la molette`)
-      check(still.every((n) => n === 0), `${round} : vue immobile une fois la molette lâchée`,
-        `pixels changés ${still.join(' ')}`)
-      console.log(`  ${round} : immobilité relevée à ${still.length} positions, pixels changés ${still.join(' ')}`)
+      return col
     }
+    /** Déplacements d'un relevé au suivant (null : indéterminé). */
+    const tracker = () => {
+      let prev = column(x)
+      const moves = []
+      const read = (col) => {
+        const d = shift(prev, col)
+        moves.push(d)
+        if (d !== null || col.ink >= 100) prev = col
+        return d
+      }
+      return { moves, read }
+    }
+    /** Crans un à un (4 : vers le haut, 5 : vers le bas), images laissées charger, jusqu'à `done`. */
+    const scroll = async (button, max, done, each) => {
+      const { moves, read } = tracker()
+      let reached = false
+      while (!reached && moves.length < max) {
+        xdo('click', button)
+        const col = await settle(300)
+        reached = done(col, read(col))
+        if (each) await each(moves.length)
+      }
+      return { moves, reached }
+    }
+    /**
+     * `count` crans à 25 ms envoyés d'un trait, la colonne relevée en boucle pendant que la molette
+     * tourne (une capture par cran est trop lente pour cette cadence), puis la vue immobile.
+     */
+    const spin = async (button, count, done) => {
+      const { moves, read } = tracker()
+      const since = Date.now()
+      let ms = 0
+      const wheel = spawn('xdotool', ['click', '--repeat', String(count), '--delay', '25', button])
+      wheel.on('exit', () => (ms = Math.round((Date.now() - since) / count)))
+      while (!ms) {
+        read(column(x))
+        await sleep(5)
+      }
+      const last = await settle(300)
+      read(last)
+      return { moves, ms, reached: done(last) }
+    }
+    const sum = (list) => list.reduce((a, b) => a + b, 0)
+    const known = (list) => list.filter((d) => d !== null)
+    const atTop = (col) => col.magenta >= 0 && Math.abs(col.magenta - first.magenta) <= 2
+    /** Deux captures à 1 s d'écart, molette lâchée : les pixels changés. */
+    const resting = async () => {
+      await sleep(500)
+      const a = shot()
+      await sleep(1000)
+      return changedPixels(a, shot(), page)
+    }
+    /** Pas d'un cran en pixels (médiane de la descente cran par cran) ; un recul le dépasse de moitié. */
+    let step = 0
+    const verdict = (round, { crans, budget, reached, moves, still }) => {
+      const back = moves.map((d, i) => ({ n: i + 1, d })).filter((m) => m.d !== null && m.d < -step / 2)
+      console.log(`  ${round} : remontée ${crans} crans (budget ${budget}), haut ${reached ? 'atteint' : 'JAMAIS atteint'}, ` +
+        `solde ${sum(known(moves))} px, ${moves.length} relevés dont ${moves.length - known(moves).length} indéterminés, ` +
+        `${back.length} reculs (${-sum(back.map((m) => m.d))} px) ${back.slice(0, 8).map((m) => `${m.n}:${m.d}`).join(' ')} (${shot()})`)
+      check(reached, `${round} : haut du document atteint à la molette`)
+      check(reached && crans <= budget, `${round} : haut atteint dans un budget de crans proche de la descente`, `${crans} crans`)
+      check(back.length === 0, `${round} : aucun cran vers le haut ne fait reculer la vue`, `${back.length} reculs`)
+      check(still.every((n) => n === 0), `${round} : vue immobile une fois la molette lâchée`, `pixels changés ${still.join(' ')}`)
+    }
+
+    // Premier aller-retour cran par cran : il donne aussi la longueur du document en crans.
+    const down = await scroll('5', 600, (col, d) => col.green && d === 0)
+    if (!down.reached || known(down.moves).length < 0.8 * down.moves.length) {
+      throw new Error(`fixture images : descente non mesurable, ${down.moves.length} crans, ${known(down.moves).length} mesurés (${shot()})`)
+    }
+    const ref = down.moves.length - 1
+    const budget = Math.ceil(1.25 * ref)
+    step = Math.abs(known(down.moves).sort((a, b) => a - b)[known(down.moves).length >> 1])
+    if (step < 10) throw new Error(`fixture images : pas de molette non mesuré (${step} px)`)
+    console.log(`  images chargées : descente ${ref} crans, pas médian ${step} px, ${-sum(known(down.moves))} px, ` +
+      `${known(down.moves).filter((d) => d > 0).length} crans à contresens`)
+    await sleep(1000)
+    const watched = new Set([1, 2, 3, 4, 5].map((i) => Math.round((ref * i) / 6)))
+    const still = []
+    const up = await scroll('4', 3 * ref, atTop, async (n) => {
+      if (watched.has(n)) still.push(await resting())
+    })
+    verdict('images chargées', { crans: up.moves.length, budget, reached: up.reached, moves: up.moves, still })
+
+    // Second aller-retour à crans rapprochés. La descente, à la même cadence, montre qu'aucun cran
+    // n'est perdu en route.
+    const fall = await spin('5', ref, (col) => col.green)
+    if (!fall.reached || known(fall.moves).some((d) => d > step / 2)) {
+      throw new Error(`fixture images : descente rapide inattendue, bas ${fall.reached}, ${fall.moves.join(' ')} (${shot()})`)
+    }
+    console.log(`  crans rapprochés : descente ${ref} crans, ${fall.ms} ms par cran, ${-sum(known(fall.moves))} px, ` +
+      `${fall.moves.length} relevés dont ${fall.moves.length - known(fall.moves).length} indéterminés`)
+    await sleep(1000)
+    // Le budget d'un trait, puis par vingtaines jusqu'au haut, trois descentes au plus.
+    let run2 = await spin('4', budget, atTop)
+    let crans = budget
+    const moves = [...run2.moves]
+    while (!run2.reached && crans < 3 * ref) {
+      run2 = await spin('4', 20, atTop)
+      crans += 20
+      moves.push(...run2.moves)
+    }
+    verdict('crans rapprochés', { crans, budget, reached: run2.reached, moves, still: [await resting()] })
   } finally {
     app.kill()
   }
