@@ -573,14 +573,8 @@ fn normalize_tags(tags: &[String]) -> Vec<String> {
 
 pub fn set_meta(root: &str, path: &str, tags: Vec<String>, starred: bool) -> Result<NoteCard, String> {
     let root_key = canonical_key(root)?;
-    let key = canonical_key(path)?;
-    if !under_root(&root_key, &key) {
-        return Err(tr!(
-            fr: "Ce fichier n’est pas dans le dossier de notes",
-            en: "This file is not in the notes folder",
-            es: "Este archivo no está en la carpeta de notas"
-        ));
-    }
+    // Mêmes refus que l'ouverture : la carte rendue ne lit le titre que d'une note listable.
+    let key = note_in_root(&root_key, path)?;
     let mut all = load_meta();
     let tags = normalize_tags(&tags);
     if tags.is_empty() && !starred {
@@ -737,6 +731,38 @@ mod tests {
             for rel in ["lien", "cache"] {
                 assert_eq!(list_dir(root, rel).unwrap_err(), outside_error(), "{rel}");
             }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn etiquettes_refusees_hors_de_ce_que_la_liste_montre() {
+        let (base, d) = arbre("meta_refus");
+        let root = d.to_str().unwrap();
+        let profond = d.join("p1/p2/p3/p4/p5/p6/p7/p8/p9");
+        std::fs::create_dir_all(&profond).unwrap();
+        std::fs::write(profond.join("neuf.md"), "# 9\n").unwrap();
+        std::fs::write(base.join("dehors.md"), "# Dehors\n").unwrap();
+        let mut refus = vec![
+            d.join(".cache/h.md"),
+            d.join("node_modules/m.md"),
+            d.join("x.assets/n.md"),
+            d.join("img/x.png"),
+            d.join("doc"),
+            d.join("doc/absent.md"),
+            profond.join("neuf.md"),
+            base.join("dehors.md"),
+            d.join("..").join("dehors.md"),
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("dehors.md"), d.join("lien.md")).unwrap();
+            refus.push(d.join("lien.md"));
+        }
+        // Refusé avant toute écriture de l'index des notes (une note listée : test précédent).
+        for path in &refus {
+            let err = set_meta(root, path.to_str().unwrap(), vec!["t".into()], true);
+            assert!(err.is_err(), "accepté : {}", path.display());
         }
         let _ = std::fs::remove_dir_all(&base);
     }
