@@ -4,6 +4,8 @@ import { locale, t } from './i18n'
 
 export type NoteCard = {
   path: string
+  /** Chemin relatif au dossier de la bibliothèque, séparé par `/`. */
+  rel: string
   title: string
   preview: string
   modified_ms: number

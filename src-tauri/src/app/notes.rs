@@ -41,6 +41,8 @@ struct NoteMeta {
 #[derive(Clone, Debug, Serialize)]
 pub struct NoteCard {
     pub path: String,
+    /// Chemin relatif au dossier de la bibliothèque, séparé par `/`.
+    pub rel: String,
     pub title: String,
     pub preview: String,
     pub modified_ms: u64,
@@ -158,6 +160,22 @@ fn under_root(root: &str, path: &str) -> bool {
     path == root || path.starts_with(&(root.clone() + "/"))
 }
 
+/// Chemin de la note sous la racine, séparé par `/`, casse ignorée comme `under_root` ;
+/// hors de la racine, le seul nom de fichier.
+fn rel_of(root_key: &str, key: &str) -> String {
+    let root = root_key.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    let key = key.replace('\\', "/");
+    if let Some(head) = key.get(..root.len()) {
+        if head.eq_ignore_ascii_case(root) {
+            if let Some(rest) = key[root.len()..].strip_prefix('/').filter(|r| !r.is_empty()) {
+                return rest.to_string();
+            }
+        }
+    }
+    key.rsplit('/').next().unwrap_or_default().to_string()
+}
+
 /// 扫描笔记目录。只读每个文件开头，用来取标题和摘要。
 pub fn list(root: &str) -> Result<Vec<NoteCard>, String> {
     let root_key = canonical_key(root)?;
@@ -220,13 +238,13 @@ fn walk(
             if !under_root(root_key, &key) {
                 continue;
             }
-            out.push(card(&path, &key, meta.get(&key)));
+            out.push(card(&path, root_key, &key, meta.get(&key)));
         }
     }
     Ok(())
 }
 
-fn card(path: &Path, key: &str, meta: Option<&NoteMeta>) -> NoteCard {
+fn card(path: &Path, root_key: &str, key: &str, meta: Option<&NoteMeta>) -> NoteCard {
     let modified_ms = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
@@ -245,6 +263,7 @@ fn card(path: &Path, key: &str, meta: Option<&NoteMeta>) -> NoteCard {
     };
     NoteCard {
         path: key.to_string(),
+        rel: rel_of(root_key, key),
         title,
         preview,
         modified_ms,
@@ -347,7 +366,7 @@ pub fn set_meta(root: &str, path: &str, tags: Vec<String>, starred: bool) -> Res
         );
     }
     save_meta(&all)?;
-    Ok(card(Path::new(&key), &key, all.get(&key)))
+    Ok(card(Path::new(&key), &root_key, &key, all.get(&key)))
 }
 
 /// 在笔记目录里新建一篇空 Markdown，名字不和现有文件撞。
@@ -431,5 +450,46 @@ mod tests {
         assert!(err.is_err());
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn chemin_relatif_des_notes_sous_la_racine() {
+        let d = std::env::temp_dir().join(format!("md_notes_rel_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("doc").join("sub")).unwrap();
+        for rel in ["a.md", "doc/b.md", "doc/sub/c.md"] {
+            std::fs::write(d.join(rel), "# Note\n").unwrap();
+        }
+        let rels = |root: &Path| {
+            let mut rels: Vec<_> = list(root.to_str().unwrap()).unwrap().into_iter().map(|c| c.rel).collect();
+            rels.sort();
+            rels
+        };
+        let b = d.join("doc").join("b.md");
+        assert_eq!(rels(&d), ["a.md", "doc/b.md", "doc/sub/c.md"]);
+        // Sans étiquette ni étoile : rien ne reste dans l'index des notes.
+        let card = set_meta(d.to_str().unwrap(), b.to_str().unwrap(), vec![], false).unwrap();
+        assert_eq!(card.rel, "doc/b.md");
+        #[cfg(unix)]
+        {
+            let lien = std::env::temp_dir().join(format!("md_notes_rel_lien_{}", std::process::id()));
+            let _ = std::fs::remove_file(&lien);
+            std::os::unix::fs::symlink(&d, &lien).unwrap();
+            assert_eq!(rels(&lien), ["a.md", "doc/b.md", "doc/sub/c.md"]);
+            let card = set_meta(lien.to_str().unwrap(), b.to_str().unwrap(), vec![], false).unwrap();
+            assert_eq!(card.rel, "doc/b.md");
+            let _ = std::fs::remove_file(&lien);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn chemin_relatif_windows_casse_et_hors_racine() {
+        assert_eq!(rel_of(r"C:\Notes\", r"c:\notes\doc\b.md"), "doc/b.md");
+        assert_eq!(rel_of(r"\\serveur\partage", r"\\serveur\partage\a.md"), "a.md");
+        assert_eq!(rel_of("/", "/a/b.md"), "a/b.md");
+        // Préfixe de nom sans séparateur, ou coupure au milieu d'un caractère : nom seul.
+        assert_eq!(rel_of("/notes", "/notes-bis/x.md"), "x.md");
+        assert_eq!(rel_of("/a", "/éa/y.md"), "y.md");
     }
 }

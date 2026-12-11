@@ -46,6 +46,9 @@ pub struct AppState {
     library_root: Mutex<Option<String>>,
     /// Notes créées vides par « Nouveau » pendant la session : fermées sans contenu, elles disparaissent.
     created_notes: Mutex<HashSet<String>>,
+    /// Document ouvert depuis la bibliothèque -> dossier de l'onglet qui l'a réclamé. Écrit
+    /// seulement par `claim_note`, revérifié à chaque lecture par `pinned_root`.
+    library_pins: Mutex<HashMap<String, String>>,
 }
 
 /// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
@@ -278,11 +281,29 @@ async fn sync_document(
 
 /// Dossier de bibliothèque pour un onglet, et son origine. Il vient toujours de Rust,
 /// jamais d'une chaîne du front, et le dossier du document n'est pas écrit dans les réglages.
+/// Un document ouvert depuis la liste garde le dossier depuis lequel il a été réclamé.
 fn library_root(state: &AppState, tab: &str) -> (String, RootOrigin) {
     let doc = with_doc(state, tab, |s| s.path.clone()).unwrap_or_default();
     let session = state.library_root.lock().unwrap().clone();
+    if session.is_none() {
+        if let Some(root) = pinned_root(state, &doc) {
+            return (root, RootOrigin::Document);
+        }
+    }
     let saved = app::settings::load_settings().notes_root;
     app::notes::effective_root(session.as_deref(), &doc, &saved)
+}
+
+/// Dossier retenu par `claim_note` pour ce document, s'il en fait toujours une note.
+fn pinned_root(state: &AppState, doc: &str) -> Option<String> {
+    if doc.is_empty() {
+        return None;
+    }
+    let key = canonical_key(doc).ok()?;
+    // Verrou relâché avant la vérification, qui lit le disque.
+    let root = state.library_pins.lock().unwrap().get(&key).cloned()?;
+    app::notes::note_in_root(&root, &key).ok()?;
+    Some(root)
 }
 
 /// Seul un dossier choisi pour la session vaut autorisation de toute sa liste. Celui du
@@ -301,13 +322,23 @@ fn no_notes_root() -> String {
 }
 
 /// Note ouverte depuis la bibliothèque : revérifiée contre le dossier de l'onglet, puis autorisée.
+/// Un dossier déduit d'un document reste celui de la note (`library_pins`) : l'arbre affiché ne
+/// se ré-enracine pas sur son sous-dossier. Celui de la session ou des réglages ne s'épingle pas.
 fn claim_note(state: &AppState, tab: &str, path: &str) -> Result<String, String> {
-    let (root, _) = library_root(state, tab);
+    let (root, origin) = library_root(state, tab);
     if root.is_empty() {
         return Err(no_notes_root());
     }
     let key = app::notes::note_in_root(&root, path)?;
-    grant(state, &key)
+    let key = grant(state, &key)?;
+    if origin == RootOrigin::Document {
+        let mut pins = state.library_pins.lock().unwrap();
+        if pins.len() >= 512 {
+            pins.clear();
+        }
+        pins.insert(key.clone(), root);
+    }
+    Ok(key)
 }
 
 /// 笔记库：列出选中目录里的 Markdown。
@@ -1235,6 +1266,7 @@ pub fn run() {
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(library_root),
             created_notes: Mutex::new(HashSet::new()),
+            library_pins: Mutex::new(HashMap::new()),
         })
         .manage(app::update::UpdateState::new(update_target.is_some()))
         .setup(move |app| {
@@ -1382,6 +1414,7 @@ mod tests {
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
+            library_pins: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1428,6 +1461,7 @@ mod tests {
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
+            library_pins: Mutex::new(HashMap::new()),
         };
         assert!(ensure_writable(&st).is_ok(), "默认不是只读");
         st.read_only.store(true, Ordering::Relaxed);
@@ -1458,6 +1492,7 @@ mod tests {
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
+            library_pins: Mutex::new(HashMap::new()),
         };
         std::fs::write(chemin("propre"), "avant\napres\n").unwrap();
         std::fs::write(chemin("modifie"), "avant\napres\n").unwrap();
@@ -1528,6 +1563,7 @@ mod tests {
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
+            library_pins: Mutex::new(HashMap::new()),
         };
 
         let (root, origin) = library_root(&st, "t");
@@ -1589,6 +1625,72 @@ mod tests {
         grant_listing(&st, origin, &app::notes::list(&root).unwrap());
         assert!(require_grant(&st, &s(&dir.join("lisez-moi.md"))).is_ok());
         assert!(create_library_note(&st, "t", None).is_ok());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Note ouverte depuis la liste d'un document : son onglet garde le dossier de cette liste,
+    /// sans rien autoriser de plus que l'onglet d'origine. La session prime toujours.
+    #[test]
+    fn library_racine_conservee_pour_une_note_ouverte_depuis_la_liste() {
+        let base = std::env::temp_dir().join(format!("md_editor_pins_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("projet");
+        std::fs::create_dir_all(dir.join("doc")).unwrap();
+        std::fs::create_dir_all(base.join("voisin")).unwrap();
+        let lisez_moi = dir.join("lisez-moi.md");
+        let guide = dir.join("doc").join("guide.md");
+        let autre = dir.join("doc").join("autre.md");
+        let prive = base.join("voisin").join("prive.md");
+        for path in [&lisez_moi, &guide, &autre, &prive] {
+            std::fs::write(path, "# Note\n").unwrap();
+        }
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let k = |p: &Path| canonical_key(&s(p)).unwrap();
+        let st = state_vide();
+        let ouvrir = |tab: &str, p: &Path| {
+            st.docs.lock().unwrap().insert(tab.to_string(), DocSession::open(&s(p)).unwrap());
+        };
+
+        ouvrir("t", &lisez_moi);
+        let cle = claim_note(&st, "t", &s(&guide)).unwrap();
+        ouvrir("u", Path::new(&cle));
+        assert_eq!(library_root(&st, "u"), (k(&dir), RootOrigin::Document));
+        // La liste du dossier conservé n'autorise toujours rien.
+        let (root, origin) = library_root(&st, "u");
+        grant_listing(&st, origin, &app::notes::list(&root).unwrap());
+        assert!(require_grant(&st, &s(&autre)).is_err());
+
+        // Document du même sous-dossier jamais réclamé : son propre dossier, sans le pin du voisin.
+        ouvrir("v", &autre);
+        assert_eq!(library_root(&st, "v"), (k(&dir.join("doc")), RootOrigin::Document));
+        assert!(claim_note(&st, "v", &s(&lisez_moi)).is_err());
+        // Pin vers un dossier qui ne contient pas le document : ignoré.
+        st.library_pins.lock().unwrap().insert(k(&autre), k(&base.join("voisin")));
+        assert_eq!(library_root(&st, "v"), (k(&dir.join("doc")), RootOrigin::Document));
+
+        // Depuis `u` : le lisez-moi reste accessible, rien au-dessus du dossier conservé.
+        assert!(claim_note(&st, "u", &s(&lisez_moi)).is_ok());
+        assert!(claim_note(&st, "u", &s(&prive)).is_err());
+        assert!(claim_note(&st, "u", &s(&dir.join("..").join("voisin").join("prive.md"))).is_err());
+
+        // Dossier de session : il prime sur le pin, et ce qu'il ouvre ne s'épingle pas.
+        *st.library_root.lock().unwrap() = Some(k(&base.join("voisin")));
+        assert_eq!(library_root(&st, "u"), (k(&base.join("voisin")), RootOrigin::Session));
+        assert!(claim_note(&st, "u", &s(&prive)).is_ok());
+        assert!(!st.library_pins.lock().unwrap().contains_key(&k(&prive)));
+        *st.library_root.lock().unwrap() = None;
+        assert_eq!(library_root(&st, "u"), (k(&dir), RootOrigin::Document));
+
+        // Table bornée : pleine, elle repart de zéro.
+        {
+            let mut pins = st.library_pins.lock().unwrap();
+            for i in 0..512 {
+                pins.insert(format!("/x/{i}.md"), "/x".into());
+            }
+        }
+        claim_note(&st, "t", &s(&guide)).unwrap();
+        assert_eq!(st.library_pins.lock().unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&base);
     }
