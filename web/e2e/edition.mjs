@@ -906,7 +906,8 @@ async function navigation() {
 
 /**
  * Presse-papiers et sélection, relu par un collage à la fin du document : Ctrl+C copie exactement
- * la sélection, entre blocs comme dans un seul bloc, et le bloc entier sans sélection.
+ * la sélection, entre blocs comme dans un seul bloc, et le bloc entier sans sélection ; Ctrl+X
+ * la copie puis la retire.
  */
 async function span() {
   const doc = join(work, 'doc', 'span.md')
@@ -950,6 +951,31 @@ async function span() {
     await clickAt('Delta')
     await press('ctrl+c')
     await pasted(text, parts[3], 'Ctrl+C sans sélection copie le bloc')
+
+    await clickAt('Bravo')
+    await press('ctrl+shift+End')
+    await press('ctrl+a')
+    await press('ctrl+c')
+    await clickAt('Echo')
+    await press('ctrl+v')
+    await saved(doc, text.replace('Echo', `${text}Echo`), 'Ctrl+A après une sélection entre blocs : Ctrl+C copie tout le document')
+    await restore('Ctrl+A puis Ctrl+C')
+
+    const head = parts.slice(0, 3).join('\n\n')
+    const rest = text.slice(head.length)
+    await clickAt('Charlie')
+    await press('End')
+    await press('ctrl+shift+Home')
+    await press('ctrl+x')
+    await saved(doc, rest, 'Ctrl+X sur une sélection entre blocs la retire')
+    await pasted(rest, head, 'Ctrl+X puis Ctrl+V : le texte coupé est à la fin, à l’identique')
+
+    await clickAt('Bravo')
+    await key(...Array(5).fill('shift+Right'))
+    await press('ctrl+x')
+    const without = text.replace('Bravo', '')
+    await saved(doc, without, 'Ctrl+X sur une sélection dans un bloc la retire')
+    await pasted(without, 'Bravo', 'Ctrl+X dans un bloc puis Ctrl+V : le texte coupé est à la fin')
   } finally {
     app.kill()
   }

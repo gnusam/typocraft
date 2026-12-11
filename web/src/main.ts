@@ -486,6 +486,12 @@ const proxy = new Proxy(overlay, {
 })
 proxy.ta.spellcheck = prefs.spellcheck
 srcMode.spellcheck = prefs.spellcheck
+// Couper sans la touche (menu) : le natif ne verrait pas la sélection entre blocs.
+proxy.ta.addEventListener('cut', (e) => {
+  if (!spanSel) return
+  e.preventDefault()
+  void cutSpan()
+})
 
 // --- 打开 ---------------------------------------------------------------
 
@@ -845,6 +851,8 @@ async function gotoTab(id: string): Promise<void> {
   const target = tabs.find((t) => t.id === id)
   if (!target) return
   if (id !== curId) {
+    // La sélection entre blocs porte les offsets de l'onglet quitté.
+    clearSpan()
     snapshot()
     curId = id
     restore(target)
@@ -2843,6 +2851,15 @@ async function copySpan(): Promise<boolean> {
   return true
 }
 
+/** Couper : le texte ne part que s'il est au presse-papiers et que la sélection n'a pas changé. */
+async function cutSpan() {
+  const tab = tid()
+  const cut = JSON.stringify(spanOrdered())
+  if (!(await copySpan())) return
+  if (proxy.ta.readOnly || tab !== tid() || JSON.stringify(spanOrdered()) !== cut) return
+  await replaceSpan('')
+}
+
 function handleArrow(e: KeyboardEvent): boolean {
   const key = e.key
   const shift = e.shiftKey
@@ -3050,7 +3067,9 @@ function onKey(e: KeyboardEvent): boolean {
     // des métadonnées d'avant le rechargement. La touche est avalée.
     const k = e.key.toLowerCase()
     const spanEdit =
-      spanSel && !mod && !e.altKey && (e.key.length === 1 || k === 'backspace' || k === 'delete' || k === 'enter')
+      spanSel &&
+      !e.altKey &&
+      (mod ? k === 'x' : e.key.length === 1 || k === 'backspace' || k === 'delete' || k === 'enter')
     if (spanEdit || (mod && (k === 'z' || k === 'y'))) return true
   }
   if (pendingNow()) {
@@ -3065,6 +3084,10 @@ function onKey(e: KeyboardEvent): boolean {
     // Pendant une composition, Entrée choisit le mot (ImeGuard l'a déjà bloquée).
     if (e.isComposing || e.keyCode === 229 || proxy.ime.isComposing) return false
     onEnter(e.shiftKey)
+    return true
+  }
+  if (mod && !e.altKey && e.key.toLowerCase() === 'x' && spanSel) {
+    void cutSpan()
     return true
   }
   if (
@@ -3352,6 +3375,7 @@ async function toggleSourceMode(on?: boolean) {
   srcModeOn = want
   syncSrcButtons()
   if (srcModeOn) {
+    clearSpan()
     const tab = tid()
     await editTail.get(tab)
     srcRaw = await invoke<string>('get_document_text', { tab })
@@ -4405,6 +4429,7 @@ async function saveSettings(s: Settings) {
 /** Ctrl+A：选中**全部源码**（不是 DOM）——直接输入就替换整个文档。 */
 async function selectAll() {
   const text = await invoke<string>('get_document_text', { tab: tid() })
+  clearSpan()
   wholeDoc = true
   activeBlock = -1
   activeRaw = text
