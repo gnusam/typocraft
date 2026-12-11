@@ -49,6 +49,9 @@ pub struct AppState {
     /// Document ouvert depuis la bibliothèque -> dossier de l'onglet qui l'a réclamé. Ajouté
     /// seulement par `claim_note`, retiré par `close_doc`, revérifié par `pinned_root`.
     library_pins: Mutex<HashMap<String, String>>,
+    /// Dossier de la bibliothèque sans document (cwd ou home du premier processus), clé
+    /// canonique ou vide. Écrit une seule fois dans `run()`.
+    launch_dir: String,
 }
 
 /// 只读模式下拒绝改动（编辑 / 撤销 / 重做）。
@@ -308,8 +311,7 @@ fn library_root(state: &AppState, tab: &str) -> (String, RootOrigin) {
             return (root, RootOrigin::Document);
         }
     }
-    let saved = app::settings::load_settings().notes_root;
-    app::notes::effective_root(session.as_deref(), &doc, &saved)
+    app::notes::effective_root(session.as_deref(), &doc, &state.launch_dir)
 }
 
 /// Dossier retenu par `claim_note` pour ce document, s'il en fait toujours une note.
@@ -325,7 +327,7 @@ fn pinned_root(state: &AppState, doc: &str) -> Option<String> {
 }
 
 /// Seul un dossier choisi pour la session vaut autorisation de toute sa liste. Celui du
-/// document ou des réglages n'autorise rien : chaque note passe par `claim_note`.
+/// document ou du lancement n'autorise rien : chaque note passe par `claim_note`.
 fn grant_listing(state: &AppState, origin: RootOrigin, notes: &[app::notes::NoteCard]) {
     if origin != RootOrigin::Session {
         return;
@@ -340,7 +342,7 @@ fn no_notes_root() -> String {
 }
 
 /// Note ouverte depuis la bibliothèque : revérifiée contre le dossier de l'onglet, puis autorisée.
-/// Un dossier déduit d'un document ou des réglages reste celui de la note (`library_pins`) :
+/// Un dossier déduit d'un document ou du lancement reste celui de la note (`library_pins`) :
 /// l'arbre affiché ne se ré-enracine pas sur son sous-dossier. Celui de la session prime de
 /// toute façon et ne s'épingle pas.
 fn claim_note(state: &AppState, tab: &str, path: &str) -> Result<String, String> {
@@ -374,11 +376,35 @@ async fn list_notes(
     }
     // Hors du thread principal : un gros dossier ne doit pas figer la fenêtre.
     let scan = root.clone();
-    let notes = tauri::async_runtime::spawn_blocking(move || app::notes::list(&scan))
+    let (notes, truncated) = tauri::async_runtime::spawn_blocking(move || app::notes::list_index(&scan))
         .await
         .map_err(|e| tr!(fr: "Échec de la lecture du dossier : {e}", en: "Failed to read the folder: {e}", es: "Error al leer la carpeta: {e}"))??;
     grant_listing(&state, origin, &notes);
-    Ok(app::notes::Library { root, origin, notes })
+    Ok(app::notes::Library { root, origin, notes, truncated })
+}
+
+/// Un dossier de la bibliothèque, lu au dépliage (`rel` relatif à la racine, `''` pour elle).
+/// N'autorise rien, quelle que soit l'origine : chaque note passe par `claim_note`.
+#[tauri::command]
+async fn list_dir(
+    tab: String,
+    rel: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<app::notes::DirListing, String> {
+    let (root, origin) = library_root(&state, &tab);
+    if root.is_empty() {
+        return Ok(Default::default());
+    }
+    let doc = with_doc(&state, &tab, |s| s.path.clone()).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut listing = app::notes::list_dir(&root, &rel)?;
+        listing.doc_rel = app::notes::rel_under(&root, &doc);
+        listing.root = root;
+        listing.origin = origin;
+        Ok::<_, String>(listing)
+    })
+    .await
+    .map_err(|e| tr!(fr: "Échec de la lecture du dossier : {e}", en: "Failed to read the folder: {e}", es: "Error al leer la carpeta: {e}"))?
 }
 
 /// Ouvrir une note de la bibliothèque : renvoie le chemin autorisé à passer à `open_document`.
@@ -409,7 +435,7 @@ fn set_note_meta(
 
 /// 在笔记目录里新建一篇空文档，并授权打开。
 ///
-/// Dans le dossier du document, rien ne s'écrit sans confirmation : sans `confirmed`
+/// Hors d'un dossier choisi pour la session, rien ne s'écrit sans confirmation : sans `confirmed`
 /// égal à ce dossier, l'erreur `confirm-create:<dossier>` le fait demander au front.
 #[tauri::command]
 fn create_note(
@@ -425,7 +451,7 @@ fn create_library_note(state: &AppState, tab: &str, confirmed: Option<&str>) -> 
     if root.is_empty() {
         return Err(no_notes_root());
     }
-    if origin == RootOrigin::Document && confirmed != Some(root.as_str()) {
+    if origin != RootOrigin::Session && confirmed != Some(root.as_str()) {
         return Err(format!("confirm-create:{root}"));
     }
     let path = app::notes::create(&root)?;
@@ -1218,6 +1244,7 @@ pub fn run() {
     let args = std::env::args().collect::<Vec<_>>();
     let pending = app::files::paths_in_args(&args, &cwd);
     let library_root = app::files::dir_in_args(&args, &cwd);
+    let launch_dir = app::files::launch_dir(&cwd);
     let mut granted = HashSet::new();
     for path in &pending {
         if let Ok(key) = canonical_key(path) {
@@ -1286,6 +1313,7 @@ pub fn run() {
             library_root: Mutex::new(library_root),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
+            launch_dir,
         })
         .manage(app::update::UpdateState::new(update_target.is_some()))
         .setup(move |app| {
@@ -1328,6 +1356,7 @@ pub fn run() {
             sync_root,
             pick_sync_root,
             list_notes,
+            list_dir,
             claim_library_note,
             set_note_meta,
             create_note,
@@ -1434,6 +1463,7 @@ mod tests {
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
+            launch_dir: String::new(),
         }
     }
 
@@ -1481,6 +1511,7 @@ mod tests {
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
+            launch_dir: String::new(),
         };
         assert!(ensure_writable(&st).is_ok(), "默认不是只读");
         st.read_only.store(true, Ordering::Relaxed);
@@ -1512,6 +1543,7 @@ mod tests {
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
+            launch_dir: String::new(),
         };
         std::fs::write(chemin("propre"), "avant\napres\n").unwrap();
         std::fs::write(chemin("modifie"), "avant\napres\n").unwrap();
@@ -1583,6 +1615,7 @@ mod tests {
             library_root: Mutex::new(None),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
+            launch_dir: String::new(),
         };
 
         let (root, origin) = library_root(&st, "t");
@@ -1720,6 +1753,48 @@ mod tests {
         }
         claim_note(&st, "t", &s(&guide)).unwrap();
         assert_eq!(st.library_pins.lock().unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Sans document, la bibliothèque est le dossier du lancement : sa liste n'autorise rien,
+    /// la création demande confirmation, et une note réclamée garde ce dossier.
+    #[test]
+    fn library_au_dossier_de_lancement_sans_document() {
+        let base = std::env::temp_dir().join(format!("md_editor_launch_lib_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("lancement");
+        std::fs::create_dir_all(dir.join("doc")).unwrap();
+        let guide = dir.join("doc").join("guide.md");
+        std::fs::write(&guide, "# Guide\n").unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let k = |p: &Path| canonical_key(&s(p)).unwrap();
+
+        // Pas de dossier de lancement : pas de bibliothèque.
+        let st = state_vide();
+        assert_eq!(library_root(&st, "t"), (String::new(), RootOrigin::Launch));
+        assert!(claim_note(&st, "t", &s(&guide)).is_err());
+        assert_eq!(create_library_note(&st, "t", None).unwrap_err(), no_notes_root());
+
+        let st = AppState { launch_dir: k(&dir), ..state_vide() };
+        // Onglet inconnu ou document jamais enregistré : même racine.
+        assert_eq!(library_root(&st, "t"), (k(&dir), RootOrigin::Launch));
+        st.docs.lock().unwrap().insert("t".into(), DocSession::empty());
+        let (root, origin) = library_root(&st, "t");
+        assert_eq!((root.clone(), origin), (k(&dir), RootOrigin::Launch));
+        grant_listing(&st, origin, &app::notes::list(&root).unwrap());
+        assert!(require_grant(&st, &s(&guide)).is_err());
+
+        let err = create_library_note(&st, "t", None).unwrap_err();
+        assert_eq!(err, format!("confirm-create:{root}"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "note créée sans confirmation");
+
+        // Réclamée : autorisée et épinglée, l'onglet qui l'ouvre garde le dossier du lancement.
+        let cle = claim_note(&st, "t", &s(&guide)).unwrap();
+        assert!(require_grant(&st, &cle).is_ok());
+        assert_eq!(st.library_pins.lock().unwrap().get(&cle), Some(&root));
+        st.docs.lock().unwrap().insert("u".into(), DocSession::open(&cle).unwrap());
+        assert_eq!(library_root(&st, "u"), (root.clone(), RootOrigin::Document));
 
         let _ = std::fs::remove_dir_all(&base);
     }

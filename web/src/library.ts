@@ -18,6 +18,19 @@ export type NoteCard = {
   starred: boolean
 }
 
+/** Un dossier de la bibliothèque lu au dépliage (`list_dir`), sans ses sous-dossiers. */
+export type DirListing = {
+  root: string
+  origin: 'session' | 'document' | 'launch'
+  /** Celui de la demande, `''` pour la racine. */
+  rel: string
+  /** Chemin relatif du document de l'onglet, `''` s'il n'est pas sous la racine. */
+  doc_rel: string
+  dirs: { name: string; rel: string }[]
+  notes: NoteCard[]
+  truncated: boolean
+}
+
 export type LibraryFilter =
   | { kind: 'all' }
   | { kind: 'untagged' }

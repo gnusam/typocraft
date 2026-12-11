@@ -368,6 +368,39 @@ pub fn dir_in_args(args: &[String], cwd: &Path) -> Option<String> {
         .and_then(|p| canonical_key(&p.to_string_lossy()).ok())
 }
 
+/// Dossier de la bibliothèque sans document : le cwd du lancement, sauf s'il n'a rien d'un
+/// dossier de travail (racine du système, dossier de l'exécutable, sous `%SystemRoot%`) ;
+/// alors le home ; à défaut vide.
+pub fn pick_launch_dir(cwd: &Path, exe_dir: Option<&Path>, home: Option<&Path>) -> String {
+    let key = |dir: &Path| {
+        if dir.is_dir() {
+            canonical_key(&dir.to_string_lossy()).ok()
+        } else {
+            None
+        }
+    };
+    let exe = exe_dir.and_then(key);
+    let cwd = key(cwd).filter(|c| {
+        let path = Path::new(c);
+        // Un raccourci Windows lance souvent dans `System32` ou le dossier d'installation.
+        #[cfg(windows)]
+        let system = std::env::var_os("SystemRoot")
+            .and_then(|s| key(Path::new(&s)))
+            .is_some_and(|s| path.starts_with(s));
+        #[cfg(not(windows))]
+        let system = false;
+        path.parent().is_some() && exe.as_ref() != Some(c) && !system
+    });
+    cwd.or_else(|| home.and_then(key)).unwrap_or_default()
+}
+
+/// `pick_launch_dir` avec l'exécutable courant et le home de l'utilisateur.
+pub fn launch_dir(cwd: &Path) -> String {
+    let exe = std::env::current_exe().ok();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
+    pick_launch_dir(cwd, exe.as_deref().and_then(Path::parent), home.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,5 +645,28 @@ mod tests {
         assert_eq!(found, vec![a, b.clone(), b]);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn launch_dossier_du_cwd_sinon_home() {
+        let base = std::env::temp_dir().join(format!("md_editor_launch_{}", std::process::id()));
+        let (projet, home, exe) = (base.join("projet"), base.join("home"), base.join("bin"));
+        for dir in [&projet, &home, &exe] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let k = |p: &Path| canonical_key(p.to_str().unwrap()).unwrap();
+        let pick = |cwd: &Path, home: Option<&Path>| pick_launch_dir(cwd, Some(&exe), home);
+        assert_eq!(pick(&projet, Some(&home)), k(&projet));
+        // Même dossier par un autre chemin : la comparaison se fait sur les chemins canoniques.
+        assert_eq!(pick(&exe.join("..").join("bin"), Some(&home)), k(&home));
+        assert_eq!(pick(&exe, Some(&home)), k(&home));
+        assert_eq!(pick(Path::new("/"), Some(&home)), k(&home));
+        assert_eq!(pick(&base.join("absent"), Some(&home)), k(&home));
+        // `current_dir` en échec donne un chemin vide.
+        assert_eq!(pick(Path::new(""), Some(&home)), k(&home));
+        assert_eq!(pick(Path::new("/"), None), "");
+        assert_eq!(pick(Path::new("/"), Some(&base.join("absent"))), "");
+        assert_eq!(pick_launch_dir(&exe, None, None), k(&exe));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
