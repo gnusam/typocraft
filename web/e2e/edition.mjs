@@ -174,8 +174,9 @@ const sameArea = (a, b, area) => changedPixels(a, b, area) <= 400
 
 async function main() {
   mkdirSync(join(work, 'doc'), { recursive: true })
-  // E2E_ONLY=sauts ou selections : ce seul cas, pour itérer sans rejouer toute la suite.
-  const only = { sauts: jumps, selections }[process.env.E2E_ONLY]
+  // E2E_ONLY=sauts, selections ou images : ce seul cas, pour itérer sans rejouer toute la suite.
+  // `images` n'est pas dans la suite complète.
+  const only = { sauts: jumps, selections, images }[process.env.E2E_ONLY]
   if (only) {
     await only()
     if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
@@ -763,6 +764,102 @@ async function jumps() {
     await scenario('début de ligne au milieu du document', 'ZZDEB', { end: false, insert: 'Cible début de ligne ' })
     await scenario('avant-dernier paragraphe à fond de page', 'ZZPEN', { end: true, bottom: true, insert: 'jusqu’à ZZPEN' })
     await scenario('dernier paragraphe à fond de page', 'ZZLAST', { end: true, bottom: true, insert: 'jusqu’à ZZLAST' })
+  } finally {
+    app.kill()
+  }
+  await closed(app)
+}
+
+/** Aplat d'une couleur de marqueur de la fixture `images`, relevé sur capture. */
+const flat = (color) => ['-fuzz', '3%', '-fill', 'black', '+opaque', color, '-fill', 'white', '-opaque', color]
+const MAGENTA = flat('#FF00FF')
+const GREEN = flat('#00FF00')
+
+/**
+ * Molette dans un document à grandes images : le haut doit rester atteignable. Les blocs sortis de
+ * la vue sont démontés ; remontés au retour, leurs images se rechargent et changent leur hauteur.
+ * Deux allers-retours : descente jusqu'au marqueur vert du bas, remontée jusqu'au marqueur magenta
+ * du haut, vue immobile à cinq positions de la remontée. Les images sont fabriquées ici.
+ */
+async function images() {
+  const doc = join(work, 'doc', 'images.md')
+  const assets = join(work, 'doc', 'images.assets')
+  mkdirSync(assets, { recursive: true })
+  run('convert', ['-size', '600x80', 'xc:#FF00FF', join(assets, 'haut.png')])
+  run('convert', ['-size', '600x80', 'xc:#00FF00', join(assets, 'bas.png')])
+  const sentence = 'Texte de remplissage sous le titre, sur une seule ligne de source qui se replie à l’écran. '
+  const parts = ['# Images', '![Haut](images.assets/haut.png)']
+  for (let n = 1; n <= 14; n++) {
+    // Gros libellés blancs et noirs : un décalage se voit même quand une image remplit la vue.
+    const label = `Image ${n}`
+    run('convert', ['-size', '1500x1050', 'gradient:#505050-#B0B0B0', '-font', 'DejaVu-Sans-Bold', '-pointsize', '220',
+      '-gravity', 'north', '-fill', 'white', '-annotate', '+0+40', label,
+      '-gravity', 'center', '-fill', 'black', '-annotate', '+0+0', label,
+      '-gravity', 'south', '-annotate', '+0+40', label, join(assets, `img-${n}.png`)])
+    parts.push(`## Section ${n}`, sentence.repeat(4).trim(), `![${label}](images.assets/img-${n}.png)`)
+  }
+  parts.push('Dernier paragraphe avant le marqueur du bas.', '![Bas](images.assets/bas.png)')
+  writeFileSync(doc, `${parts.join('\n\n')}\n`)
+  const app = spawn(bin, [doc], { stdio: ['ignore', 'inherit', 'inherit'] })
+  try {
+    const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
+    // Fenêtre créée mais pas encore affichée : le focus échoue (BadMatch), on réessaie.
+    for (let i = 0; ; i++) {
+      try {
+        xdo('windowfocus', '--sync', win)
+        break
+      } catch (e) {
+        if (i >= 30) throw e
+        await sleep(200)
+      }
+    }
+    await sleep(3000)
+    // Les détecteurs sont éprouvés avant que leur silence ne compte pour un échec.
+    const opened = shot()
+    const start = box(opened, MAGENTA)
+    if (!start || start.w < 300 || start.h < 40 || box(opened, GREEN)) {
+      throw new Error(`fixture images : marqueurs inattendus à l’ouverture ${JSON.stringify(start)} (${opened})`)
+    }
+    const page = { x: 420, y: TOP, w: 1170, h: 990 - TOP }
+    xdo('mousemove', '1000', '500')
+    /** Vingt crans de molette (4 : vers le haut, 5 : vers le bas), puis la capture. */
+    const wheel = async (button) => {
+      xdo('click', '--repeat', '20', '--delay', '25', button)
+      await sleep(500)
+      return shot()
+    }
+    for (const round of ['premier aller-retour', 'second aller-retour']) {
+      let file
+      let down = 0
+      do {
+        if (down === 60) throw new Error(`fixture images : marqueur vert jamais atteint (${file})`)
+        file = await wheel('5')
+        down++
+      } while (!box(file, GREEN))
+      const budget = 2 * down + 5
+      const watched = new Set([1, 2, 3, 4, 5].map((i) => Math.max(1, Math.round((down * i) / 6))))
+      const still = []
+      let up = 0
+      let top = null
+      while (!top && up < budget) {
+        file = await wheel('4')
+        up++
+        top = box(file, MAGENTA)
+        if (watched.has(up)) {
+          await sleep(1000)
+          still.push(changedPixels(file, shot(), page))
+        }
+      }
+      // Un paquet de plus, hors budget : distingue une vue bloquée d'un budget trop court.
+      const extra = await wheel('4')
+      console.log(`  ${round} : ${down} paquets à la descente, ${up} à la remontée (budget ${budget}), ` +
+        `magenta ${JSON.stringify(box(extra, MAGENTA))} (à l’ouverture y=${start.y}), ` +
+        `un paquet de plus change ${changedPixels(file, extra, page)} pixels (${extra})`)
+      check(!!top, `${round} : haut du document atteint à la molette`)
+      check(still.every((n) => n === 0), `${round} : vue immobile une fois la molette lâchée`,
+        `pixels changés ${still.join(' ')}`)
+      console.log(`  ${round} : immobilité relevée à ${still.length} positions, pixels changés ${still.join(' ')}`)
+    }
   } finally {
     app.kill()
   }
