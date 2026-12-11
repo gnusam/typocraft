@@ -1,6 +1,10 @@
 /** 笔记库：全部笔记 / 无标签 / 星标 / 标签。正文仍由编辑器打开。 */
 
 import { locale, t } from './i18n'
+import { ancestors, baseName, buildTree, dirName, readExpanded, writeExpanded, type DirNode } from './libtree'
+
+/** Dossiers dépliés, mémorisés par racine. */
+const EXPANDED_KEY = 'typocraft.lib.expanded'
 
 export type NoteCard = {
   path: string
@@ -57,6 +61,26 @@ export function createLibrary(h: Handlers) {
   let root = ''
   let active = ''
   let filter: LibraryFilter = { kind: 'all' }
+  let expanded = new Set<string>()
+  /** Document dont les dossiers ont déjà été dépliés : un dossier replié à la main le reste. */
+  let revealed = ''
+
+  const persist = () => {
+    try {
+      localStorage.setItem(EXPANDED_KEY, writeExpanded(localStorage.getItem(EXPANDED_KEY), root, [...expanded]))
+    } catch {
+      // Stockage refusé ou plein : l'arbre reste déplié pour la session.
+    }
+  }
+
+  const reveal = () => {
+    if (!root || active === revealed) return
+    const note = notes.find((n) => n.path === active)
+    if (!note) return
+    for (const rel of ancestors(note.rel)) expanded.add(rel)
+    revealed = active
+    persist()
+  }
 
   const filtered = (): NoteCard[] => {
     const current = filter
@@ -145,8 +169,18 @@ export function createLibrary(h: Handlers) {
               ? t.libRecent
               : `#${current.tag}`
 
+    // La liste est reconstruite : le défilement est rendu tel quel.
+    const scroll = cards.scrollTop
     cards.replaceChildren()
-    if (current.kind === 'recent') {
+    try {
+      paintCards()
+    } finally {
+      cards.scrollTop = scroll
+    }
+  }
+
+  const paintCards = () => {
+    if (filter.kind === 'recent') {
       paintRecent()
       return
     }
@@ -162,30 +196,62 @@ export function createLibrary(h: Handlers) {
       p.textContent = notes.length === 0 ? t.libNoFile : t.libNoNote
       cards.appendChild(p)
     }
-    for (const note of list) {
+    if (filter.kind === 'all') paintTree(buildTree(list), 0)
+    else for (const note of list) cards.appendChild(cardRow(note, 0, true))
+    paintTags()
+  }
+
+  /** Une carte ; `flat` : hors de l'arbre, le dossier relatif passe en méta. */
+  const cardRow = (note: NoteCard, depth: number, flat: boolean): HTMLButtonElement => {
+    const row = document.createElement('button')
+    row.type = 'button'
+    row.className = 'lib-card' + (note.path === active ? ' on' : '')
+    row.title = note.title
+    row.style.paddingLeft = indent(depth)
+    const when = note.modified_ms ? fmt(note.modified_ms) : ''
+    row.innerHTML = `<span class="lib-card-title"></span><span class="lib-card-preview"></span><span class="lib-card-meta"></span>`
+    row.querySelector('.lib-card-title')!.textContent = baseName(note.rel)
+    row.querySelector('.lib-card-preview')!.textContent = note.preview || t.libNoPreview
+    row.querySelector('.lib-card-meta')!.textContent = [
+      flat ? dirName(note.rel) : '',
+      note.tags.map((tag) => `#${tag}`).join(' '),
+      when,
+    ]
+      .filter(Boolean)
+      .join('  ·  ')
+    const star = document.createElement('span')
+    star.className = 'lib-star' + (note.starred ? ' on' : '')
+    star.textContent = note.starred ? '★' : '☆'
+    star.title = note.starred ? t.libUnstar : t.libStar
+    star.onclick = (e) => {
+      e.stopPropagation()
+      h.onToggleStar(note)
+    }
+    row.appendChild(star)
+    row.onclick = () => h.onOpen(note.path)
+    return row
+  }
+
+  /** Dossiers d'abord, puis les notes du niveau ; un dossier replié ne rend pas son contenu. */
+  const paintTree = (node: DirNode<NoteCard>, depth: number) => {
+    for (const dir of node.dirs) {
+      const open = expanded.has(dir.rel)
       const row = document.createElement('button')
       row.type = 'button'
-      row.className = 'lib-card' + (note.path === active ? ' on' : '')
-      const when = note.modified_ms ? fmt(note.modified_ms) : ''
-      row.innerHTML = `<span class="lib-card-title"></span><span class="lib-card-preview"></span><span class="lib-card-meta"></span>`
-      row.querySelector('.lib-card-title')!.textContent = note.title
-      row.querySelector('.lib-card-preview')!.textContent = note.preview || t.libNoPreview
-      row.querySelector('.lib-card-meta')!.textContent = [note.tags.map((tag) => `#${tag}`).join(' '), when]
-        .filter(Boolean)
-        .join('  ·  ')
-      const star = document.createElement('span')
-      star.className = 'lib-star' + (note.starred ? ' on' : '')
-      star.textContent = note.starred ? '★' : '☆'
-      star.title = note.starred ? t.libUnstar : t.libStar
-      star.onclick = (e) => {
-        e.stopPropagation()
-        h.onToggleStar(note)
+      row.className = 'lib-dir'
+      row.setAttribute('aria-expanded', String(open))
+      row.style.paddingLeft = indent(depth)
+      row.innerHTML = `<span class="lib-dir-arrow"></span><span class="lib-dir-name"></span><em>${dir.count}</em>`
+      row.querySelector('.lib-dir-name')!.textContent = dir.name
+      row.onclick = () => {
+        if (!expanded.delete(dir.rel)) expanded.add(dir.rel)
+        persist()
+        paint()
       }
-      row.appendChild(star)
-      row.onclick = () => h.onOpen(note.path)
       cards.appendChild(row)
+      if (open) paintTree(dir, depth + 1)
     }
-    paintTags()
+    for (const note of node.notes) cards.appendChild(cardRow(note, depth, false))
   }
 
   /** Liste des récents : nom du fichier, puis son dossier en discret. Pas de tags ni de favori. */
@@ -248,6 +314,7 @@ export function createLibrary(h: Handlers) {
   const setFilter = (next: LibraryFilter) => {
     filter = next
     paint()
+    cards.scrollTop = 0
   }
 
   return {
@@ -256,7 +323,11 @@ export function createLibrary(h: Handlers) {
       el.hidden = !on
     },
     setRoot(path: string) {
-      root = path
+      if (path !== root) {
+        root = path
+        expanded = new Set(readExpanded(localStorage.getItem(EXPANDED_KEY), root))
+        revealed = ''
+      }
       paint()
     },
     setRecent(next: string[]) {
@@ -265,16 +336,26 @@ export function createLibrary(h: Handlers) {
     },
     setNotes(next: NoteCard[]) {
       notes = next
+      reveal()
       paint()
     },
     setActive(path: string) {
       active = path
+      reveal()
       paint()
     },
     getNotes(): NoteCard[] {
       return notes
     },
+    titleOf(path: string): string {
+      return notes.find((n) => n.path === path)?.title ?? ''
+    },
   }
+}
+
+/** Retrait d'une ligne de l'arbre selon sa profondeur. */
+function indent(depth: number): string {
+  return `${8 + depth * 14}px`
 }
 
 function fmt(ms: number): string {

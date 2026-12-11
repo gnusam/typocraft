@@ -891,7 +891,7 @@ async function gotoTab(id: string): Promise<void> {
   updateDocStats()
   library.setActive(docPath)
   // Un dossier choisi pour la session ne dépend pas de l'onglet : rien à reparcourir.
-  if (libraryOrigin !== 'session' && dirOf(docPath) !== libraryDocDir) void refreshLibrary()
+  if (libraryOrigin !== 'session' && libraryKey(docPath) !== libraryDocKey) void refreshLibrary()
   updateCrumb()
   void refreshOutline()
   if (srcModeOn) {
@@ -1145,8 +1145,7 @@ function fmtTime(ts: number): string {
 
 function updateCrumb(): void {
   if (!ui.crumb) return
-  const card = document.querySelector('#library .lib-card.on .lib-card-title')
-  const titled = card?.textContent?.trim()
+  const titled = library.titleOf(docPath).trim()
   const file = docPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || ''
   const stem = file.replace(/\.(md|markdown|mdown)$/i, '')
   ui.crumb.textContent = ''
@@ -3808,15 +3807,19 @@ const outlineSide = makeSidePanel(outlinePanel.el, { key: 'outline', label: i18n
 let libraryRoot = ''
 /** Origine de ce dossier : `session` (choisi pour la session), `document` ou `settings`. */
 let libraryOrigin = ''
-/** Dossier du document au dernier parcours : un onglet du même dossier n'en relance pas un. */
-let libraryDocDir: string | null = null
+/** Clé du document au dernier parcours : un onglet de même clé n'en relance pas un. */
+let libraryDocKey: string | null = null
 /** Onglet dont le dossier a donné la liste affichée : une note cliquée se vérifie contre lui. */
 let libraryTab = ''
 const dirOf = (path: string) => path.replace(/[^\\/]*$/, '')
+/** Racine que Rust a épinglée à un document ouvert depuis la liste (`library_pins`). */
+const libraryPins = new Map<string, string>()
+/** Dossier du document et racine épinglée : deux documents voisins peuvent différer de racine. */
+const libraryKey = (path: string) => `${dirOf(path)}\0${libraryPins.get(path) ?? ''}`
 
 /** Un seul parcours à la fois (le dossier peut être `~`), relancé au plus une fois à la fin. */
 const refreshLibrary = coalesce(async (stale) => {
-  libraryDocDir = dirOf(docPath)
+  libraryDocKey = libraryKey(docPath)
   library.setActive(docPath)
   const tab = tid()
   let next: { root: string; origin: string; notes: NoteCard[] } = { root: '', origin: '', notes: [] }
@@ -3841,8 +3844,13 @@ const refreshLibrary = coalesce(async (stale) => {
  * d'onglet, la liste montre encore l'ancien dossier, que le nouvel onglet refuserait.
  */
 async function openLibraryNote(path: string) {
+  // La liste peut être reparcourue pendant l'appel : racine et origine du clic.
+  const root = libraryRoot
+  const origin = libraryOrigin
   try {
     const key = await invoke<string>('claim_library_note', { tab: libraryTab || tid(), path })
+    // Avant l'ouverture, qui compare déjà la clé du document.
+    if (origin === 'document') libraryPins.set(key, root)
     await openDoc(key, true)
   } catch (e) {
     renderStats(i18n.appOpenFailed(String(e)))

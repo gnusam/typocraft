@@ -806,6 +806,55 @@ html[data-mode='minimal'] #statusbar {
   color: #c9862a;
 }
 
+.lib-dir {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 8px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lib-dir:hover {
+  background: var(--paper);
+}
+
+/* Chevron : deux bords d'un carré, tourné vers la droite puis vers le bas. */
+.lib-dir-arrow {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--fg-faint);
+  border-bottom: 1.5px solid var(--fg-faint);
+  transform: rotate(-45deg);
+}
+
+.lib-dir[aria-expanded='true'] .lib-dir-arrow {
+  transform: rotate(45deg);
+}
+
+.lib-dir-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-dir em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
 html[data-mode='minimal'] #library {
   display: none !important;
 }
