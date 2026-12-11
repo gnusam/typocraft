@@ -174,8 +174,8 @@ const sameArea = (a, b, area) => changedPixels(a, b, area) <= 400
 
 async function main() {
   mkdirSync(join(work, 'doc'), { recursive: true })
-  // E2E_ONLY=sauts, selections, images, longdoc, navigation ou span : ce seul cas, pour itérer sans rejouer toute la suite.
-  const only = { sauts: jumps, selections, images, longdoc, navigation, span }[process.env.E2E_ONLY]
+  // E2E_ONLY=sauts, selections, images, longdoc, navigation, span ou horsecran : ce seul cas, pour itérer sans rejouer toute la suite.
+  const only = { sauts: jumps, selections, images, longdoc, navigation, span, horsecran: offscreen }[process.env.E2E_ONLY]
   if (only) {
     await only()
     if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
@@ -403,6 +403,7 @@ async function main() {
   await longdoc()
   await navigation()
   await span()
+  await offscreen()
   if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
 }
 
@@ -1068,6 +1069,70 @@ async function span() {
       await clickAt('Echo')
       await press('ctrl+shift+End')
     }, text.slice(text.indexOf('Echo'), -1), 'Ctrl+V de plusieurs lignes sur une sélection entre blocs')
+  } finally {
+    app.kill()
+  }
+  await closed(app)
+}
+
+/**
+ * Curseur laissé hors de la vue par la molette : la frappe ou la flèche ramène la vue dessus,
+ * sans rien perdre ni doubler.
+ */
+async function offscreen() {
+  const doc = join(work, 'doc', 'horsecran.md')
+  const parts = Array.from({ length: 200 }, (_, i) => `Jalon${String(i).padStart(3, '0')} : une seule ligne affichée, assez longue pour viser dedans.`)
+  const text = `${parts.join('\n\n')}\n`
+  writeFileSync(doc, text)
+  const app = spawn(bin, [doc], { stdio: ['ignore', 'inherit', 'inherit'] })
+  try {
+    const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
+    xdo('windowfocus', '--sync', win)
+    await sleep(3000)
+    const restore = async (label) => {
+      for (let i = 0; i < 5 && readFileSync(doc, 'utf8') !== text; i++) {
+        await key('ctrl+z', 'ctrl+s')
+        await sleep(500)
+      }
+      await saved(doc, text, `annulé (${label})`)
+    }
+    /** Clic sur le jeton, puis la molette emmène la vue loin du curseur. */
+    const away = async (button, label) => {
+      await clickAt('Jalon100')
+      xdo('click', '--repeat', '100', '--delay', '10', button)
+      await sleep(1500)
+      check(!caretBox(shot()), `${label} : curseur hors de la vue au départ`)
+    }
+    const back = async (label) => {
+      await sleep(700)
+      check(!!caretBox(shot()), `${label} : la vue revient sur le curseur`)
+    }
+    const at = text.indexOf('Jalon100')
+    for (const [button, label] of [['5', 'frappe après la molette vers le bas'], ['4', 'frappe après la molette vers le haut']]) {
+      await away(button, label)
+      await type('ZZ')
+      await back(label)
+      await saved(doc, text.replace('Jalon100', 'ZZJalon100'), `${label} : écrite au curseur`)
+      await restore(label)
+    }
+
+    await away('5', 'flèche Droite')
+    await key('Right')
+    await back('flèche Droite')
+    await type('Z')
+    await saved(doc, text.replace('Jalon100', 'JZalon100'), 'flèche Droite hors de la vue : un caractère plus loin')
+    await restore('flèche Droite')
+
+    // La colonne d'arrivée n'est pas vérifiée : seulement plus bas, et rien de perdu.
+    await away('5', 'flèche Bas')
+    await key('Down')
+    await back('flèche Bas')
+    await type('Z')
+    await key('ctrl+s')
+    await sleep(1000)
+    const got = readFileSync(doc, 'utf8')
+    check(got.replace('Z', '') === text && got.indexOf('Z') > at, 'flèche Bas hors de la vue : le curseur descend', `position ${got.indexOf('Z')}, départ ${at}`)
+    await restore('flèche Bas')
   } finally {
     app.kill()
   }

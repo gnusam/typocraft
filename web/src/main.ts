@@ -3152,6 +3152,18 @@ function onKey(e: KeyboardEvent): boolean {
     }
     if (!keepsPending(e)) cancelPending()
   }
+  // Curseur hors de la vue : elle revient dessus pour la touche qui le déplace ou qui édite.
+  // La touche suit son cours, une navigation passe après dans la même file.
+  if (
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !proxy.ime.isComposing &&
+    (/^(Arrow(Left|Right|Up|Down)|Home|End|Backspace|Delete|Enter)$/.test(e.key) || (!mod && e.key.length === 1)) &&
+    !caretVisible()
+  ) {
+    queueNav(revealCaret)
+  }
   if (e.key === 'Enter' && !mod && !e.altKey && !spanSel && !srcModeOn && !wholeDoc && activeBlock >= 0) {
     // Pendant une composition, Entrée choisit le mot (ImeGuard l'a déjà bloquée).
     if (e.isComposing || e.keyCode === 229 || proxy.ime.isComposing) return false
