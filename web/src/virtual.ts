@@ -778,6 +778,17 @@ export class Virtualizer {
   }
 
   /**
+   * Bande de la vue où le texte se voit, en coordonnées de fenêtre : du haut de la zone visible
+   * (même origine que `scrollToBlock`) au bas du conteneur de défilement.
+   */
+  visibleBand(): { top: number; bottom: number } {
+    return {
+      top: this.content.getBoundingClientRect().top + this.scroller.scrollTop,
+      bottom: this.scroller.getBoundingClientRect().bottom,
+    }
+  }
+
+  /**
    * 滚到 y 并保证该处的块已经挂载。
    *
    * 直接调 update()，不等 scroll 事件那一帧：scroll 事件在下一帧才派发，

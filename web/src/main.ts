@@ -2627,6 +2627,32 @@ function queueNav(job: () => Promise<void>) {
   navTail = navTail.then(job, job)
 }
 
+/** Le curseur est entièrement à l'écran. */
+function caretVisible(): boolean {
+  const blk = v.nodeAt(activeBlock)
+  const rect = blk ? caretBox(blk) : null
+  if (!rect || !rect.height) return false
+  const band = v.visibleBand()
+  return rect.top >= band.top && rect.bottom <= band.bottom
+}
+
+/** Ramène la vue sur le curseur, du plus court chemin ; son bloc est monté au besoin. */
+async function revealCaret() {
+  if (activeBlock < 0 || wholeDoc || srcModeOn) return
+  if (!v.nodeAt(activeBlock)) await v.scrollToBlock(activeBlock)
+  const blk = v.nodeAt(activeBlock)
+  const rect = blk ? caretBox(blk) : null
+  if (rect && rect.height) {
+    const band = v.visibleBand()
+    const m = Math.min(48, (band.bottom - band.top) / 4)
+    let dy = 0
+    if (rect.top < band.top + m) dy = rect.top - band.top - m
+    else if (rect.bottom > band.bottom - m) dy = rect.bottom - band.bottom + m
+    if (dy) await v.scrollTo(scroller.scrollTop + dy)
+  }
+  drawCaret()
+}
+
 async function drawSpan() {
   clearSpanPaint()
   const ord = spanOrdered() ?? proxyRange()
@@ -2819,8 +2845,14 @@ function handleArrow(e: KeyboardEvent): boolean {
  * la main.
  */
 function handleLineEdge(e: KeyboardEvent): boolean {
+  if (v.metaAt(activeBlock)?.kind === KIND.CODE) return false
   const blk = v.nodeAt(activeBlock)
-  if (!blk || v.metaAt(activeBlock)?.kind === KIND.CODE) return false
+  // Bloc démonté (vue défilée loin du curseur) : le natif prendrait toute la ligne de source.
+  // La vue revient sur le curseur.
+  if (!blk) {
+    queueNav(revealCaret)
+    return true
+  }
   const rect = caretBox(blk)
   const pos = sourceToDom(blk, activeRaw, caretRaw)
   if (!rect || !rect.height || !pos) return false
