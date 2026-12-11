@@ -494,24 +494,6 @@ fn remove_if_empty(key: &str) -> Result<bool, String> {
     }
 }
 
-/// 选择笔记库目录，写入设置。
-#[tauri::command]
-async fn pick_notes_root(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<Option<String>, String> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
-        return Ok(None);
-    };
-    let path = folder.into_path().map_err(|e| e.to_string())?;
-    let key = canonical_key(&path.to_string_lossy())?;
-    let mut settings = app::settings::load_settings();
-    settings.notes_root = key.clone();
-    app::settings::save_settings(&settings)?;
-    *state.library_root.lock().unwrap() = Some(key.clone());
-    Ok(Some(key))
-}
-
 /// 选择 S3 同步的本地根目录。
 #[tauri::command]
 async fn pick_sync_root(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -1361,7 +1343,6 @@ pub fn run() {
             set_note_meta,
             create_note,
             discard_new_note,
-            pick_notes_root,
             trash_file,
             trash_list,
             trash_restore,

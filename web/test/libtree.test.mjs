@@ -3,22 +3,51 @@
 // Lancement : npm test (Node >= 22.6), sans dépendance.
 
 import assert from 'node:assert/strict'
-import { ancestors, baseName, buildTree, dirName, readExpanded, writeExpanded } from '../src/libtree.ts'
+import { ancestors, baseName, dirName, mergeByPath, missing, readExpanded, rows, writeExpanded } from '../src/libtree.ts'
 
 assert.deepEqual(ancestors('a/b/c.md'), ['a', 'a/b'])
 assert.deepEqual(ancestors('c.md'), [])
 assert.deepEqual([baseName('a/b/c.md'), baseName('c.md')], ['c.md', 'c.md'])
 assert.deepEqual([dirName('a/b/c.md'), dirName('c.md')], ['a/b', ''])
 
-const tree = buildTree(['b.md', 'doc/z.md', 'Doc2/a.md', 'doc/sub/c.md', 'a.md'].map((rel) => ({ rel })))
-const rels = (notes) => notes.map((n) => n.rel)
-assert.deepEqual(rels(tree.notes), ['b.md', 'a.md'])
-assert.deepEqual(tree.dirs.map((d) => d.name), ['doc', 'Doc2'])
-assert.equal(tree.count, 5)
-const [doc] = tree.dirs
-assert.equal(doc.count, 2)
-assert.deepEqual(rels(doc.notes), ['doc/z.md'])
-assert.deepEqual(doc.dirs.map((d) => [d.name, d.rel]), [['sub', 'doc/sub']])
+const listing = (dirs, notes) => ({ dirs: dirs.map((rel) => ({ name: baseName(rel), rel })), notes })
+const cache = new Map([
+  ['', listing(['Doc2', 'doc'], ['b', 'a'])],
+  ['doc', listing(['doc/sub'], ['z'])],
+])
+const open = new Set(['doc', 'Doc2'])
+const shape = (list) => list.map((r) => [r.kind === 'note' ? r.note : (r.name ?? r.kind), r.depth])
+assert.deepEqual(shape(rows(cache, open)), [
+  ['doc', 0],
+  ['sub', 1],
+  ['z', 1],
+  ['Doc2', 0],
+  ['loading', 1],
+  ['b', 0],
+  ['a', 0],
+])
+assert.deepEqual(rows(cache, open).filter((r) => r.kind === 'dir').map((r) => r.open), [true, false, true])
+assert.deepEqual(shape(rows(new Map([...cache, ['Doc2', listing([], [])]]), new Set(['Doc2']))), [
+  ['doc', 0],
+  ['Doc2', 0],
+  ['empty', 1],
+  ['b', 0],
+  ['a', 0],
+])
+assert.deepEqual(shape(rows(new Map(), open)), [['loading', 0]])
+
+// Seuls les dossiers ouverts atteints par le cache sont à lire, jamais la racine.
+assert.deepEqual(missing(cache, open, new Set(['doc'])), ['Doc2'])
+assert.deepEqual(missing(cache, open, new Set()).sort(), ['Doc2', 'doc'])
+assert.deepEqual(missing(cache, new Set(['doc/sub', 'Doc2', 'Doc2/x']), new Set()), ['Doc2'])
+assert.deepEqual(missing(new Map(), open, new Set()), [])
+
+const note = (path, from) => ({ path, from })
+assert.deepEqual(mergeByPath([note('/b', 1), note('/a', 1)], [note('/a', 2), note('/c', 2)], [note('/c', 3)]), [
+  note('/b', 1),
+  note('/a', 1),
+  note('/c', 2),
+])
 
 // Aller-retour, et JSON corrompu toléré.
 const raw = writeExpanded(null, '/notes', ['doc', 'doc/sub'])

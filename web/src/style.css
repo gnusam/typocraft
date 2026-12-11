@@ -648,12 +648,6 @@ html[data-mode='minimal'] #statusbar {
   box-shadow: inset 2px 0 0 var(--fg);
 }
 
-.lib-nav-btn.faint {
-  margin-top: auto;
-  color: var(--fg-faint);
-  font-size: 12px;
-}
-
 .lib-cap {
   margin: 12px 8px 4px;
   font-size: 11px;
@@ -666,17 +660,6 @@ html[data-mode='minimal'] #statusbar {
   color: var(--fg-dim);
   font-size: 13px;
   line-height: 1.5;
-}
-
-.lib-pick {
-  margin-top: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  color: var(--fg);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font: inherit;
-  cursor: pointer;
 }
 
 #lib-list {
@@ -876,10 +859,10 @@ html[data-mode='minimal'] #statusbar {
   text-overflow: ellipsis;
 }
 
-.lib-dir em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--fg-faint);
+/* Dossier en cours de lecture : la place d'une ligne, sans texte. */
+.lib-dir-loading {
+  height: 32px;
+  border-top: 1px solid var(--border-soft);
 }
 
 html[data-mode='minimal'] #library {

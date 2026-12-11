@@ -1,14 +1,15 @@
-/** Arbre de la bibliothèque, construit sur les chemins relatifs des notes, et dossiers dépliés. */
+/** Arbre de la bibliothèque, chargé dossier par dossier, et dossiers dépliés. */
 
-export type DirNode<T> = {
-  name: string
-  /** Chemin relatif du dossier, séparé par `/` ; vide à la racine. */
-  rel: string
-  dirs: DirNode<T>[]
-  notes: T[]
-  /** Notes du dossier et de ses descendants. */
-  count: number
-}
+export type DirEntry = { name: string; rel: string }
+
+/** Contenu direct d'un dossier lu. */
+export type Listing<T> = { dirs: readonly DirEntry[]; notes: readonly T[] }
+
+export type Row<T> =
+  | { kind: 'dir'; name: string; rel: string; depth: number; open: boolean }
+  | { kind: 'note'; note: T; depth: number }
+  | { kind: 'empty'; depth: number }
+  | { kind: 'loading'; depth: number }
 
 export function baseName(rel: string): string {
   return rel.slice(rel.lastIndexOf('/') + 1)
@@ -24,30 +25,53 @@ export function ancestors(rel: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-/** Les notes gardent l'ordre reçu (par date) ; les dossiers sont triés par nom. */
-export function buildTree<T extends { rel: string }>(notes: readonly T[]): DirNode<T> {
-  const node = (rel: string): DirNode<T> => ({ name: baseName(rel), rel, dirs: [], notes: [], count: 0 })
-  const root = node('')
-  const byRel = new Map([['', root]])
-  for (const note of notes) {
-    let dir = root
-    dir.count++
-    for (const rel of ancestors(note.rel)) {
-      let next = byRel.get(rel)
-      if (!next) {
-        next = node(rel)
-        byRel.set(rel, next)
-        dir.dirs.push(next)
-      }
-      dir = next
-      dir.count++
+/** Dossiers d'abord, triés par nom, puis les notes dans l'ordre reçu (par date). */
+export function rows<T>(cache: ReadonlyMap<string, Listing<T>>, expanded: ReadonlySet<string>): Row<T>[] {
+  const out: Row<T>[] = []
+  const walk = (rel: string, depth: number) => {
+    const listing = cache.get(rel)
+    if (!listing) {
+      out.push({ kind: 'loading', depth })
+      return
     }
-    dir.notes.push(note)
+    const dirs = [...listing.dirs].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+    for (const dir of dirs) {
+      const open = expanded.has(dir.rel)
+      out.push({ kind: 'dir', name: dir.name, rel: dir.rel, depth, open })
+      if (open) walk(dir.rel, depth + 1)
+    }
+    for (const note of listing.notes) out.push({ kind: 'note', note, depth })
+    if (dirs.length === 0 && listing.notes.length === 0) out.push({ kind: 'empty', depth })
   }
-  for (const dir of byRel.values()) {
-    dir.dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+  walk('', 0)
+  return out
+}
+
+/** Dossiers ouverts et visibles qui restent à lire. */
+export function missing<T>(
+  cache: ReadonlyMap<string, Listing<T>>,
+  expanded: ReadonlySet<string>,
+  fresh: ReadonlySet<string>,
+): string[] {
+  const out: string[] = []
+  const walk = (rel: string) => {
+    for (const dir of cache.get(rel)?.dirs ?? []) {
+      if (!expanded.has(dir.rel)) continue
+      if (!fresh.has(dir.rel)) out.push(dir.rel)
+      walk(dir.rel)
+    }
   }
-  return root
+  walk('')
+  return out
+}
+
+/** Concaténation sans doublon de chemin : le premier gagne. */
+export function mergeByPath<T extends { path: string }>(...lists: readonly (readonly T[])[]): T[] {
+  const byPath = new Map<string, T>()
+  for (const list of lists) {
+    for (const item of list) if (!byPath.has(item.path)) byPath.set(item.path, item)
+  }
+  return [...byPath.values()]
 }
 
 /** Valeur stockée : `{ "<racine>": ["doc", "doc/sub"] }`. Illisible, elle est oubliée. */

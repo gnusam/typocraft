@@ -2,7 +2,7 @@
 
 import { fuzzyRank } from './fuzzy'
 import { locale, t } from './i18n'
-import { ancestors, baseName, buildTree, dirName, readExpanded, writeExpanded, type DirNode } from './libtree'
+import { ancestors, baseName, dirName, missing, readExpanded, rows, writeExpanded } from './libtree'
 
 /** Dossiers dépliés, mémorisés par racine. */
 const EXPANDED_KEY = 'typocraft.lib.expanded'
@@ -43,7 +43,8 @@ type Handlers = {
   /** Ouverture d'un récent par son rang dans `settings.recent` (passe par `claim_recent`). */
   onOpenRecent: (index: number) => void
   onToggleStar: (note: NoteCard) => void
-  onPickRoot: () => void
+  /** Lecture d'un dossier déplié ; `null` s'il ne se lit pas. */
+  onListDir: (rel: string) => Promise<DirListing | null>
   onCreate: () => void
   onTrash: () => void
   onTags: (note: NoteCard, tags: string[]) => void
@@ -82,6 +83,14 @@ export function createLibrary(h: Handlers) {
   let active = ''
   let filter: LibraryFilter = { kind: 'all' }
   let expanded = new Set<string>()
+  /** Dossiers lus, par chemin relatif ; affichés tels quels pendant qu'ils sont relus. */
+  const cache = new Map<string, DirListing>()
+  /** Dossiers lus depuis le dernier rafraîchissement. */
+  const fresh = new Set<string>()
+  /** Dossiers en cours de lecture. */
+  const pending = new Set<string>()
+  /** Chemin relatif du document de l'onglet, donné avec la liste de la racine. */
+  let docRel = ''
   /** Document dont les dossiers ont déjà été dépliés : un dossier replié à la main le reste. */
   let revealed = ''
   /** Saisie du filtre ; non vide, la catégorie courante est classée par score. */
@@ -98,12 +107,43 @@ export function createLibrary(h: Handlers) {
   }
 
   const reveal = () => {
-    if (!root || active === revealed) return
-    const note = notes.find((n) => n.path === active)
-    if (!note) return
-    for (const rel of ancestors(note.rel)) expanded.add(rel)
+    if (!docRel || active === revealed) return
+    for (const rel of ancestors(docRel)) expanded.add(rel)
     revealed = active
     persist()
+  }
+
+  const load = () => {
+    for (const rel of missing(cache, expanded, fresh)) {
+      if (pending.has(rel)) continue
+      pending.add(rel)
+      const asked = root
+      void h.onListDir(rel).then((listing) => {
+        // Racine changée entre-temps : `pending` a déjà été vidé.
+        if (asked !== root) return
+        pending.delete(rel)
+        if (listing) {
+          setDir(listing)
+          return
+        }
+        expanded.delete(rel)
+        cache.delete(rel)
+        persist()
+        paint()
+      })
+    }
+  }
+
+  const setDir = (listing: DirListing) => {
+    if (listing.root !== root) return
+    cache.set(listing.rel, listing)
+    fresh.add(listing.rel)
+    if (listing.rel === '') {
+      docRel = listing.doc_rel
+      reveal()
+    }
+    load()
+    paint()
   }
 
   const filtered = (): NoteCard[] => {
@@ -127,16 +167,6 @@ export function createLibrary(h: Handlers) {
       nav.appendChild(b)
     }
     if (!root) {
-      const empty = document.createElement('div')
-      empty.className = 'lib-empty'
-      empty.innerHTML = `<p>${t.libEmptyRoot}</p>`
-      const pick = document.createElement('button')
-      pick.type = 'button'
-      pick.className = 'lib-pick'
-      pick.textContent = t.libPickRoot
-      pick.onclick = () => h.onPickRoot()
-      empty.appendChild(pick)
-      nav.appendChild(empty)
       // Les récents ne dépendent pas du dossier de notes : accessibles même sans bibliothèque.
       addBtn(t.libRecent, recent.length, filter.kind === 'recent', () => setFilter({ kind: 'recent' }))
     } else {
@@ -174,12 +204,6 @@ export function createLibrary(h: Handlers) {
           )
         }
       }
-      const change = document.createElement('button')
-      change.type = 'button'
-      change.className = 'lib-nav-btn faint'
-      change.textContent = t.libChangeRoot
-      change.onclick = () => h.onPickRoot()
-      nav.appendChild(change)
     }
 
     title.textContent =
@@ -221,17 +245,20 @@ export function createLibrary(h: Handlers) {
       paintTags()
       return
     }
-    if (list.length === 0) paintEmpty(notes.length === 0 ? t.libNoFile : t.libNoNote)
-    if (filter.kind === 'all') paintTree(buildTree(list), 0)
-    else for (const note of list) cards.appendChild(cardRow(note, 0, true))
+    if (filter.kind === 'all') paintTree()
+    else {
+      if (list.length === 0) paintEmpty(notes.length === 0 ? t.libNoFile : t.libNoNote)
+      for (const note of list) cards.appendChild(cardRow(note, 0, true))
+    }
     paintTags()
   }
 
-  const paintEmpty = (text: string) => {
+  const paintEmpty = (text: string): HTMLParagraphElement => {
     const p = document.createElement('p')
     p.className = 'lib-empty'
     p.textContent = text
     cards.appendChild(p)
+    return p
   }
 
   /** Résultats du filtre : à plat, dossiers repliés compris, 200 au plus. */
@@ -276,26 +303,35 @@ export function createLibrary(h: Handlers) {
     return row
   }
 
-  /** Dossiers d'abord, puis les notes du niveau ; un dossier replié ne rend pas son contenu. */
-  const paintTree = (node: DirNode<NoteCard>, depth: number) => {
-    for (const dir of node.dirs) {
-      const open = expanded.has(dir.rel)
-      const row = document.createElement('button')
-      row.type = 'button'
-      row.className = 'lib-dir'
-      row.setAttribute('aria-expanded', String(open))
-      row.style.paddingLeft = indent(depth)
-      row.innerHTML = `<span class="lib-dir-arrow"></span><span class="lib-dir-name"></span><em>${dir.count}</em>`
-      row.querySelector('.lib-dir-name')!.textContent = dir.name
-      row.onclick = () => {
-        if (!expanded.delete(dir.rel)) expanded.add(dir.rel)
-        persist()
-        paint()
+  /** L'arbre des dossiers lus ; un dossier replié ne rend pas son contenu. */
+  const paintTree = () => {
+    for (const item of rows<NoteCard>(cache, expanded)) {
+      if (item.kind === 'note') {
+        cards.appendChild(cardRow(item.note, item.depth, false))
+      } else if (item.kind === 'empty') {
+        paintEmpty(t.libNoFile).style.paddingLeft = indent(item.depth)
+      } else if (item.kind === 'loading') {
+        const wait = document.createElement('div')
+        wait.className = 'lib-dir-loading'
+        wait.style.paddingLeft = indent(item.depth)
+        cards.appendChild(wait)
+      } else {
+        const row = document.createElement('button')
+        row.type = 'button'
+        row.className = 'lib-dir'
+        row.setAttribute('aria-expanded', String(item.open))
+        row.style.paddingLeft = indent(item.depth)
+        row.innerHTML = `<span class="lib-dir-arrow"></span><span class="lib-dir-name"></span>`
+        row.querySelector('.lib-dir-name')!.textContent = item.name
+        row.onclick = () => {
+          if (!expanded.delete(item.rel)) expanded.add(item.rel)
+          persist()
+          load()
+          paint()
+        }
+        cards.appendChild(row)
       }
-      cards.appendChild(row)
-      if (open) paintTree(dir, depth + 1)
     }
-    for (const note of node.notes) cards.appendChild(cardRow(note, depth, false))
   }
 
   /** Liste des récents : nom du fichier, puis son dossier en discret. Pas de tags ni de favori. */
@@ -399,23 +435,29 @@ export function createLibrary(h: Handlers) {
     setRoot(path: string) {
       if (path !== root) {
         root = path
+        // L'index de l'ancienne racine ne vaut plus ; le nouveau arrive après l'arbre.
+        notes = []
+        cache.clear()
+        pending.clear()
+        docRel = ''
         expanded = new Set(readExpanded(localStorage.getItem(EXPANDED_KEY), root))
         revealed = ''
       }
+      fresh.clear()
       paint()
     },
+    setDir,
     setRecent(next: string[]) {
       recent = next
       paint()
     },
-    setNotes(next: NoteCard[]) {
+    /** Index récursif : filtre, catégories et compteurs, pas l'arbre. */
+    setNotes(next: NoteCard[], _truncated = false) {
       notes = next
-      reveal()
       paint()
     },
     setActive(path: string) {
       active = path
-      reveal()
       paint()
     },
     getNotes(): NoteCard[] {

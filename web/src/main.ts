@@ -35,7 +35,7 @@ import { applyStatic, locale, t as i18n } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
-import { createLibrary, type NoteCard } from './library'
+import { createLibrary, type DirListing, type NoteCard } from './library'
 import { makeSidePanel } from './sidepanel'
 import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
@@ -3790,7 +3790,7 @@ const library = createLibrary({
   onOpen: (path) => void openLibraryNote(path),
   onOpenRecent: (index) => openRecentDocument(index),
   onToggleStar: (note) => void updateNote(note, { starred: !note.starred }),
-  onPickRoot: () => void pickNotesRoot(),
+  onListDir: (rel) => invoke<DirListing>('list_dir', { tab: libraryTab || tid(), rel }).catch(() => null),
   onCreate: () => void createLibraryNote(),
   onTrash: () => trashPanel.show(),
   onTags: (note, tags) => void updateNote(note, { tags }),
@@ -3807,7 +3807,7 @@ const outlineSide = makeSidePanel(outlinePanel.el, { key: 'outline', label: i18n
 
 /** Dossier listé, choisi par Rust selon l'onglet. Distinct de `settings.notes_root`, qui est persisté. */
 let libraryRoot = ''
-/** Origine de ce dossier : `session` (choisi pour la session), `document` ou `settings`. */
+/** Origine de ce dossier : `session` (choisi pour la session), `document` ou `launch`. */
 let libraryOrigin = ''
 /** Clé du document au dernier parcours : un onglet de même clé n'en relance pas un. */
 let libraryDocKey: string | null = null
@@ -3834,28 +3834,40 @@ const refreshLibrary = coalesce(async (stale) => {
   const tab = tid()
   const doc = docPath
   const rev = libraryPinsRev
-  let next: { root: string; origin: string; notes: NoteCard[] } = { root: '', origin: '', notes: [] }
+  const failed = (e: unknown) => renderStats(i18n.appLibraryFailed(String(e).replace(/^Error:\s*/, '')))
+  // L'index récursif est long sur un gros dossier : l'arbre s'affiche sans l'attendre.
+  const index = invoke<{ root: string; notes: NoteCard[]; truncated: boolean }>('list_notes', { tab }).catch((e) => {
+    failed(e)
+    return null
+  })
+  let top: DirListing = { root: '', origin: 'launch', rel: '', doc_rel: '', dirs: [], notes: [], truncated: false }
   let listed = false
   try {
-    next = await invoke('list_notes', { tab })
+    top = await invoke<DirListing>('list_dir', { tab, rel: '' })
     listed = true
   } catch (e) {
-    renderStats(i18n.appLibraryFailed(String(e).replace(/^Error:\s*/, '')))
+    failed(e)
   }
   // Une demande arrivée pendant le parcours le relance : celui-ci est périmé.
   if (stale()) return
   // Table Rust vidée à 512 entrées ou pin refusé : le pin suit ce que Rust a rendu, sauf
   // si une note réclamée ou un onglet fermé l'a changé pendant le parcours.
   if (listed && doc && libraryPinsRev === rev && tabs.some((x) => x.path === doc)) {
-    syncLibraryPin(doc, next.root, next.origin)
+    syncLibraryPin(doc, top.root, top.origin)
     if (doc === docPath) libraryDocKey = libraryKey(doc)
   }
   libraryTab = tab
-  libraryRoot = next.root
-  libraryOrigin = next.origin
-  library.setRoot(next.root)
-  library.setNotes(next.notes)
+  libraryRoot = top.root
+  libraryOrigin = top.origin
+  library.setRoot(top.root)
+  library.setDir(top)
   updateCrumb()
+  const all = await index
+  if (stale()) return
+  if (all && all.root === libraryRoot) {
+    library.setNotes(all.notes, all.truncated)
+    updateCrumb()
+  }
 })
 
 /**
@@ -3877,19 +3889,8 @@ async function openLibraryNote(path: string) {
   }
 }
 
-async function pickNotesRoot() {
-  const path = await invoke<string | null>('pick_notes_root')
-  if (!path) return
-  settings.notes_root = path
-  await refreshLibrary()
-  renderStats(i18n.appNotesRootSet)
-}
-
 async function createLibraryNote() {
-  if (!libraryRoot) {
-    await pickNotesRoot()
-    if (!libraryRoot) return
-  }
+  if (!libraryRoot) return
   let path: string | null = null
   try {
     path = await invoke<string>('create_note', { tab: tid(), confirmed: null }).catch((e) => {
