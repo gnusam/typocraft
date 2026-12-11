@@ -174,8 +174,8 @@ const sameArea = (a, b, area) => changedPixels(a, b, area) <= 400
 
 async function main() {
   mkdirSync(join(work, 'doc'), { recursive: true })
-  // E2E_ONLY=sauts, selections, images, longdoc ou navigation : ce seul cas, pour itérer sans rejouer toute la suite.
-  const only = { sauts: jumps, selections, images, longdoc, navigation }[process.env.E2E_ONLY]
+  // E2E_ONLY=sauts, selections, images, longdoc, navigation ou span : ce seul cas, pour itérer sans rejouer toute la suite.
+  const only = { sauts: jumps, selections, images, longdoc, navigation, span }[process.env.E2E_ONLY]
   if (only) {
     await only()
     if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
@@ -402,6 +402,7 @@ async function main() {
   await images()
   await longdoc()
   await navigation()
+  await span()
   if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
 }
 
@@ -897,6 +898,58 @@ async function navigation() {
       await saved(doc, text.slice(0, a) + text.slice(b), `Maj+${name} sélectionne jusqu’au point d’arrivée`)
       await restore(`Maj+${name}`)
     }
+  } finally {
+    app.kill()
+  }
+  await closed(app)
+}
+
+/**
+ * Presse-papiers et sélection, relu par un collage à la fin du document : Ctrl+C copie exactement
+ * la sélection, entre blocs comme dans un seul bloc, et le bloc entier sans sélection.
+ */
+async function span() {
+  const doc = join(work, 'doc', 'span.md')
+  const parts = ['Alpha en tête.', 'Bravo deuxième bloc.', 'Charlie troisième bloc.', 'Delta quatrième bloc.', 'Echo cinquième bloc.', 'Foxtrot à la fin.']
+  const text = `${parts.join('\n\n')}\n`
+  writeFileSync(doc, text)
+  const app = spawn(bin, [doc], { stdio: ['ignore', 'inherit', 'inherit'] })
+  try {
+    const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
+    xdo('windowfocus', '--sync', win)
+    await sleep(3000)
+    const press = async (k) => {
+      await key(k)
+      await sleep(700)
+    }
+    const restore = async (label) => {
+      for (let i = 0; i < 5 && readFileSync(doc, 'utf8') !== text; i++) {
+        await key('ctrl+z', 'ctrl+s')
+        await sleep(500)
+      }
+      await saved(doc, text, `annulé (${label})`)
+    }
+    /** Colle à la fin de `base`, qui doit alors finir par `add`. */
+    const pasted = async (base, add, label) => {
+      await press('ctrl+End')
+      await press('ctrl+v')
+      await saved(doc, `${base.slice(0, -1)}${add}\n`, label)
+      await restore(label)
+    }
+
+    await clickAt('Charlie')
+    await press('ctrl+shift+End')
+    await press('ctrl+c')
+    await pasted(text, text.slice(text.indexOf('Charlie'), -1), 'Ctrl+C sur une sélection entre blocs la copie à l’identique')
+
+    await clickAt('Bravo')
+    await key(...Array(5).fill('shift+Right'))
+    await press('ctrl+c')
+    await pasted(text, 'Bravo', 'Ctrl+C sur une sélection dans un bloc ne copie qu’elle')
+
+    await clickAt('Delta')
+    await press('ctrl+c')
+    await pasted(text, parts[3], 'Ctrl+C sans sélection copie le bloc')
   } finally {
     app.kill()
   }

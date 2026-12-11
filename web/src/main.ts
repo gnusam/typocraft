@@ -2818,20 +2818,29 @@ async function replaceSpan(text: string) {
   })
 }
 
-async function copySpan() {
+/** Copie la sélection entre blocs ; faux si rien n'a atteint le presse-papiers. */
+async function copySpan(): Promise<boolean> {
   const ord = spanOrdered()
-  if (!ord) return
+  if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) return false
   const m0 = v.metaAt(ord.b0)
   const m1 = v.metaAt(ord.b1)
-  if (!m0 || !m1) return
-  const text = await invoke<string>('get_document_text', { tab: tid() })
-  const slice = text.slice(m0.u16_start + ord.r0, m1.u16_start + ord.r1)
+  if (!m0 || !m1) return false
+  const slice = invoke<string>('get_document_text', { tab: tid() }).then((text) =>
+    text.slice(m0.u16_start + ord.r0, m1.u16_start + ord.r1),
+  )
   try {
-    await navigator.clipboard.writeText(slice)
-  } catch {
-    legacyCopy(slice)
+    // L'écriture part dans la touche même, le texte la rejoint ensuite : après un `await`,
+    // WebKit refuse le presse-papiers.
+    const blob = slice.then((s) => new Blob([s], { type: 'text/plain' }))
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
+  } catch (e) {
+    if (!legacyCopy(await slice)) {
+      renderStats(i18n.appCopyFailed(String(e)))
+      return false
+    }
   }
-  renderStats(i18n.appCopied(i18n.appChars(String(slice.length))))
+  renderStats(i18n.appCopied(i18n.appChars(String((await slice).length))))
+  return true
 }
 
 function handleArrow(e: KeyboardEvent): boolean {
@@ -3056,10 +3065,6 @@ function onKey(e: KeyboardEvent): boolean {
     // Pendant une composition, Entrée choisit le mot (ImeGuard l'a déjà bloquée).
     if (e.isComposing || e.keyCode === 229 || proxy.ime.isComposing) return false
     onEnter(e.shiftKey)
-    return true
-  }
-  if (mod && e.key.toLowerCase() === 'c' && spanSel) {
-    void copySpan()
     return true
   }
   if (
@@ -4430,11 +4435,16 @@ async function writeClipboardText(text: string, done: string): Promise<void> {
   }
 }
 
-/** Ctrl+C：复制当前块（整篇选中模式下复制全文）的**源码**。 */
+/** Ctrl+C : la sélection s'il y en a une, sinon le **source** du bloc (tout le document après Ctrl+A). */
 async function copySource() {
-  const text = activeRaw
-  const scope = wholeDoc ? i18n.appScopeDocument : i18n.appScopeBlock
-  await writeClipboardText(text, i18n.appCopied(`${i18n.appChars(String(text.length))} ${scope}`))
+  if (spanSel) {
+    await copySpan()
+    return
+  }
+  const sel = proxyRange()
+  const text = sel ? activeRaw.slice(sel.r0, sel.r1) : activeRaw
+  const scope = sel ? '' : ` ${wholeDoc ? i18n.appScopeDocument : i18n.appScopeBlock}`
+  await writeClipboardText(text, i18n.appCopied(`${i18n.appChars(String(text.length))}${scope}`))
 }
 
 /** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
