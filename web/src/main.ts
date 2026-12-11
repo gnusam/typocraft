@@ -1034,6 +1034,42 @@ function askSave(name: string): Promise<SaveChoice> {
   })
 }
 
+/**
+ * OK / Annuler. `window.confirm` ne convient pas : le plugin dialog le remplace par une
+ * fonction asynchrone, dont la promesse est toujours vraie.
+ */
+function askConfirm(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const back = document.createElement('div')
+    back.className = 'modal-back'
+    const box = document.createElement('div')
+    box.className = 'modal-box'
+    const text = document.createElement('p')
+    text.textContent = message
+    const actions = document.createElement('div')
+    actions.className = 'modal-actions'
+    for (const [label, answer] of [
+      [i18n.commonOk, true],
+      [i18n.commonCancel, false],
+    ] as const) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.textContent = label
+      btn.onclick = () => {
+        back.remove()
+        resolve(answer)
+      }
+      actions.appendChild(btn)
+    }
+    box.appendChild(text)
+    box.appendChild(actions)
+    back.appendChild(box)
+    document.body.appendChild(back)
+    // Le focus quitte « Nouveau » : une Entrée de trop n'ouvre pas une seconde modale.
+    ;(actions.lastChild as HTMLButtonElement).focus()
+  })
+}
+
 let closePrompt = false
 
 /** 关窗口：每个脏标签都走同一条三选一。全部处理完才销毁窗口。 */
@@ -3893,11 +3929,11 @@ async function createLibraryNote() {
   if (!libraryRoot) return
   let path: string | null = null
   try {
-    path = await invoke<string>('create_note', { tab: tid(), confirmed: null }).catch((e) => {
-      // Dossier déduit du document : Rust n'y écrit qu'une fois ce dossier-là confirmé.
+    path = await invoke<string>('create_note', { tab: tid(), confirmed: null }).catch(async (e) => {
+      // Dossier non choisi pour la session : Rust n'y écrit qu'une fois ce dossier-là confirmé.
       const ask = /confirm-create:(.+)$/s.exec(String(e))
       if (!ask) throw e
-      if (!window.confirm(i18n.appCreateNoteConfirm(ask[1]))) return null
+      if (!(await askConfirm(i18n.appCreateNoteConfirm(ask[1])))) return null
       return invoke<string>('create_note', { tab: tid(), confirmed: ask[1] })
     })
   } catch (e) {
