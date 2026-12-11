@@ -174,8 +174,8 @@ const sameArea = (a, b, area) => changedPixels(a, b, area) <= 400
 
 async function main() {
   mkdirSync(join(work, 'doc'), { recursive: true })
-  // E2E_ONLY=sauts, selections, images ou longdoc : ce seul cas, pour itérer sans rejouer toute la suite.
-  const only = { sauts: jumps, selections, images, longdoc }[process.env.E2E_ONLY]
+  // E2E_ONLY=sauts, selections, images, longdoc ou navigation : ce seul cas, pour itérer sans rejouer toute la suite.
+  const only = { sauts: jumps, selections, images, longdoc, navigation }[process.env.E2E_ONLY]
   if (only) {
     await only()
     if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
@@ -401,6 +401,7 @@ async function main() {
   await jumps()
   await images()
   await longdoc()
+  await navigation()
   if (failures.length) throw new Error(`${failures.length} cas en échec : ${failures.join(' ; ')}`)
 }
 
@@ -776,6 +777,75 @@ async function longdoc() {
       'F après 40 flèches Bas : Maj+Fin n’emporte que la fin de la ligne',
       JSON.stringify(changed.slice(0, 3).map((n) => [n, got[n]])),
     )
+  } finally {
+    app.kill()
+  }
+  await closed(app)
+}
+
+/**
+ * Navigation dans un document de 200 blocs : Ctrl+Origine et Ctrl+Fin mènent au début et à la fin,
+ * avec Maj la sélection s'étend jusque-là et la frappe la remplace.
+ */
+async function navigation() {
+  const doc = join(work, 'doc', 'navigation.md')
+  const parts = Array.from({ length: 200 }, (_, i) => `Jalon${String(i).padStart(3, '0')} : une seule ligne affichée, assez longue pour viser dedans.`)
+  parts[0] = 'DEBUT du document'
+  parts[199] = 'Dernier bloc, FIN'
+  const text = `${parts.join('\n\n')}\n`
+  writeFileSync(doc, text)
+  const app = spawn(bin, [doc], { stdio: ['ignore', 'inherit', 'inherit'] })
+  try {
+    const win = xdo('search', '--sync', '--name', '^Typocraft$').trim().split('\n').pop()
+    xdo('windowfocus', '--sync', win)
+    await sleep(3000)
+    /** Ctrl+Z jusqu'à retrouver le document de départ : chaque cas repart de lui. */
+    const restore = async (label) => {
+      for (let i = 0; i < 5 && readFileSync(doc, 'utf8') !== text; i++) {
+        await key('ctrl+z', 'ctrl+s')
+        await sleep(500)
+      }
+      await saved(doc, text, `annulé (${label})`)
+    }
+    const press = async (k) => {
+      await key(k)
+      await sleep(700)
+    }
+    /** `add` au bout de la dernière ligne de `s`. */
+    const atEnd = (s, add) => `${s.slice(0, -1)}${add}\n`
+
+    await press('ctrl+End')
+    await type('ZZ')
+    await saved(doc, atEnd(text, 'ZZ'), 'document à peine ouvert : Ctrl+Fin puis frappe')
+    await restore('document à peine ouvert')
+
+    await clickAt('Jalon100')
+    await press('ctrl+End')
+    await type('ZZ')
+    check(!!caretBox(shot()), 'Ctrl+Fin : curseur à l’écran')
+    await saved(doc, atEnd(text, 'ZZ'), 'Ctrl+Fin va à la fin du document')
+    await restore('Ctrl+Fin')
+
+    await clickAt('Jalon100')
+    await press('ctrl+Home')
+    await type('YY')
+    check(!!caretBox(shot()), 'Ctrl+Origine : curseur à l’écran')
+    await saved(doc, `YY${text}`, 'Ctrl+Origine va au début du document')
+    await restore('Ctrl+Origine')
+
+    const cut = text.indexOf('Jalon100')
+    await clickAt('Jalon100')
+    await press('ctrl+shift+End')
+    await key('BackSpace')
+    await saved(doc, `${text.slice(0, cut)}\n`, 'Ctrl+Maj+Fin sélectionne jusqu’à la fin du document')
+    await restore('Ctrl+Maj+Fin')
+
+    await clickAt('Jalon100')
+    await press('ctrl+shift+Home')
+    await press('ctrl+c')
+    await type('X')
+    await saved(doc, `X${text.slice(cut)}`, 'Ctrl+Maj+Origine sélectionne jusqu’au début du document, Ctrl+C la garde')
+    await restore('Ctrl+Maj+Origine')
   } finally {
     app.kill()
   }

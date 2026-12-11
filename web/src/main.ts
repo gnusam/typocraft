@@ -2072,6 +2072,23 @@ function wireInput() {
       void newDoc()
       return
     }
+    // Ctrl+Origine / Ctrl+Fin hors de tout champ (document à peine ouvert) : le curseur y est posé.
+    if (
+      (e.key === 'Home' || e.key === 'End') &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !srcModeOn &&
+      !wholeDoc &&
+      !inField(e.target)
+    ) {
+      e.preventDefault()
+      const toEnd = e.key === 'End'
+      queueNav(async () => {
+        await docEdge(toEnd, false)
+        proxy.ta.focus({ preventScroll: true })
+      })
+      return
+    }
     if (k === 'w') {
       e.preventDefault()
       if (curId) await_closeTab(curId)
@@ -2146,6 +2163,11 @@ function wireInput() {
 /** Ctrl+W 关标签（不能在 async 的 keydown 里 await，所以包一层）。 */
 function await_closeTab(id: string) {
   void closeTab(id)
+}
+
+/** La touche vise un champ de saisie (proxy et mode source compris) : il la garde. */
+function inField(target: EventTarget | null): boolean {
+  return !!(target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')
 }
 
 /** 取块源码（当前块直接用缓存）。 */
@@ -2934,6 +2956,18 @@ function handleLineEdge(e: KeyboardEvent): boolean {
   return true
 }
 
+/** Ctrl+Origine / Ctrl+Fin : début ou fin du document, la sélection étendue jusque-là avec Maj. */
+async function docEdge(toEnd: boolean, shift: boolean) {
+  if (wholeDoc || srcModeOn) return
+  const index = toEnd ? v.metaCount() - 1 : 0
+  if (index < 0) return
+  await v.scrollToBlock(index)
+  const src = await sourceOf(index)
+  if (src == null) return
+  await placeCaret(index, src, toEnd ? src.length : 0, shift)
+  await revealCaret()
+}
+
 function onKey(e: KeyboardEvent): boolean {
   lastKeyDown = performance.now()
   lastTypedAt = lastKeyDown
@@ -2995,6 +3029,20 @@ function onKey(e: KeyboardEvent): boolean {
     (e.key === 'Home' || e.key === 'End') &&
     handleLineEdge(e)
   ) {
+    return true
+  }
+  if (
+    mod &&
+    !e.altKey &&
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !proxy.ime.isComposing &&
+    (e.key === 'Home' || e.key === 'End')
+  ) {
+    const toEnd = e.key === 'End'
+    const shift = e.shiftKey
+    queueNav(() => docEdge(toEnd, shift))
     return true
   }
   if (!mod) return false
@@ -4313,6 +4361,9 @@ async function copySource() {
 
 /** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
 function legacyCopy(text: string): boolean {
+  // La copie passe par un textarea temporaire : le focus revient ensuite où il était, sinon la
+  // frappe qui suit Ctrl+C sur une sélection entre blocs est perdue.
+  const focused = document.activeElement as HTMLElement | null
   const ta = document.createElement('textarea')
   ta.value = text
   ta.style.position = 'fixed'
@@ -4326,6 +4377,7 @@ function legacyCopy(text: string): boolean {
     ok = false
   }
   ta.remove()
+  focused?.focus({ preventScroll: true })
   return ok
 }
 
