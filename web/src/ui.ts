@@ -7,6 +7,56 @@
 
 import { locale, t } from './i18n'
 
+/**
+ * OK / Annuler. `window.confirm` ne convient pas : le plugin dialog le remplace par une
+ * fonction asynchrone, dont la promesse est toujours vraie. Une seule modale à la fois : s'il y en
+ * a déjà une, la réponse est non.
+ */
+export function askConfirm(message: string): Promise<boolean> {
+  if (document.querySelector('.modal-back')) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const focused = document.activeElement as HTMLElement | null
+    const back = document.createElement('div')
+    back.className = 'modal-back'
+    const box = document.createElement('div')
+    box.className = 'modal-box'
+    const text = document.createElement('p')
+    text.textContent = message
+    const actions = document.createElement('div')
+    actions.className = 'modal-actions'
+    const finish = (answer: boolean) => {
+      window.removeEventListener('keydown', onKeys, true)
+      back.remove()
+      focused?.focus({ preventScroll: true })
+      resolve(answer)
+    }
+    // Échap annule sans fermer le panneau dessous ; les raccourcis du document n'agissent pas.
+    const onKeys = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && !e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') finish(false)
+    }
+    for (const [label, answer] of [
+      [t.commonOk, true],
+      [t.commonCancel, false],
+    ] as const) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.textContent = label
+      btn.onclick = () => finish(answer)
+      actions.appendChild(btn)
+    }
+    box.appendChild(text)
+    box.appendChild(actions)
+    back.appendChild(box)
+    document.body.appendChild(back)
+    window.addEventListener('keydown', onKeys, true)
+    // Le focus quitte le bouton d'origine : une Entrée de trop annule au lieu de redemander.
+    ;(actions.lastChild as HTMLButtonElement).focus()
+  })
+}
+
 /** 标签页的展示信息。 */
 export type TabInfo = {
   id: string
@@ -825,11 +875,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   resetBtn.className = 'settings-reset'
   resetBtn.textContent = t.setReset
   resetBtn.id = 'settings-reset'
-  resetBtn.onclick = () => {
-    if (window.confirm(t.setResetConfirm)) {
-      resetApp()
-      markDirty()
-    }
+  resetBtn.onclick = async () => {
+    if (!(await askConfirm(t.setResetConfirm))) return
+    resetApp()
+    markDirty()
   }
   const saveBtn = document.createElement('button')
   saveBtn.type = 'button'
@@ -1948,10 +1997,18 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     }
   }
 
+  /** Confirme, puis rend le document visé ; vide si refus ou si le panneau a changé entre-temps. */
+  async function confirmFor(message: string): Promise<string> {
+    const target = path
+    if (!(await askConfirm(message))) return ''
+    return !el.hidden && path === target ? target : ''
+  }
+
   async function restoreVersion(id: string): Promise<void> {
-    if (!window.confirm(t.histRestoreConfirm)) return
+    const target = await confirmFor(t.histRestoreConfirm)
+    if (!target) return
     try {
-      await h.restore(path, id)
+      await h.restore(target, id)
       footNote.textContent = t.histRestored
       preview.hidden = true
       previewId = ''
@@ -1962,9 +2019,10 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   }
 
   async function removeVersion(id: string): Promise<void> {
-    if (!window.confirm(t.histDeleteConfirm)) return
+    const target = await confirmFor(t.histDeleteConfirm)
+    if (!target) return
     try {
-      await h.remove(path, id)
+      await h.remove(target, id)
       if (previewId === id) preview.hidden = true
       await load()
       footNote.textContent = t.histDeleted
@@ -2141,7 +2199,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
       purge.textContent = t.commonDelete
       purge.title = t.trashPurge
       purge.onclick = async () => {
-        if (!window.confirm(t.trashPurgeConfirm(entry.name))) return
+        if (!(await askConfirm(t.trashPurgeConfirm(entry.name)))) return
         try {
           await h.purge(entry.id)
           await load()

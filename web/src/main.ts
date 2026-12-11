@@ -39,6 +39,7 @@ import { createLibrary, type DirListing, type NoteCard } from './library'
 import { makeSidePanel } from './sidepanel'
 import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
+  askConfirm,
   createCommandPalette,
   createContextMenu,
   createExportPanel,
@@ -1031,42 +1032,6 @@ function askSave(name: string): Promise<SaveChoice> {
     box.appendChild(actions)
     back.appendChild(box)
     document.body.appendChild(back)
-  })
-}
-
-/**
- * OK / Annuler. `window.confirm` ne convient pas : le plugin dialog le remplace par une
- * fonction asynchrone, dont la promesse est toujours vraie.
- */
-function askConfirm(message: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const back = document.createElement('div')
-    back.className = 'modal-back'
-    const box = document.createElement('div')
-    box.className = 'modal-box'
-    const text = document.createElement('p')
-    text.textContent = message
-    const actions = document.createElement('div')
-    actions.className = 'modal-actions'
-    for (const [label, answer] of [
-      [i18n.commonOk, true],
-      [i18n.commonCancel, false],
-    ] as const) {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.textContent = label
-      btn.onclick = () => {
-        back.remove()
-        resolve(answer)
-      }
-      actions.appendChild(btn)
-    }
-    box.appendChild(text)
-    box.appendChild(actions)
-    back.appendChild(box)
-    document.body.appendChild(back)
-    // Le focus quitte « Nouveau » : une Entrée de trop n'ouvre pas une seconde modale.
-    ;(actions.lastChild as HTMLButtonElement).focus()
   })
 }
 
@@ -4502,7 +4467,10 @@ async function trashCurrentFile(): Promise<void> {
     renderStats(i18n.appNoSavePath)
     return
   }
-  if (!window.confirm(i18n.appTrashConfirm(pathLabel(t.path)))) return
+  const path = t.path
+  if (!(await askConfirm(i18n.appTrashConfirm(pathLabel(path))))) return
+  // Pendant l'attente, le menu natif a pu fermer l'onglet ou l'enregistrer sous un autre nom.
+  if (!tabs.includes(t) || t.path !== path) return
   if (t.dirty && !(await saveTab(t))) return
   try {
     await invoke('trash_file', { path: t.path })
