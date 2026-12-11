@@ -2019,6 +2019,14 @@ function wireInput() {
     else if (fullscreen) void toggleFullscreen()
   })
 
+  // Page précédente / suivante sans curseur dans le document : la vue avance d'une page.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'PageUp' && e.key !== 'PageDown') return
+    if (e.ctrlKey || e.metaKey || e.altKey || activeBlock >= 0 || srcModeOn || inField(e.target)) return
+    e.preventDefault()
+    scroller.scrollBy(0, (e.key === 'PageUp' ? -1 : 1) * 0.9 * scroller.clientHeight)
+  })
+
   // F8 = 专注模式（Typora 的键位）、F11 = 全屏。这两个键不带 Ctrl。
   document.addEventListener('keydown', (e) => {
     if (e.key === 'F8') {
@@ -2968,6 +2976,62 @@ async function docEdge(toEnd: boolean, shift: boolean) {
   await revealCaret()
 }
 
+/** Bloc monté sous le point, à défaut le plus proche en hauteur (point dans une marge). */
+function blockNear(x: number, y: number): HTMLElement | null {
+  let best = document.elementFromPoint(x, y)?.closest<HTMLElement>('.blk') ?? null
+  if (best) return best
+  let gap = Infinity
+  for (const el of content.querySelectorAll<HTMLElement>('.blk')) {
+    const r = el.getBoundingClientRect()
+    const d = Math.max(r.top - y, y - r.bottom, 0)
+    if (d < gap) {
+      best = el
+      gap = d
+    }
+  }
+  return best
+}
+
+/**
+ * Page précédente / Page suivante : la vue avance d'une page et le curseur reste à la même hauteur
+ * d'écran, la sélection étendue avec Maj. Vue en bout de course : début ou fin du document.
+ */
+async function pageMove(dir: -1 | 1, shift: boolean) {
+  if (activeBlock < 0 || wholeDoc || srcModeOn) return
+  // Curseur à l'écran, même près d'un bord : la vue ne bouge pas, sinon la fin de course ne se
+  // détecterait jamais.
+  if (!caretVisible()) await revealCaret()
+  const from = v.nodeAt(activeBlock)
+  const rect = from ? caretBox(from) : null
+  if (!rect) return
+  const band = v.visibleBand()
+  const x = rect.left + 1
+  const y = rect.top + rect.height / 2
+  const before = scroller.scrollTop
+  await v.scrollTo(before + dir * 0.9 * (band.bottom - band.top))
+  if (Math.abs(scroller.scrollTop - before) < 1) return docEdge(dir > 0, shift)
+  const blk = blockNear(x, y)
+  if (!blk) return
+  const index = Number(blk.dataset.index)
+  const src = await sourceOf(index)
+  if (src == null) return
+  // Le point visé est ramené sur la ligne de texte la plus proche : dans une marge ou un
+  // remplissage du bloc, il rendrait le bout de la ligne au lieu de la colonne.
+  const range = document.createRange()
+  range.selectNodeContents(blk)
+  let line = y
+  let gap = Infinity
+  for (const r of range.getClientRects()) {
+    if (!r.height || r.height > rect.height * 2) continue
+    const d = Math.abs(r.top + r.height / 2 - y)
+    if (d < gap) {
+      line = r.top + r.height / 2
+      gap = d
+    }
+  }
+  await placeCaret(index, src, pointToSource(blk, src, x, line) ?? (dir < 0 ? 0 : src.length), shift)
+}
+
 function onKey(e: KeyboardEvent): boolean {
   lastKeyDown = performance.now()
   lastTypedAt = lastKeyDown
@@ -3043,6 +3107,20 @@ function onKey(e: KeyboardEvent): boolean {
     const toEnd = e.key === 'End'
     const shift = e.shiftKey
     queueNav(() => docEdge(toEnd, shift))
+    return true
+  }
+  if (
+    !mod &&
+    !e.altKey &&
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !proxy.ime.isComposing &&
+    (e.key === 'PageUp' || e.key === 'PageDown')
+  ) {
+    const dir = e.key === 'PageUp' ? -1 : 1
+    const shift = e.shiftKey
+    queueNav(() => pageMove(dir, shift))
     return true
   }
   if (!mod) return false

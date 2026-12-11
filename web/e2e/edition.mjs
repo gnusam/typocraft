@@ -785,6 +785,7 @@ async function longdoc() {
 
 /**
  * Navigation dans un document de 200 blocs : Ctrl+Origine et Ctrl+Fin mènent au début et à la fin,
+ * Page précédente et Page suivante avancent d'une page, le curseur à la même hauteur d'écran ;
  * avec Maj la sélection s'étend jusque-là et la frappe la remplace.
  */
 async function navigation() {
@@ -846,6 +847,56 @@ async function navigation() {
     await type('X')
     await saved(doc, `X${text.slice(cut)}`, 'Ctrl+Maj+Origine sélectionne jusqu’au début du document, Ctrl+C la garde')
     await restore('Ctrl+Maj+Origine')
+
+    /** Frappe `ZZ` au curseur, enregistre et rend sa position dans le fichier (-1 si autre chose a changé). */
+    const mark = async () => {
+      await type('ZZ')
+      await key('ctrl+s')
+      await sleep(1000)
+      const got = readFileSync(doc, 'utf8')
+      return got.replace('ZZ', '') === text ? got.indexOf('ZZ') : -1
+    }
+
+    await press('ctrl+Home')
+    const top = await waitCaret()
+    for (let i = 0; i < 3; i++) await press('Next')
+    const low = caretBox(shot())
+    check(!!low && Math.abs(low.y - top.y) <= top.h * 1.5, 'Page suivante : curseur à la même hauteur d’écran', JSON.stringify({ top, low }))
+    let at = await mark()
+    check(at > text.indexOf('Jalon040') && at < text.indexOf('Jalon090'), 'Page suivante trois fois : trois pages plus bas', `position ${at}`)
+    await restore('Page suivante')
+
+    await press('ctrl+Home')
+    for (const k of ['Next', 'Next', 'Next', 'Prior', 'Prior', 'Prior']) await press(k)
+    at = await mark()
+    check(at >= 0 && at <= parts[0].length, 'Page précédente trois fois : retour dans le premier bloc', `position ${at}`)
+    await restore('Page précédente')
+
+    await press('ctrl+Home')
+    xdo('key', '--repeat', '20', '--delay', '150', 'Next')
+    await sleep(1500)
+    await type('ZZ')
+    await saved(doc, atEnd(text, 'ZZ'), 'Page suivante tenue jusqu’en bas : fin du dernier bloc')
+    await restore('Page suivante tenue')
+
+    // Le point d'arrivée est relevé sans Maj depuis le même clic, puis la sélection doit s'y arrêter.
+    for (const [k, name] of [['Next', 'Page suivante'], ['Prior', 'Page précédente']]) {
+      const from = async () => {
+        await press('ctrl+Home')
+        await clickAt('Jalon100')
+      }
+      await from()
+      await press(k)
+      const to = await mark()
+      await restore(`${name}, point d’arrivée`)
+      await from()
+      await press(`shift+${k}`)
+      await key('BackSpace')
+      const [a, b] = [Math.min(cut, to), Math.max(cut, to)]
+      check(to >= 0 && b - a > 500, `Maj+${name} : plusieurs blocs`, JSON.stringify({ cut, to }))
+      await saved(doc, text.slice(0, a) + text.slice(b), `Maj+${name} sélectionne jusqu’au point d’arrivée`)
+      await restore(`Maj+${name}`)
+    }
   } finally {
     app.kill()
   }
