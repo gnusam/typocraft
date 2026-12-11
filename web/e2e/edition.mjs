@@ -938,6 +938,33 @@ async function span() {
       await restore(label)
     }
 
+    // Document à peine ouvert, sans clic : Ctrl+A surligne tout et la frappe le remplace.
+    await press('ctrl+a')
+    const all = selBox(shot())
+    check(!!all && all.h > 100, 'Ctrl+A surligne tout le document', JSON.stringify(all))
+    await press('Z')
+    await key('ctrl+s')
+    await saved(doc, 'Z', 'Ctrl+A sans clic puis frappe : le document est remplacé')
+    await restore('Ctrl+A puis frappe')
+
+    await clickAt('Bravo')
+    await press('ctrl+a')
+    await press('Right')
+    check(!selBox(shot()), 'Flèche droite après Ctrl+A retire le surlignage')
+    await press('Z')
+    await key('ctrl+s')
+    await saved(doc, `${text.slice(0, -1)}Z\n`, 'Flèche droite après Ctrl+A : curseur à la fin du document')
+    await restore('Ctrl+A puis flèche')
+
+    // Mode source : Ctrl+A est celui du champ.
+    await press('ctrl+e')
+    await press('ctrl+a')
+    await press('Z')
+    await key('ctrl+s')
+    await saved(doc, 'Z', 'Ctrl+A en mode source sélectionne le source')
+    await restore('Ctrl+A en mode source')
+    await press('ctrl+e')
+
     await clickAt('Charlie')
     await press('ctrl+shift+End')
     await press('ctrl+c')
@@ -976,6 +1003,16 @@ async function span() {
     const without = text.replace('Bravo', '')
     await saved(doc, without, 'Ctrl+X sur une sélection dans un bloc la retire')
     await pasted(without, 'Bravo', 'Ctrl+X dans un bloc puis Ctrl+V : le texte coupé est à la fin')
+
+    for (const [k, name] of [['ctrl+BackSpace', 'Ctrl+Retour arrière'], ['ctrl+Delete', 'Ctrl+Suppr']]) {
+      await clickAt('Charlie')
+      await press('End')
+      await press('ctrl+shift+Home')
+      await press(k)
+      check(!!caretBox(shot()), `${name} : curseur à l’écran`)
+      await saved(doc, rest, `${name} sur une sélection entre blocs ne retire qu’elle`)
+      await restore(name)
+    }
   } finally {
     app.kill()
   }

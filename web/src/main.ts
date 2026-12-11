@@ -3069,7 +3069,7 @@ function onKey(e: KeyboardEvent): boolean {
     const spanEdit =
       spanSel &&
       !e.altKey &&
-      (mod ? k === 'x' : e.key.length === 1 || k === 'backspace' || k === 'delete' || k === 'enter')
+      (k === 'backspace' || k === 'delete' || (mod ? k === 'x' : e.key.length === 1 || k === 'enter'))
     if (spanEdit || (mod && (k === 'z' || k === 'y'))) return true
   }
   if (pendingNow()) {
@@ -3088,6 +3088,11 @@ function onKey(e: KeyboardEvent): boolean {
   }
   if (mod && !e.altKey && e.key.toLowerCase() === 'x' && spanSel) {
     void cutSpan()
+    return true
+  }
+  // Ctrl+Retour arrière / Ctrl+Suppr : la sélection entre blocs part comme avec la touche seule.
+  if (mod && !e.altKey && spanSel && (e.key === 'Backspace' || e.key === 'Delete')) {
+    void replaceSpan('')
     return true
   }
   if (
