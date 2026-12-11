@@ -78,7 +78,27 @@ pub fn atomic_write_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result
     Ok(())
 }
 
+/// Sous Windows, un fichier qu'un autre remplacement (ou un antivirus) tient se refuse un
+/// instant : accès refusé (5) ou violation de partage (32).
+fn busy(err: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32))
+}
+
 fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    // 10 reprises, 275 ms au plus : 5 est aussi un vrai refus de droits, qui doit remonter vite.
+    let mut wait = 0;
+    loop {
+        match replace_once(from, to) {
+            Err(err) if wait < 50 && busy(&err) => {
+                wait += 5;
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+            }
+            done => return done,
+        }
+    }
+}
+
+fn replace_once(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(err) => {

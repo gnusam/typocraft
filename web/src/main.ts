@@ -3836,11 +3836,6 @@ const refreshLibrary = coalesce(async (stale) => {
   const doc = docPath
   const rev = libraryPinsRev
   const failed = (e: unknown) => renderStats(i18n.appLibraryFailed(String(e).replace(/^Error:\s*/, '')))
-  // L'index récursif est long sur un gros dossier : l'arbre s'affiche sans l'attendre.
-  const index = invoke<{ root: string; notes: NoteCard[]; truncated: boolean }>('list_notes', { tab }).catch((e) => {
-    failed(e)
-    return null
-  })
   let top: DirListing = { root: '', origin: 'launch', rel: '', doc_rel: '', dirs: [], notes: [], truncated: false }
   let listed = false
   try {
@@ -3863,7 +3858,12 @@ const refreshLibrary = coalesce(async (stale) => {
   library.setRoot(top.root)
   library.setDir(top)
   updateCrumb()
-  const all = await index
+  // L'index récursif est long sur un gros dossier : l'arbre s'affiche sans l'attendre. Lancé par
+  // le seul passage non périmé et attendu ici, il n'y en a jamais deux en cours.
+  const all = await invoke<{ root: string; notes: NoteCard[]; truncated: boolean }>('list_notes', { tab }).catch((e) => {
+    failed(e)
+    return null
+  })
   if (stale()) return
   if (all && all.root === libraryRoot) {
     library.setNotes(all.notes, all.truncated)
@@ -3916,6 +3916,7 @@ async function updateNote(note: NoteCard, patch: { tags?: string[]; starred?: bo
     tags: patch.tags ?? note.tags,
     starred: patch.starred ?? note.starred,
   })
+  library.touch(note.rel)
   await refreshLibrary()
   library.setActive(docPath || card.path)
   updateCrumb()

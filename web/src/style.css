@@ -2342,6 +2342,8 @@ html[data-theme='dark'] .settings-test-result.err {
 
 .modal-box p {
   margin: 0 0 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .modal-box .modal-error {

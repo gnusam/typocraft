@@ -7,6 +7,9 @@ import { ancestors, baseName, dirName, mergeByPath, missing, readExpanded, rows,
 /** Dossiers dépliés, mémorisés par racine. */
 const EXPANDED_KEY = 'typocraft.lib.expanded'
 
+/** Lectures de dossiers menées de front : le disque peut être lent (réseau, `~`). */
+const MAX_IN_FLIGHT = 2
+
 export type NoteCard = {
   path: string
   /** Chemin relatif au dossier de la bibliothèque, séparé par `/`. */
@@ -89,10 +92,12 @@ export function createLibrary(h: Handlers) {
   let expanded = new Set<string>()
   /** Dossiers lus, par chemin relatif ; affichés tels quels pendant qu'ils sont relus. */
   const cache = new Map<string, DirListing>()
-  /** Dossiers lus depuis le dernier rafraîchissement. */
+  /** Dossiers lus et pas invalidés depuis. */
   const fresh = new Set<string>()
   /** Dossiers en cours de lecture. */
   const pending = new Set<string>()
+  /** Lectures non revenues, celles d'une ancienne racine comprises. */
+  let inFlight = 0
   /** Chemin relatif du document de l'onglet, donné avec la liste de la racine. */
   let docRel = ''
   /** Document dont les dossiers ont déjà été dépliés : un dossier replié à la main le reste. */
@@ -119,20 +124,27 @@ export function createLibrary(h: Handlers) {
 
   const load = () => {
     for (const rel of missing(cache, expanded, fresh)) {
+      if (inFlight >= MAX_IN_FLIGHT) return
       if (pending.has(rel)) continue
       pending.add(rel)
+      inFlight++
       const asked = root
       void h.onListDir(rel).then((listing) => {
+        inFlight--
         // Racine changée entre-temps : `pending` a déjà été vidé.
-        if (asked !== root) return
+        if (asked !== root) {
+          load()
+          return
+        }
         pending.delete(rel)
-        if (listing) {
+        if (listing && listing.root === root) {
           setDir(listing)
           return
         }
         expanded.delete(rel)
         cache.delete(rel)
         persist()
+        load()
         paint()
       })
     }
@@ -144,6 +156,8 @@ export function createLibrary(h: Handlers) {
     fresh.add(listing.rel)
     if (listing.rel === '') {
       docRel = listing.doc_rel
+      // La racine arrive à chaque rafraîchissement : seul le chemin du document est relu avec elle.
+      for (const rel of ancestors(docRel)) fresh.delete(rel)
       reveal()
     }
     load()
@@ -344,7 +358,11 @@ export function createLibrary(h: Handlers) {
         row.innerHTML = `<span class="lib-dir-arrow"></span><span class="lib-dir-name"></span>`
         row.querySelector('.lib-dir-name')!.textContent = item.name
         row.onclick = () => {
-          if (!expanded.delete(item.rel)) expanded.add(item.rel)
+          // Redéplier relit le dossier.
+          if (!expanded.delete(item.rel)) {
+            expanded.add(item.rel)
+            fresh.delete(item.rel)
+          }
           persist()
           load()
           paint()
@@ -460,12 +478,12 @@ export function createLibrary(h: Handlers) {
         indexed = false
         truncated = false
         cache.clear()
+        fresh.clear()
         pending.clear()
         docRel = ''
         expanded = new Set(readExpanded(localStorage.getItem(EXPANDED_KEY), root))
         revealed = ''
       }
-      fresh.clear()
       paint()
     },
     setDir,
@@ -482,7 +500,18 @@ export function createLibrary(h: Handlers) {
     },
     setActive(path: string) {
       active = path
+      // Sous une racine de session, changer d'onglet ne relit rien : le chemin vient de la note connue.
+      const note = known.find((n) => n.path === path)
+      if (note) {
+        docRel = note.rel
+        reveal()
+        load()
+      }
       paint()
+    },
+    /** La note a changé : les dossiers qui mènent à elle seront relus au prochain rafraîchissement. */
+    touch(rel: string) {
+      for (const dir of ancestors(rel)) fresh.delete(dir)
     },
     getNotes(): NoteCard[] {
       return notes

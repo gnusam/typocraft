@@ -32,6 +32,8 @@ const MAX_ENTRIES: usize = 20_000;
 /// Sonde d'un sous-dossier de `list_dir` : entrées lues au plus par sous-dossier, et pour tout l'appel.
 const PROBE_PER_DIR: usize = 2_000;
 const PROBE_TOTAL: usize = 30_000;
+/// Sous-dossiers rendus au plus par `list_dir`, sondés ou non.
+const MAX_DIRS: usize = 2_000;
 
 /// Bornes d'une lecture : entrées visitées, notes retenues.
 #[derive(Clone, Copy)]
@@ -433,6 +435,10 @@ fn dir_with(
         if has_note(&path, depth + 1, per_dir, &mut left) == Some(false) {
             continue;
         }
+        if out.dirs.len() >= MAX_DIRS {
+            out.truncated = true;
+            break;
+        }
         let rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
         out.dirs.push(DirEntry { name, rel });
     }
@@ -784,6 +790,11 @@ mod tests {
         assert_eq!(noms(3, PROBE_TOTAL), ["deep", "doc", "photos"]);
         // Budget de l'appel épuisé : les sous-dossiers restants sont montrés sans sonde.
         assert_eq!(noms(PROBE_PER_DIR, 0), ["deep", "doc", "img", "photos", "vide"]);
+        for i in 0..MAX_DIRS {
+            std::fs::create_dir(d.join(format!("n{i}"))).unwrap();
+        }
+        let listing = dir_with(root, "", BOUNDS, PROBE_PER_DIR, 0, &meta).unwrap();
+        assert_eq!((listing.dirs.len(), listing.truncated), (MAX_DIRS, true));
         let _ = std::fs::remove_dir_all(&base);
     }
 
