@@ -644,9 +644,10 @@ async function selections() {
  * paragraphe gagne puis perde des lignes repliées. Chaque capture, comparée à celle d'avant la
  * première frappe, ne doit rien changer au-dessus de la ligne du curseur : un saut de la vue
  * décale tout le texte, et c'est insupportable en écrivant. À la fin, la page entière est
- * revenue exactement comme avant. Quatre cas : fin de paragraphe et début de ligne au milieu du
- * document, avant-dernier et dernier paragraphes à fond de page (là où le navigateur rabote
- * le défilement quand la hauteur totale diminue).
+ * revenue exactement comme avant. Cinq cas : fin de paragraphe et début de ligne au milieu du
+ * document, fin d'un paragraphe à formule en tête dont le haut est au-dessus de la vue (formule
+ * redessinée à chaque touche), avant-dernier et dernier paragraphes à fond de page (là où le
+ * navigateur rabote le défilement quand la hauteur totale diminue).
  */
 async function jumps() {
   const doc = join(work, 'doc', 'sauts.md')
@@ -665,6 +666,15 @@ async function jumps() {
     if (s === 18) {
       parts.push(`Cible au milieu : ${lorem}, ${lorem}, jusqu’à ZZMIDFIN`)
       parts.push(`Cible début de ligne ZZDEB : ${lorem}, ${lorem}, ${lorem}.`)
+    }
+    if (s === 27) {
+      // Lignes forcées (`\` en fin de ligne), courtes : même nombre de lignes affichées à tout DPI.
+      // Le mot cible reste dans le premier écran après la recherche, qui montre le haut du bloc,
+      // et la formule sort de la vue quand le curseur monte en haut de page. `\Huge X` : la ligne
+      // grandit une fois la formule dessinée, et le rendu de KaTeX ne contient que des caractères
+      // de la source (le curseur se place encore dans le paragraphe).
+      const lines = Array.from({ length: 14 }, (_, k) => `ligne ${k + 1} du paragraphe à formule, courte\\`)
+      parts.push(['Formule $\\Huge X$ en tête\\', ...lines, 'jusqu’à ZZFORM'].join('\n'))
     }
   }
   parts.push(`Avant-dernier paragraphe : ${lorem}, jusqu’à ZZPEN`)
@@ -701,10 +711,11 @@ async function jumps() {
     const steps = 24
     /**
      * `token` : le mot où l'on clique (début de mot). `end` : Fin d'abord (le mot est alors le
-     * dernier du paragraphe). `bottom` : vue poussée à fond de page avant de taper. `insert` :
-     * texte source juste après lequel les mots arrivent.
+     * dernier du paragraphe). `bottom` : vue poussée à fond de page avant de taper. `high` :
+     * curseur en haut de page, le haut de son bloc au-dessus de la vue. `insert` : texte source
+     * juste après lequel les mots arrivent.
      */
-    const scenario = async (label, token, { end, bottom, insert }) => {
+    const scenario = async (label, token, { end, bottom, high, insert }) => {
       // E2E_CAS=avant-dernier : ce seul cas (nom partiel).
       if (process.env.E2E_CAS && !label.includes(process.env.E2E_CAS)) return
       await clickOn(token)
@@ -713,9 +724,11 @@ async function jumps() {
         xdo('click', '--repeat', '40', '--delay', '30', '5')
         await sleep(800)
       } else {
-        // Curseur dans la moitié basse de la page : au-dessus, de quoi voir le moindre décalage.
-        for (let i = 0; i < 10 && (c.y < TOP + 380 || c.y > 760); i++) {
-          xdo('click', c.y < TOP + 380 ? '4' : '5')
+        // Curseur dans la moitié basse de la page (en haut avec `high`) : au-dessus, de quoi voir
+        // le moindre décalage.
+        const [lo, hi] = high ? [TOP + 100, TOP + 200] : [TOP + 380, 760]
+        for (let i = 0; i < 10 && (c.y < lo || c.y > hi); i++) {
+          xdo('click', c.y < lo ? '4' : '5')
           await sleep(400)
           c = await steady()
         }
@@ -762,6 +775,7 @@ async function jumps() {
     }
     await scenario('fin de paragraphe au milieu du document', 'ZZMIDFIN', { end: true, insert: 'jusqu’à ZZMIDFIN' })
     await scenario('début de ligne au milieu du document', 'ZZDEB', { end: false, insert: 'Cible début de ligne ' })
+    await scenario('formule en ligne, haut du bloc hors de la vue', 'ZZFORM', { end: true, high: true, insert: 'jusqu’à ZZFORM' })
     await scenario('avant-dernier paragraphe à fond de page', 'ZZPEN', { end: true, bottom: true, insert: 'jusqu’à ZZPEN' })
     await scenario('dernier paragraphe à fond de page', 'ZZLAST', { end: true, bottom: true, insert: 'jusqu’à ZZLAST' })
   } finally {

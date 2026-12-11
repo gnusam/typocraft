@@ -137,8 +137,12 @@ export function readNum(values: number[], adj: U16Adjust, i: number): number {
 }
 
 export type FetchBlocks = (from: number, count: number) => Promise<string[]>
-/** 块挂载后的回调（前端渲染的重元素：KaTeX / mermaid）。 */
-export type OnMount = (el: HTMLElement, index: number) => void
+/**
+ * 块挂载后的回调（前端渲染的重元素：KaTeX / mermaid）。
+ * `edited` : contenu remplacé dans un nœud déjà monté (`patchBlocks`, `refreshMounted`), mesuré
+ * ancré sur lui-même ; sa remesure doit garder la même ancre.
+ */
+export type OnMount = (el: HTMLElement, index: number, edited?: boolean) => void
 
 /**
  * 估算常量——**必须与 `web/src/style.css` 里的同名 CSS 变量一致**。
@@ -853,7 +857,7 @@ export class Virtualizer {
       keepShortHeaders(el)
       measured.push({ i, h: el.offsetHeight })
       // 定义改了 → 块里的图片/公式/图表要重新处理（不然还是旧内容）
-      this.onMount?.(el, i)
+      this.onMount?.(el, i, true)
     }
     if (measured.length) this.applyMeasured(measured)
   }
@@ -1003,7 +1007,7 @@ export class Virtualizer {
       e.style.top = `${this.yAt(j)}px`
     }
     // 编辑后块里的图片/公式/图表要重新处理（不然只剩裸标记）
-    for (const { i, el } of patched) this.onMount?.(el, i)
+    for (const { i, el } of patched) this.onMount?.(el, i, true)
   }
 
   /** 估算的总高（= 滚动条长度）。 */
