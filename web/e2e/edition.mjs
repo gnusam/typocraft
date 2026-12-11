@@ -950,7 +950,10 @@ async function span() {
     await clickAt('Bravo')
     await press('ctrl+a')
     await press('Right')
-    check(!selBox(shot()), 'Flèche droite après Ctrl+A retire le surlignage')
+    // À 144 dpi, WebKit n'a pas fini de repeindre à la première capture.
+    await sleep(2000)
+    const after = shot()
+    check(!selBox(after), 'Flèche droite après Ctrl+A retire le surlignage', `${JSON.stringify(selBox(after))} ${after}`)
     await press('Z')
     await key('ctrl+s')
     await saved(doc, `${text.slice(0, -1)}Z\n`, 'Flèche droite après Ctrl+A : curseur à la fin du document')

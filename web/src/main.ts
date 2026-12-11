@@ -2051,7 +2051,7 @@ function wireInput() {
   if (contentEl) {
     new MutationObserver(() => {
       applyFocusMark()
-      if (spanSel) void drawSpan()
+      if (spanSel || wholeDoc) void drawSpan()
     }).observe(contentEl, { childList: true })
   }
   if (viewZoom !== 1) void applyZoom(viewZoom)
@@ -2126,6 +2126,7 @@ function wireInput() {
       void openSearch()
       return
     }
+    if ((k === 'a' || k === 'c') && foreignField()) return
     if (k === 'a' && !e.shiftKey) {
       e.preventDefault()
       void selectAll()
@@ -2184,6 +2185,12 @@ function await_closeTab(id: string) {
 /** La touche vise un champ de saisie (proxy et mode source compris) : il la garde. */
 function inField(target: EventTarget | null): boolean {
   return !!(target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')
+}
+
+/** Champ de saisie qui a le focus, hors proxy du rendu : ses raccourcis restent les siens. */
+function foreignField(): HTMLInputElement | HTMLTextAreaElement | null {
+  const a = document.activeElement
+  return a !== proxy.ta && (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) ? a : null
 }
 
 /** 取块源码（当前块直接用缓存）。 */
@@ -2691,11 +2698,19 @@ async function revealCaret() {
   drawCaret()
 }
 
+/** Tout le document sélectionné (Ctrl+A) : le proxy en tient le texte entier, sélectionné. */
+function allSelected(): boolean {
+  const ta = proxy.ta
+  return wholeDoc && !srcModeOn && activeNorm !== '' && ta.selectionStart === 0 && ta.selectionEnd === activeNorm.length
+}
+
 async function drawSpan() {
   clearSpanPaint()
-  const ord = spanOrdered() ?? proxyRange()
-  if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) return
   const gen = ++spanPaint
+  const ord = allSelected()
+    ? { b0: 0, r0: 0, b1: v.metaCount() - 1, r1: Infinity }
+    : (spanOrdered() ?? proxyRange())
+  if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) return
   const host = overlay.getBoundingClientRect()
   for (let i = ord.b0; i <= ord.b1; i++) {
     const el = v.nodeAt(i)
@@ -2703,7 +2718,7 @@ async function drawSpan() {
     const src = i === activeBlock ? activeRaw : await sourceOf(i)
     if (gen !== spanPaint || src == null) return
     const s = i === ord.b0 ? ord.r0 : 0
-    const e = i === ord.b1 ? ord.r1 : src.length
+    const e = i === ord.b1 ? Math.min(ord.r1, src.length) : src.length
     if (e <= s) continue
     for (const r of sourceRangeRects(el, src, s, e)) {
       if (r.width < 1 || r.height < 1) continue
@@ -3086,6 +3101,15 @@ function onKey(e: KeyboardEvent): boolean {
     onEnter(e.shiftKey)
     return true
   }
+  // Tout sélectionné : une flèche ramène le curseur au début ou à la fin du document.
+  if (!mod && !e.altKey && !e.shiftKey && allSelected() && /^(Arrow(Left|Up|Right|Down)|Home|End)$/.test(e.key)) {
+    const toEnd = e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'End'
+    wholeDoc = false
+    const t = cur()
+    if (t) t.whole = false
+    queueNav(() => docEdge(toEnd, false))
+    return true
+  }
   if (mod && !e.altKey && e.key.toLowerCase() === 'x' && spanSel) {
     void cutSpan()
     return true
@@ -3282,6 +3306,7 @@ function drawCaret() {
   if (!blk || wholeDoc) {
     clearPendingLine()
     caretEl.style.display = 'none'
+    void drawSpan()
     return
   }
   let rect: DOMRect | null
@@ -4433,6 +4458,13 @@ async function saveSettings(s: Settings) {
 
 /** Ctrl+A：选中**全部源码**（不是 DOM）——直接输入就替换整个文档。 */
 async function selectAll() {
+  // Mode source ou champ (recherche, réglages) : c'est lui qu'on sélectionne.
+  const field = foreignField() ?? (srcModeOn ? srcMode : null)
+  if (field) {
+    field.focus()
+    field.select()
+    return
+  }
   const text = await invoke<string>('get_document_text', { tab: tid() })
   clearSpan()
   wholeDoc = true
@@ -4451,6 +4483,9 @@ async function selectAll() {
   }
   proxy.setValue(activeNorm, activeNorm.length)
   proxy.ta.setSelectionRange(0, activeNorm.length)
+  // Document à peine ouvert : sans le focus, la frappe qui suit serait perdue.
+  proxy.ta.focus({ preventScroll: true })
+  drawCaret()
   renderStats(i18n.appAllSelected)
 }
 
