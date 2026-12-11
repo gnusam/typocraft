@@ -227,6 +227,8 @@ export const fr = {
   libStar: 'Ajouter aux favoris',
   libNoteTags: 'Tags de la note',
   libAddTag: 'Ajouter un tag',
+  libFilter: 'Filtrer par nom',
+  libNoMatch: 'Aucun fichier ne correspond.',
   // para
   paraHeading: (level: number) => `Titre ${level}`,
   paraText: 'Corps de texte',

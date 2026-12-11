@@ -225,6 +225,8 @@ export const en: Messages = {
   libStar: 'Add to favorites',
   libNoteTags: 'Note tags',
   libAddTag: 'Add a tag',
+  libFilter: 'Filter by name',
+  libNoMatch: 'No matching file.',
   // para
   paraHeading: (level: number) => `Heading ${level}`,
   paraText: 'Body text',

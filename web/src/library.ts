@@ -1,5 +1,6 @@
 /** 笔记库：全部笔记 / 无标签 / 星标 / 标签。正文仍由编辑器打开。 */
 
+import { fuzzyRank } from './fuzzy'
 import { locale, t } from './i18n'
 import { ancestors, baseName, buildTree, dirName, readExpanded, writeExpanded, type DirNode } from './libtree'
 
@@ -45,6 +46,7 @@ export function createLibrary(h: Handlers) {
         <strong id="lib-title">${t.libAllNotes}</strong>
         <button type="button" id="lib-new" class="lib-text">${t.libNew}</button>
       </header>
+      <div class="lib-filter-row"><input id="lib-filter" class="lib-filter" type="text" spellcheck="false" autocomplete="off"></div>
       <div id="lib-tags" class="lib-tags"></div>
       <div id="lib-cards"></div>
     </section>
@@ -54,6 +56,11 @@ export function createLibrary(h: Handlers) {
   const cards = el.querySelector<HTMLElement>('#lib-cards')!
   const tagRow = el.querySelector<HTMLElement>('#lib-tags')!
   el.querySelector('#lib-new')!.addEventListener('click', () => h.onCreate())
+  // Le champ est hors de `#lib-cards` : `paint` ne le recrée pas, il garde saisie et focus.
+  const search = el.querySelector<HTMLInputElement>('#lib-filter')!
+  const searchRow = search.parentElement!
+  search.placeholder = t.libFilter
+  search.setAttribute('aria-label', t.libFilter)
 
   let notes: NoteCard[] = []
   /** Chemins récents, du plus récent au plus ancien : indépendants du dossier de notes. */
@@ -64,6 +71,10 @@ export function createLibrary(h: Handlers) {
   let expanded = new Set<string>()
   /** Document dont les dossiers ont déjà été dépliés : un dossier replié à la main le reste. */
   let revealed = ''
+  /** Saisie du filtre ; non vide, la catégorie courante est classée par score. */
+  let query = ''
+  /** Ouverture du premier résultat du filtre, pour Entrée. */
+  let openFirst: (() => void) | null = null
 
   const persist = () => {
     try {
@@ -169,6 +180,8 @@ export function createLibrary(h: Handlers) {
               ? t.libRecent
               : `#${current.tag}`
 
+    searchRow.hidden = !root && current.kind !== 'recent'
+    openFirst = null
     // La liste est reconstruite : le défilement est rendu tel quel.
     const scroll = cards.scrollTop
     cards.replaceChildren()
@@ -190,15 +203,33 @@ export function createLibrary(h: Handlers) {
       tagRow.replaceChildren()
       return
     }
-    if (list.length === 0) {
-      const p = document.createElement('p')
-      p.className = 'lib-empty'
-      p.textContent = notes.length === 0 ? t.libNoFile : t.libNoNote
-      cards.appendChild(p)
+    if (query) {
+      paintMatches(list)
+      paintTags()
+      return
     }
+    if (list.length === 0) paintEmpty(notes.length === 0 ? t.libNoFile : t.libNoNote)
     if (filter.kind === 'all') paintTree(buildTree(list), 0)
     else for (const note of list) cards.appendChild(cardRow(note, 0, true))
     paintTags()
+  }
+
+  const paintEmpty = (text: string) => {
+    const p = document.createElement('p')
+    p.className = 'lib-empty'
+    p.textContent = text
+    cards.appendChild(p)
+  }
+
+  /** Résultats du filtre : à plat, dossiers repliés compris, 200 au plus. */
+  const paintMatches = (list: NoteCard[]) => {
+    const found = fuzzyRank(query, list, (n) => ({ name: baseName(n.rel), rel: n.rel })).slice(0, 200)
+    if (found.length === 0) {
+      paintEmpty(t.libNoMatch)
+      return
+    }
+    openFirst = () => h.onOpen(found[0].path)
+    for (const note of found) cards.appendChild(cardRow(note, 0, true))
   }
 
   /** Une carte ; `flat` : hors de l'arbre, le dossier relatif passe en méta. */
@@ -259,23 +290,28 @@ export function createLibrary(h: Handlers) {
     tagRow.replaceChildren()
     tagRow.hidden = true
     if (recent.length === 0) {
-      const p = document.createElement('p')
-      p.className = 'lib-empty'
-      p.textContent = t.appRecentEmpty
-      cards.appendChild(p)
+      paintEmpty(t.appRecentEmpty)
       return
     }
-    recent.forEach((path, index) => {
+    // Le rang d'origine suit chaque chemin : c'est lui qu'attend `onOpenRecent`.
+    const entries = recent.map((path, index) => ({ path, index }))
+    const found = fuzzyRank(query, entries, ({ path }) => ({ name: fileName(path), rel: path.replace(/\\/g, '/') }))
+    if (found.length === 0) {
+      paintEmpty(t.libNoMatch)
+      return
+    }
+    if (query) openFirst = () => h.onOpenRecent(found[0].index)
+    for (const { path, index } of found) {
       const row = document.createElement('button')
       row.type = 'button'
       row.className = 'lib-card' + (path === active ? ' on' : '')
       row.title = path
       row.innerHTML = `<span class="lib-card-title"></span><span class="lib-card-meta"></span>`
-      row.querySelector('.lib-card-title')!.textContent = path.split(/[\\/]/).filter(Boolean).pop() || path
+      row.querySelector('.lib-card-title')!.textContent = fileName(path)
       row.querySelector('.lib-card-meta')!.textContent = path.replace(/[\\/][^\\/]*$/, '')
       row.onclick = () => h.onOpenRecent(index)
       cards.appendChild(row)
-    })
+    }
   }
 
   const paintTags = () => {
@@ -317,6 +353,31 @@ export function createLibrary(h: Handlers) {
     cards.scrollTop = 0
   }
 
+  const clearSearch = () => {
+    search.value = ''
+    query = ''
+    paint()
+  }
+
+  search.addEventListener('input', () => {
+    query = search.value.trim()
+    paint()
+    cards.scrollTop = 0
+  })
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && openFirst) {
+      e.preventDefault()
+      const open = openFirst
+      open()
+      clearSearch()
+    } else if (e.key === 'Escape' && search.value) {
+      // Sans quoi Échap fermerait aussi un panneau ou quitterait le plein écran.
+      e.preventDefault()
+      e.stopPropagation()
+      clearSearch()
+    }
+  })
+
   return {
     el,
     setOpen(on: boolean) {
@@ -356,6 +417,10 @@ export function createLibrary(h: Handlers) {
 /** Retrait d'une ligne de l'arbre selon sa profondeur. */
 function indent(depth: number): string {
   return `${8 + depth * 14}px`
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path
 }
 
 function fmt(ms: number): string {
