@@ -1032,6 +1032,22 @@ async function span() {
     await word('Charlie', ['ctrl+Left'], z, text.replace('deuxième bloc', 'deuxième Zbloc'), 'Ctrl+Gauche en début de bloc va au début du dernier mot du précédent')
     await word('Bravo', ['ctrl+shift+Right'], del, text.replace('\n\nCharlie', ''), 'Ctrl+Maj+Droite en fin de bloc sélectionne jusqu’au premier mot du suivant')
     await word('Delta', ['ctrl+Right'], z, text.replace('Delta', 'DeltaZ'), 'Ctrl+Droite au milieu d’un bloc inchangé')
+
+    // La sélection part du bout de Bravo, un premier saut l'amène sur Charlie : sa largeur suit.
+    const widths = []
+    const measure = async () => widths.push(selBox(shot())?.w ?? 0)
+    const span3 = ['ctrl+shift+Right', 'ctrl+shift+Right', 'ctrl+shift+Right']
+    const grow = async () => {
+      await measure()
+      await press('ctrl+shift+Left')
+      await measure()
+      await del()
+    }
+    await word('Bravo', span3.slice(0, 1), measure, text, 'Ctrl+Maj+Droite : un mot surligné')
+    await word('Bravo', span3, grow, text.replace('\n\nCharlie troisième ', ''), 'Ctrl+Maj+Gauche réduit la sélection entre blocs d’un mot')
+    check(widths[0] > 0 && widths[1] > widths[0] && widths[2] < widths[1] && widths[2] > widths[0], 'le surlignage suit la sélection mot par mot', JSON.stringify(widths))
+    await word('Bravo', span3, del, text.replace('\n\nCharlie troisième bloc', ''), 'Ctrl+Maj+Droite étend la sélection entre blocs mot par mot')
+    await word('Bravo', ['ctrl+shift+Right', 'ctrl+Left'], z, text.replace('deuxième bloc.', 'deuxième bloc.Z'), 'Ctrl+Gauche replie la sélection entre blocs sur son début')
   } finally {
     app.kill()
   }

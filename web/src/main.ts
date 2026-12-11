@@ -2820,11 +2820,25 @@ async function crossWord(dir: -1 | 1, shift: boolean) {
   await placeCaret(index, src, normToRaw(src, n), shift)
 }
 
-/** Ctrl+Gauche / Ctrl+Droite : le proxy garde la main tant que le bout mobile n'est pas au bord. */
+/**
+ * Ctrl+Gauche / Ctrl+Droite : le proxy garde la main tant que le bout mobile n'est pas au bord.
+ * Avec une sélection entre blocs, Maj l'étend ou la réduit mot par mot, sans Maj elle se replie.
+ */
 function handleWordArrow(e: KeyboardEvent): boolean {
-  const dir = e.key === 'ArrowLeft' ? -1 : 1
+  const key = e.key
+  const dir = key === 'ArrowLeft' ? -1 : 1
   const shift = e.shiftKey
   const ta = proxy.ta
+  if (spanSel) {
+    // Bord et cible se calculent dans la file : la touche précédente a pu changer de bloc.
+    queueNav(async () => {
+      if (!shift) return collapseSpan(key)
+      const n = rawToNorm(activeRaw, caretRaw)
+      if (n === (dir < 0 ? 0 : activeNorm.length)) return crossWord(dir, true)
+      await placeCaret(activeBlock, activeRaw, normToRaw(activeRaw, wordStep(activeNorm, n, dir)), true)
+    })
+    return true
+  }
   const pos = ta.selectionStart ?? 0
   const end = ta.selectionEnd ?? pos
   if (!shift && pos !== end) return false
