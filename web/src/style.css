@@ -3959,3 +3959,17 @@ textarea:focus-visible,
     display: none !important;
   }
 }
+
+/* Sidebar réduite à l'essentiel : filtre, dossiers, fichiers. Catégories (Tous, Sans étiquette,
+   Favoris, Récents, Corbeille), bouton Nouveau, étiquettes et étoiles sont retirés de l'écran :
+   les actions sont dans la barre de menu (Fichier > Nouveau, Ouverts récemment ; Système > Corbeille). */
+#lib-nav,
+.lib-list-head,
+#lib-tags,
+.lib-star {
+  display: none !important;
+}
+
+#library.side-panel #lib-list {
+  padding-top: 30px;
+}

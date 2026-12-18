@@ -387,6 +387,35 @@ function colWidthCss(w: number): string {
 const READING_KEY = 'md-reading-views-2'
 // Avant la pleine largeur, 744 s'enregistrait avec la seule taille de police : il y vaut « par défaut ».
 const READING_KEY_V1 = 'md-reading-views'
+/**
+ * Chemins des onglets fermés (le dernier fermé en fin de pile) pour Ctrl+Shift+T.
+ * Relue au démarrage : les onglets ouverts à la dernière fermeture de l'app sont rouvrables, comme
+ * dans un navigateur.
+ */
+const CLOSED_TABS_KEY = 'md-closed-tabs'
+const closedPaths: string[] = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CLOSED_TABS_KEY) ?? '[]')
+    return Array.isArray(raw) ? raw.filter((p): p is string => typeof p === 'string' && p !== '').slice(-20) : []
+  } catch {
+    return []
+  }
+})()
+let closedPathsSaved = ''
+
+/** Onglets fermés puis onglets ouverts : à la fermeture de l'app, les ouverts sont les derniers rouvrables. */
+function persistClosedTabs(): void {
+  const list = [...new Set([...closedPaths, ...tabs.map((t) => t.path).filter(Boolean)])].slice(-20)
+  const json = JSON.stringify(list)
+  if (json === closedPathsSaved) return
+  closedPathsSaved = json
+  try {
+    localStorage.setItem(CLOSED_TABS_KEY, json)
+  } catch {
+    /* stockage plein ou refusé : Ctrl+Shift+T reste limité à la session */
+  }
+}
+
 const READING_DOCK_KEY = 'md-reading-dock'
 const READING_DOCK_WIDTH_KEY = 'md-reading-dock-width'
 const READING_DOCK_MIN = 900
@@ -1265,6 +1294,7 @@ function toggleMode(): void {
 
 /** 标签栏。 */
 function renderTabBar() {
+  persistClosedTabs()
   const host = document.querySelector<HTMLElement>('#tabs')!
   const infos: TabInfo[] = tabs.map((t) => ({
     id: t.id,
@@ -1894,6 +1924,12 @@ function wireInput() {
   })
   // 更多菜单与原生菜单栏共用一套分发：Rust 侧菜单条目的 id 就是这里的 case 值。
   const runCmd = (cmd: string | undefined): void => {
+    // Menu natif Fichier > Ouverts récemment : `recent:N`, N-ième de la liste des récents.
+    const recentAt = /^recent:(\d+)$/.exec(cmd ?? '')
+    if (recentAt) {
+      openRecentDocument(Number(recentAt[1]))
+      return
+    }
     switch (cmd) {
       case 'new':
         void newDoc()
@@ -4250,9 +4286,6 @@ function openRecentDocument(index: number): void {
   })()
 }
 
-/** Chemins des onglets fermés (le dernier fermé en fin de pile) pour Ctrl+Shift+T. */
-const closedPaths: string[] = []
-
 /** Ctrl+Shift+T : rouvre le dernier onglet fermé qui avait un chemin. */
 function reopenClosedTab(): void {
   void (async () => {
@@ -4945,7 +4978,18 @@ async function resolveLocalImages(el: HTMLElement, index?: number, edited = fals
       img.removeAttribute('src')
       continue
     }
-    if (remoteImage(src)) continue
+    if (remoteImage(src)) {
+      // Image distante : sa hauteur n'est connue qu'au chargement. Sans remesure, le bloc garde sa
+      // hauteur estimée et le suivant se superpose (images Docator, https).
+      if (index !== undefined && !img.complete) {
+        const again = () => {
+          if (el.isConnected && !el.dataset.reserved) v.remeasureEl(el, !edited)
+        }
+        img.addEventListener('load', again, { once: true })
+        img.addEventListener('error', again, { once: true })
+      }
+      continue
+    }
     img.removeAttribute('src')
     if (tab !== curId || !img.isConnected) continue
     try {

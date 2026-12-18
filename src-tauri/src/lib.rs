@@ -1023,8 +1023,19 @@ fn load_settings() -> Settings {
 
 /// 写应用级设置（M6.5）。
 #[tauri::command]
-fn save_settings(settings: Settings) -> Result<(), String> {
-    app::settings::save_settings(&settings)
+fn save_settings(app: tauri::AppHandle, settings: Settings) -> Result<(), String> {
+    let changed = app::settings::load_settings().recent != settings.recent;
+    app::settings::save_settings(&settings)?;
+    // Les récents ont changé : le menu natif se reconstruit pour les montrer.
+    if changed {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(menu) = build_menu(&handle) {
+                let _ = handle.set_menu(menu);
+            }
+        });
+    }
+    Ok(())
 }
 
 /// État de la mise à jour automatique : version courante, copie éligible ou non,
@@ -1159,6 +1170,30 @@ const MENU: &[MenuGroup] = &[
     ),
 ];
 
+/// Sous-menu Fichier > Ouverts récemment : une entrée `recent:N` par fichier de `settings.recent`
+/// (le front rouvre le N-ième, `claim_recent` relit la liste sur le disque), puis « Vider la liste ».
+fn recent_submenu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Submenu<R>> {
+    use tauri::menu::{MenuItemBuilder, SubmenuBuilder};
+    let title = L { fr: "Ouverts récemment", en: "Open recent", es: "Abiertos recientemente" };
+    let mut sub = SubmenuBuilder::new(app, title.get());
+    let recent = app::settings::load_settings().recent;
+    if recent.is_empty() {
+        let none = L { fr: "Aucun fichier récent", en: "No recent files", es: "Ningún archivo reciente" };
+        sub = sub.item(&MenuItemBuilder::with_id("recent-none", none.get()).enabled(false).build(app)?);
+    } else {
+        for (i, path) in recent.iter().take(12).enumerate() {
+            let p = std::path::Path::new(path);
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+            let dir = p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            let label = format!("{name}    {dir}").replace('&', "&&");
+            sub = sub.item(&MenuItemBuilder::with_id(format!("recent:{i}"), label).build(app)?);
+        }
+        let clear = L { fr: "Vider la liste", en: "Clear list", es: "Vaciar la lista" };
+        sub = sub.separator().item(&MenuItemBuilder::with_id("recent-clear", clear.get()).build(app)?);
+    }
+    sub.build()
+}
+
 fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 
@@ -1199,7 +1234,14 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                     if let Some(accel) = accel {
                         item = item.accelerator(*accel);
                     }
-                    group.item(&item.build(app)?)
+                    let built = item.build(app)?;
+                    let group = group.item(&built);
+                    // Sous « Ouvrir… » : la liste des derniers fichiers ouverts.
+                    if *id == "open" {
+                        group.item(&recent_submenu(app)?)
+                    } else {
+                        group
+                    }
                 }
             };
         }
