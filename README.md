@@ -44,6 +44,11 @@ English | [Français](README.fr.md) | [Español](README.es.md)
 | `Ctrl+E` | Source mode |
 | `Ctrl+Shift+M` | Minimal or detailed layout |
 | `Ctrl+Shift+O` | Outline |
+| `Ctrl+B` | Bold |
+| `Ctrl+I` | Italic |
+| `Ctrl+Shift+X` | Strikethrough |
+| `` Ctrl+Shift+` `` | Inline code |
+| `Ctrl+Shift+K` | Link |
 | `F8` | Focus mode |
 
 ## Install

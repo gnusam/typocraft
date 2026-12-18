@@ -14,7 +14,15 @@
  */
 
 /** DOM 里的一个位置：文本节点 + 节点内偏移。 */
-export type DomPos = { node: Text; off: number }
+export type DomPos = {
+  node: Text
+  off: number
+  /**
+   * Espaces tapées après le dernier caractère du texte rendu : le rendu les retire en fin de
+   * paragraphe, le curseur les dépasse d'autant de cases.
+   */
+  pad?: number
+}
 
 /** 元素上的 `data-src` 区间（块内 UTF-16）。 */
 export function srcRange(el: Element): { s: number; e: number } | null {
@@ -142,7 +150,7 @@ function nodeToDomOffset(el: Element, node: Node, off: number): number {
 }
 
 /** 包含该源码偏移的**最深**元素（带 `data-src`）。 */
-function deepest(root: HTMLElement, offset: number): Element | null {
+function deepest(root: HTMLElement, offset: number, src?: string): Element | null {
   let best: Element | null = null
   let bestLen = Infinity
   const all = [root, ...Array.from(root.querySelectorAll('[data-src]'))]
@@ -159,6 +167,20 @@ function deepest(root: HTMLElement, offset: number): Element | null {
       bestLen = len
     }
   }
+  if (best || !src) return best
+  // Espaces en fin de paragraphe : l'intervalle de l'élément s'arrête au dernier caractère, le
+  // curseur est au-delà. L'élément le plus large qui finit juste avant les espaces les porte.
+  let end = -1
+  for (const el of all) {
+    if (el.tagName === 'BR') continue
+    const r = srcRange(el)
+    if (!r || r.e >= offset || !/^[ \t]+$/.test(src.slice(r.e, offset))) continue
+    if (r.e > end || (r.e === end && best && r.e - r.s > bestLen)) {
+      best = el
+      end = r.e
+      bestLen = r.e - r.s
+    }
+  }
   return best
 }
 
@@ -168,7 +190,7 @@ export function sourceToDom(
   src: string,
   offset: number,
 ): DomPos | null {
-  const el = deepest(root, offset)
+  const el = deepest(root, offset, src)
   if (!el) return null
   const r = srcRange(el)
   if (!r) return null
@@ -194,7 +216,13 @@ export function sourceToDom(
       }
     }
   }
-  return domOffsetToNode(el, ans)
+  const pos = domOffsetToNode(el, ans)
+  // Espaces en fin de texte, absentes du rendu : le curseur les parcourt quand même.
+  if (pos && ans === map.length - 1 && map[map.length - 1] !== map[0]) {
+    const tail = src.slice(r.s + map[ans], r.s + local)
+    if (tail && /^[ \t]+$/.test(tail)) pos.pad = tail.length
+  }
+  return pos
 }
 
 /** DOM 位置 → 源码偏移（块内 UTF-16）。 */
@@ -277,9 +305,22 @@ export function caretRect(
   root: HTMLElement,
   src: string,
   offset: number,
+  /** Espaces qui finissent le bloc, comptées par l'appelant (le champ de saisie a le texte à jour) : le curseur est posé après le dernier caractère affiché. */
+  trailing?: number,
 ): DOMRect | null {
-  const pos = sourceToDom(root, src, offset)
+  let pos = sourceToDom(root, src, offset)
+  if (trailing !== undefined) {
+    const last = lastTextOf(root)
+    if (last) pos = { node: last, off: last.length, pad: trailing }
+  }
   if (!pos) return null
+  // Espaces qui finissent le dernier texte du bloc : le navigateur les laisse pendre au bout de
+  // la ligne et rend le curseur avant eux. Il est posé au bord du dernier caractère, puis décalé.
+  const hang = /[ \t]+$/.exec(pos.node.data.slice(0, pos.off))
+  if (hang && pos.off === pos.node.length && lastTextOf(root) === pos.node) {
+    pos.off -= hang[0].length
+    pos.pad = (pos.pad ?? 0) + hang[0].length
+  }
   const range = document.createRange()
   try {
     range.setStart(pos.node, pos.off)
@@ -292,11 +333,34 @@ export function caretRect(
     const rs = range.getClientRects()
     if (rs.length) rect = rs[0]
   }
+  if (pos.pad && rect && rect.height > 0) {
+    // Espaces finales : la pose se fait au bord droit du dernier caractère.
+    const w = spacesWidth(pos.node.parentElement, pos.pad)
+    rect = new DOMRect(rect.left + w, rect.top, rect.width, rect.height)
+  }
   // Juste avant l'espace où une ligne se replie, WebKit ne rend aucun rectangle (0,0,0,0) :
   // l'espace n'appartient à aucune des deux lignes. Le curseur se dessinait alors hors de la
   // vue, et Origine/Fin ne trouvaient plus sa ligne. Il se pose au bord du caractère voisin.
   if (!rect || rect.height === 0) rect = besideRect(pos) ?? rect
   return rect
+}
+
+/** Largeur de `n` espaces dans la police de `el`, mesurée sur une copie invisible dans `el` même. */
+function spacesWidth(el: Element | null, n: number): number {
+  if (!el) return 4 * n
+  const probe = document.createElement('span')
+  probe.textContent = ' '.repeat(n)
+  probe.style.cssText = 'white-space:pre;position:absolute;visibility:hidden;pointer-events:none'
+  el.appendChild(probe)
+  const w = probe.getBoundingClientRect().width
+  probe.remove()
+  return w || 4 * n
+}
+
+/** Dernier texte non vide du bloc. */
+function lastTextOf(root: HTMLElement): Text | null {
+  const all = visibleTextNodes(root)
+  return all.length ? all[all.length - 1] : null
 }
 
 /** Bord droit du caractère avant `pos`, à défaut bord gauche de celui d'après, ou null. */

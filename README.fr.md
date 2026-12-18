@@ -44,6 +44,11 @@
 | `Ctrl+E` | Mode source |
 | `Ctrl+Shift+M` | Mise en page épurée ou détaillée |
 | `Ctrl+Shift+O` | Plan |
+| `Ctrl+B` | Gras |
+| `Ctrl+I` | Italique |
+| `Ctrl+Shift+X` | Barré |
+| `` Ctrl+Shift+` `` | Code en ligne |
+| `Ctrl+Shift+K` | Lien |
 | `F8` | Mode concentration |
 
 ## Installation

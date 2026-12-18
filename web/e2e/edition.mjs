@@ -979,6 +979,59 @@ async function span() {
     await press('ctrl+c')
     await pasted(text, 'Bravo', 'Ctrl+C sur une sélection dans un bloc ne copie qu’elle')
 
+    // Mise en forme au clavier : Ctrl+B et Ctrl+I entourent la sélection, une seconde frappe l'ôte.
+    await clickAt('Bravo')
+    await key(...Array(5).fill('shift+Right'))
+    await press('ctrl+b')
+    await saved(doc, text.replace('Bravo', '**Bravo**'), 'Ctrl+B met la sélection en gras')
+    await press('ctrl+z')
+    await saved(doc, text, 'Ctrl+Z annule le gras en une fois')
+    await clickAt('Bravo')
+    await key(...Array(5).fill('shift+Right'))
+    await press('ctrl+i')
+    await saved(doc, text.replace('Bravo', '*Bravo*'), 'Ctrl+I met la sélection en italique')
+    await key('ctrl+z', 'ctrl+s')
+    await sleep(500)
+    await restore('Ctrl+I')
+    await clickAt('Bravo')
+    await press('ctrl+b')
+    await type('Z')
+    await saved(doc, text.replace('Bravo', '**Z**Bravo'), 'Ctrl+B sans sélection pose une paire de marques, le texte tapé s’y place')
+    await restore('Ctrl+B sans sélection')
+
+    // Espaces successifs : chaque espace tapée avance le curseur d'une case, sans les replier en une seule.
+    await clickAt('Bravo')
+    await press('Home')
+    await key(...Array(5).fill('Right'))
+    await sleep(500)
+    const x0 = (await waitCaret()).x
+    await type(' ')
+    await sleep(500)
+    const x1 = (await waitCaret()).x
+    await type('  ')
+    await sleep(500)
+    const x3 = (await waitCaret()).x
+    check(x1 > x0 && x3 - x0 > 2.5 * (x1 - x0), 'trois espaces avancent le curseur de trois cases', `${x0} ${x1} ${x3}`)
+    await saved(doc, text.replace('Bravo', 'Bravo   '), 'trois espaces tapées sont dans le fichier')
+    await restore('espaces successifs')
+
+    // Espaces en fin de paragraphe : le rendu les retire, le curseur les parcourt quand même.
+    await clickAt('Echo')
+    await press('End')
+    const b0 = await waitCaret()
+    const e0 = b0.x
+    await type(' ')
+    await sleep(2000)
+    const b1 = await waitCaret()
+    const e1 = b1.x
+    await type('  ')
+    await sleep(500)
+    const b3 = await waitCaret()
+    const e3 = b3.x
+    check(e1 > e0 && e3 - e0 > 2.5 * (e1 - e0), 'trois espaces en fin de paragraphe avancent le curseur de trois cases', `${e0} ${e1} ${e3}`)
+    await saved(doc, text.replace('Echo cinquième bloc.', 'Echo cinquième bloc.   '), 'espaces de fin dans le fichier')
+    await restore('espaces de fin')
+
     await clickAt('Delta')
     await press('ctrl+c')
     await pasted(text, parts[3], 'Ctrl+C sans sélection copie le bloc')

@@ -1691,6 +1691,20 @@ html[data-theme='dark'] .settings-test-result.err {
   line-height: var(--md-line-h);
 }
 
+/* Espaces successifs : chacun est affiché et le curseur avance d'une case par espace tapée.
+   Seuls les conteneurs de texte seul sont concernés : un retour à la ligne entre deux blocs
+   (liste lâche, liste imbriquée) ferait une ligne vide. Le retour qui suit un `<br>` est celui de
+   la source, resté dans le DOM pour l'alignement du curseur : le `<br class="hb">` s'efface et
+   lui laisse le saut de ligne. */
+#content :is(p, h1, h2, h3, h4, h5, h6, td, th),
+#content li:not(:has(> :is(p, ul, ol, blockquote, pre, table, div, details))) {
+  white-space: pre-wrap;
+}
+
+#content br.hb {
+  display: none;
+}
+
 /* Mermaid mesure ses labels hors de #content : le style des paragraphes du
    document ne doit pas s'y appliquer, sinon ils sont rognés. */
 #content .md-mermaid p {

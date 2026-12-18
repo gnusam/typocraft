@@ -44,6 +44,11 @@ Escriba sobre la página ya renderizada y conserve archivos `.md` simples. Const
 | `Ctrl+E` | Modo código fuente |
 | `Ctrl+Shift+M` | Diseño mínimo o detallado |
 | `Ctrl+Shift+O` | Esquema |
+| `Ctrl+B` | Negrita |
+| `Ctrl+I` | Cursiva |
+| `Ctrl+Shift+X` | Tachado |
+| `` Ctrl+Shift+` `` | Código en línea |
+| `Ctrl+Shift+K` | Enlace |
 | `F8` | Modo concentración |
 
 ## Instalación

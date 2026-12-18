@@ -51,7 +51,37 @@ pub fn render_block(doc: &Document, block: &Block, defs: &DocDefs) -> String {
     highlight_code_block(&mut html, src, block);
 
     rewrite_sourcepos(&TextIndex::new(src), src, &mut html);
+    mark_hard_breaks(&mut html);
     html
+}
+
+/// Marque d'une classe `hb` chaque `<br ...>` suivi de son retour à la ligne : l'affichage garde
+/// les espaces successifs (`white-space: pre-wrap`), donc ce retour, resté dans le DOM pour
+/// l'alignement du curseur, ferait un second saut de ligne ; la feuille de style masque ces `<br>`
+/// et laisse le retour seul faire le saut. Un `<br>` de raw HTML n'est pas suivi d'un `\n` collé :
+/// il n'est pas touché.
+fn mark_hard_breaks(html: &mut String) {
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut rest = html.as_str();
+    while let Some(at) = rest.find("<br ") {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let Some(end) = tail.find('>') else {
+            out.push_str(tail);
+            rest = "";
+            break;
+        };
+        let tag = &tail[..=end];
+        if tail[end + 1..].starts_with('\n') && !tag.contains("class=") {
+            out.push_str("<br class=\"hb\" ");
+            out.push_str(&tag["<br ".len()..]);
+        } else {
+            out.push_str(tag);
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    *html = out;
 }
 
 /// 这些语言的代码块**不由前端渲染**（前端用 KaTeX / mermaid 接管），
@@ -347,6 +377,13 @@ fn offsets(value: &str, idx: &TextIndex, src: &str) -> Option<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retour_colle_au_br_marque_et_br_isole_intact() {
+        let mut h = String::from("<p>a<br data-src=\"1:1\" />\nb<br>c <br /> d<br");
+        mark_hard_breaks(&mut h);
+        assert_eq!(h, "<p>a<br class=\"hb\" data-src=\"1:1\" />\nb<br>c <br /> d<br");
+    }
+
     use super::*;
     use crate::doc::blocks::BlockIndex;
     use crate::doc::defs::DocDefs;

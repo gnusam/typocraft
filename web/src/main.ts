@@ -24,6 +24,7 @@ import {
   rawToNorm,
 } from './proxy'
 import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
+import { toggleInline, type InlineFormat } from './format'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
 import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
@@ -2187,6 +2188,13 @@ function wireInput() {
       void applyZoom(1)
       return
     }
+    // Mise en forme en ligne : Ctrl+B gras, Ctrl+I italique, Ctrl+Maj+X barré, Ctrl+Maj+` code, Ctrl+Maj+K lien.
+    const fmt = inlineFormatOf(e, k)
+    if (fmt) {
+      e.preventDefault()
+      if (!foreignField()) applyInline(fmt)
+      return
+    }
     // Ctrl+0..6 = 段落命令（Typora 的习惯）：0 → 正文，1..6 → 标题
     if (!e.shiftKey && /^[0-6]$/.test(k)) {
       e.preventDefault()
@@ -2194,6 +2202,36 @@ function wireInput() {
       return
     }
   })
+}
+
+/** Commande de mise en forme en ligne portée par la touche, s'il y en a une. */
+function inlineFormatOf(e: KeyboardEvent, k: string): InlineFormat | null {
+  if (e.altKey) return null
+  if (!e.shiftKey) return k === 'b' ? 'bold' : k === 'i' ? 'italic' : null
+  if (k === 'x') return 'strike'
+  if (k === 'k') return 'link'
+  return k === '`' || e.code === 'Backquote' ? 'code' : null
+}
+
+/**
+ * Applique la mise en forme à la sélection du champ en cours d'édition (bloc actif, ou mode source).
+ * Le résultat est écrit dans le champ puis annoncé comme une frappe : il suit la voie normale de
+ * l'édition (diff, annuler et rétablir, rendu).
+ */
+function applyInline(fmt: InlineFormat): void {
+  if (reloading > 0) return
+  let ta: HTMLTextAreaElement
+  if (srcModeOn) ta = srcMode
+  else if (activeBlock >= 0 && !wholeDoc && !spanSel && !proxy.ime.isComposing) ta = proxy.ta
+  else return
+  if (ta.readOnly) return
+  const s = ta.selectionStart ?? 0
+  const e = ta.selectionEnd ?? s
+  const r = toggleInline(ta.value, s, e, fmt)
+  if (r.value === ta.value) return
+  ta.value = r.value
+  ta.setSelectionRange(r.start, r.end)
+  ta.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 /** Ctrl+W 关标签（不能在 async 的 keydown 里 await，所以包一层）。 */
@@ -2683,6 +2721,14 @@ function caretBox(blk: HTMLElement): DOMRect | null {
   if (eolCaret && eolCaret.block === activeBlock && eolCaret.raw === caretRaw && caretRaw > 0) {
     const r = sourceRangeRects(blk, activeRaw, caretRaw - 1, caretRaw)[0]
     if (r?.height) return new DOMRect(r.right, r.top, 0, r.height)
+  }
+  // Espaces qui finissent le bloc : le rendu les retire, le curseur les parcourt. Le champ de saisie
+  // a le texte à jour même quand le bloc affiché ne l'est pas encore.
+  const ta = proxy.ta
+  const end = ta.selectionEnd ?? 0
+  const trail = /[ \t]+$/.exec(ta.value.slice(0, end))
+  if (trail && !srcModeOn && !wholeDoc && /^\s*$/.test(ta.value.slice(end)) && ta.selectionStart === end) {
+    return caretRect(blk, activeRaw, caretRaw, trail[0].length)
   }
   return caretRect(blk, activeRaw, caretRaw)
 }
