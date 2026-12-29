@@ -34,11 +34,12 @@ export type DirListing = {
   truncated: boolean
 }
 
-/** Un dossier épinglé (`list_favorites`) ; `active` : c'est la racine affichée. */
+/** Un dossier épinglé (`list_favorites`) ; `active` : ouvert pour la session, `shown` : affiché. */
 export type Favorite = {
   name: string
   path: string
   active: boolean
+  shown: boolean
 }
 
 export type LibraryFilter =
@@ -64,7 +65,8 @@ type Handlers = {
   onPickFavorite: () => void
   /** Favori désigné par son rang : le chemin reste du côté de Rust. */
   onOpenFavorite: (index: number) => void
-  onRemoveFavorite: (index: number, active: boolean) => void
+  /** `path` : le chemin affiché à ce rang, que Rust compare avant de retirer. */
+  onRemoveFavorite: (index: number, path: string, active: boolean) => void
   onLeaveFavorite: () => void
 }
 
@@ -418,7 +420,7 @@ export function createLibrary(h: Handlers) {
 
   /** Section des dossiers favoris, hors de `#lib-cards` : visible même sans dossier lisible. */
   const paintFavorites = () => {
-    favRoot.hidden = !root || favorites.some((f) => f.path === root)
+    favRoot.hidden = !root || favorites.some((f) => f.shown)
     favRoot.title = t.favPinRoot(fileName(root))
     favRoot.setAttribute('aria-label', favRoot.title)
     favBack.hidden = !favorites.some((f) => f.active)
@@ -435,7 +437,9 @@ export function createLibrary(h: Handlers) {
       drop.title = t.favRemove
       drop.onclick = (e) => {
         e.stopPropagation()
-        h.onRemoveFavorite(index, fav.active)
+        // La liste se repeint avant le second clic d'un double clic, qui viserait le favori remonté.
+        if (e.detail > 1) return
+        h.onRemoveFavorite(index, fav.path, fav.active)
       }
       // Un second clic sur le favori ouvert revient au dossier du document.
       row.onclick = () => (fav.active ? h.onLeaveFavorite() : h.onOpenFavorite(index))

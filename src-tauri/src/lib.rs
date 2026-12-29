@@ -3,7 +3,7 @@ pub mod doc;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -44,6 +44,8 @@ pub struct AppState {
     read_only: AtomicBool,
     /// Dossier de bibliothèque choisi pour la session (ligne de commande ou dialogue).
     library_root: Mutex<Option<String>>,
+    /// Décisions sur ce dossier : une ouverture de favori dépassée ne s'applique plus.
+    library_generation: AtomicU64,
     /// Notes créées vides par « Nouveau » pendant la session : fermées sans contenu, elles disparaissent.
     created_notes: Mutex<HashSet<String>>,
     /// Document ouvert depuis la bibliothèque -> dossier de l'onglet qui l'a réclamé. Ajouté
@@ -417,23 +419,41 @@ fn claim_library_note(
     claim_note(&state, &tab, &path)
 }
 
-/// Dossiers favoris, le courant marqué. Ne touche pas à leurs disques.
-#[tauri::command]
-fn list_favorites(state: tauri::State<AppState>) -> Vec<app::favorites::Favorite> {
-    let session = state.library_root.lock().unwrap().clone();
-    app::favorites::list(&app::favorites::favorites_path(), session.as_deref())
+/// Toute autre décision sur le dossier de la session périme une ouverture de favori en cours.
+fn next_generation(state: &AppState) -> u64 {
+    state.library_generation.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-/// Épingle le dossier `rel` de l'arbre de l'onglet, `''` pour la racine affichée.
+/// Pose le dossier de la session, sauf si une autre décision a été prise depuis `generation`.
+fn set_root_if_current(state: &AppState, generation: u64, dir: String) {
+    let mut root = state.library_root.lock().unwrap();
+    if state.library_generation.load(Ordering::SeqCst) == generation {
+        *root = Some(dir);
+    }
+}
+
+/// Dossiers favoris, le courant et celui affiché (`root`) marqués. Ne touche pas à leurs disques.
+#[tauri::command]
+fn list_favorites(root: String, state: tauri::State<AppState>) -> Vec<app::favorites::Favorite> {
+    let session = state.library_root.lock().unwrap().clone();
+    app::favorites::list(&app::favorites::favorites_path(), session.as_deref(), &root)
+}
+
+/// Épingle le dossier `rel` de l'arbre de l'onglet, `''` pour la racine affichée. `shown`, la
+/// racine que montre le front, ne sert qu'à refuser un arbre qui n'est plus celui de l'onglet.
 #[tauri::command]
 async fn add_favorite(
     tab: String,
     rel: String,
+    shown: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     let (root, _) = library_root(&state, &tab);
     if root.is_empty() {
         return Err(no_notes_root());
+    }
+    if !app::favorites::same_dir(&root, &shown) {
+        return Err(tr!(fr: "Le dossier affiché a changé, épinglez de nouveau", en: "The displayed folder has changed, pin it again", es: "La carpeta mostrada ha cambiado, fíjela de nuevo"));
     }
     tauri::async_runtime::spawn_blocking(move || pin_folder(&app::favorites::favorites_path(), &root, &rel))
         .await
@@ -455,14 +475,17 @@ async fn pick_favorite(app: tauri::AppHandle) -> Result<(), String> {
     app::favorites::add(&app::favorites::favorites_path(), &path.to_string_lossy())
 }
 
+/// `path`, le chemin affiché à ce rang, ne sert qu'à vérifier que la liste n'a pas changé.
 #[tauri::command]
-fn remove_favorite(index: usize) -> Result<(), String> {
-    app::favorites::remove(&app::favorites::favorites_path(), index)
+fn remove_favorite(index: usize, path: String, state: tauri::State<AppState>) -> Result<(), String> {
+    next_generation(&state);
+    app::favorites::remove(&app::favorites::favorites_path(), index, &path)
 }
 
 /// Le favori de rang `index` devient le dossier de la session, s'il se lit.
 #[tauri::command]
 async fn open_favorite(index: usize, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let generation = next_generation(&state);
     // Hors du thread principal : un lecteur réseau absent répond lentement.
     let dir = tauri::async_runtime::spawn_blocking(move || {
         readable_favorite(&app::favorites::favorites_path(), index)
@@ -470,7 +493,7 @@ async fn open_favorite(index: usize, state: tauri::State<'_, AppState>) -> Resul
     .await
     .map_err(|e| tr!(fr: "Échec de la lecture du dossier : {e}", en: "Failed to read the folder: {e}", es: "Error al leer la carpeta: {e}"))??;
     if let Some(dir) = dir {
-        *state.library_root.lock().unwrap() = Some(dir);
+        set_root_if_current(&state, generation, dir);
     }
     Ok(())
 }
@@ -488,6 +511,7 @@ fn readable_favorite(file: &Path, index: usize) -> Result<Option<String>, String
 /// Retour au dossier du document (ou du lancement).
 #[tauri::command]
 fn leave_favorite(state: tauri::State<AppState>) {
+    next_generation(&state);
     *state.library_root.lock().unwrap() = None;
 }
 
@@ -1374,6 +1398,7 @@ pub fn run() {
             }
             let st = app.state::<AppState>();
             if let Some(dir) = dir {
+                next_generation(&st);
                 *st.library_root.lock().unwrap() = Some(dir);
                 // Événement à part : un dossier seul n'a rien à ouvrir.
                 let _ = app.emit("library-root", ());
@@ -1409,6 +1434,7 @@ pub fn run() {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(library_root),
+            library_generation: AtomicU64::new(0),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
             launch_dir,
@@ -1564,10 +1590,24 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            library_generation: AtomicU64::new(0),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
             launch_dir: String::new(),
         }
+    }
+
+    #[test]
+    fn favori_lent_depasse_ne_revient_pas() {
+        let st = state_vide();
+        let lent = next_generation(&st);
+        // Retour, retrait ou autre ouverture pendant la lecture du dossier.
+        next_generation(&st);
+        set_root_if_current(&st, lent, "lent".into());
+        assert_eq!(*st.library_root.lock().unwrap(), None);
+        let courant = next_generation(&st);
+        set_root_if_current(&st, courant, "courant".into());
+        assert_eq!(st.library_root.lock().unwrap().as_deref(), Some("courant"));
     }
 
     #[test]
@@ -1587,8 +1627,9 @@ mod tests {
         pin_folder(&file, &root, "").unwrap();
         let sous = k(base.join("racine/sous"));
         assert_eq!(app::favorites::load(&file), vec![sous.clone(), root.clone()]);
-        let shown = app::favorites::list(&file, Some(&root));
-        assert_eq!(shown.iter().map(|f| f.active).collect::<Vec<_>>(), vec![false, true]);
+        let listed = app::favorites::list(&file, Some(&root), &sous);
+        assert_eq!(listed.iter().map(|f| f.active).collect::<Vec<_>>(), vec![false, true]);
+        assert_eq!(listed.iter().map(|f| f.shown).collect::<Vec<_>>(), vec![true, false]);
 
         assert_eq!(readable_favorite(&file, 0), Ok(Some(sous.clone())));
         assert_eq!(readable_favorite(&file, 7), Ok(None));
@@ -1640,6 +1681,7 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            library_generation: AtomicU64::new(0),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
             launch_dir: String::new(),
@@ -1672,6 +1714,7 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            library_generation: AtomicU64::new(0),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
             launch_dir: String::new(),
@@ -1744,6 +1787,7 @@ mod tests {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             library_root: Mutex::new(None),
+            library_generation: AtomicU64::new(0),
             created_notes: Mutex::new(HashSet::new()),
             library_pins: Mutex::new(HashMap::new()),
             launch_dir: String::new(),

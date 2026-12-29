@@ -130,6 +130,16 @@ try {
   await click(150, 65)
   await shot('16-onglet-cahier')
   check('onglet cahier : son dossier', sameSidebar('14-retour-note', '16-onglet-cahier'))
+
+  // Double-clic sur la croix : le second clic ne retire pas le favori remonté sous le curseur.
+  await click(40, 65)
+  await click(190, 171)
+  xdo('mousemove', '209', '197')
+  await sleep(300)
+  xdo('click', '--repeat', '2', '--delay', '150', '1')
+  await sleep(2500)
+  await shot('17-double-clic')
+  check('double-clic sur retirer : un seul favori parti', JSON.stringify(saved()) === JSON.stringify([root]))
 } finally {
   app?.kill()
 }

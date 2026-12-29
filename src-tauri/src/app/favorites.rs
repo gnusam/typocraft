@@ -3,6 +3,7 @@
 //! fois, à l'ajout : lire ou retirer un favori ne touche jamais à son disque.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::app::atomic::atomic_write;
 use crate::app::files::canonical_key;
@@ -25,6 +26,20 @@ pub struct Favorite {
     pub path: String,
     /// Racine actuelle de la bibliothèque.
     pub active: bool,
+    /// Dossier affiché par la bibliothèque : déjà épinglé.
+    pub shown: bool,
+}
+
+/// Couvre lecture et écriture : deux changements simultanés n'en perdent aucun.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Même dossier d'après leurs clés ; Windows ne distingue pas la casse.
+pub fn same_dir(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.to_lowercase() == b.to_lowercase()
+    } else {
+        a == b
+    }
 }
 
 /// Dernier segment, coupé sur `/` et `\` : un chemin Windows se lit aussi ailleurs.
@@ -36,22 +51,45 @@ fn label(path: &str) -> String {
         .to_string()
 }
 
-/// La liste à afficher, sans accès au disque des favoris ; `session` : dossier choisi en cours.
-pub fn list(file: &Path, session: Option<&str>) -> Vec<Favorite> {
+/// La liste à afficher, sans accès au disque des favoris ; `session` : dossier choisi en cours,
+/// `shown` : dossier affiché, qui ne sert qu'à la comparaison.
+pub fn list(file: &Path, session: Option<&str>, shown: &str) -> Vec<Favorite> {
     load(file)
         .into_iter()
         .map(|path| Favorite {
             name: label(&path),
-            active: session == Some(path.as_str()),
+            active: session.is_some_and(|dir| same_dir(dir, &path)),
+            shown: same_dir(shown, &path),
             path,
         })
         .collect()
 }
 
-/// Liste enregistrée ; fichier absent ou illisible : liste vide.
+/// Liste à afficher ; fichier absent ou illisible : liste vide.
 pub fn load(file: &Path) -> Vec<String> {
     let raw = std::fs::read_to_string(file).unwrap_or_default();
     serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Liste à réécrire : seul un fichier absent vaut liste vide. Un fichier qui n'est pas la liste
+/// attendue est mis de côté en `.bak`, une autre erreur de lecture arrête l'écriture.
+fn load_for_write(file: &Path) -> Result<Vec<String>, String> {
+    let failed = |e: std::io::Error| {
+        tr!(
+            fr: "Impossible de lire les dossiers favoris : {e}",
+            en: "Cannot read the favorite folders: {e}",
+            es: "No se pueden leer las carpetas favoritas: {e}"
+        )
+    };
+    let raw = match std::fs::read(file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e)),
+    };
+    serde_json::from_slice(&raw).or_else(|_| {
+        std::fs::rename(file, file.with_extension("json.bak")).map_err(failed)?;
+        Ok(Vec::new())
+    })
 }
 
 fn save(file: &Path, dirs: &[String]) -> Result<(), String> {
@@ -83,18 +121,21 @@ pub fn add(file: &Path, dir: &str) -> Result<(), String> {
     if !Path::new(&key).is_dir() {
         return Err(unreachable_error(&key));
     }
-    let mut dirs = load(file);
-    if dirs.contains(&key) {
+    let _writing = WRITING.lock().unwrap();
+    let mut dirs = load_for_write(file)?;
+    if dirs.iter().any(|dir| same_dir(dir, &key)) {
         return Ok(());
     }
     dirs.push(key);
     save(file, &dirs)
 }
 
-/// Retire le favori de rang `index`, joignable ou non ; hors liste, rien.
-pub fn remove(file: &Path, index: usize) -> Result<(), String> {
-    let mut dirs = load(file);
-    if index >= dirs.len() {
+/// Retire le favori de rang `index`, joignable ou non, s'il est toujours `path` ; sinon rien :
+/// la liste affichée a changé entre-temps (double clic).
+pub fn remove(file: &Path, index: usize, path: &str) -> Result<(), String> {
+    let _writing = WRITING.lock().unwrap();
+    let mut dirs = load_for_write(file)?;
+    if dirs.get(index).map(String::as_str) != Some(path) {
         return Ok(());
     }
     dirs.remove(index);
@@ -142,9 +183,47 @@ mod tests {
         assert_eq!(load(&file), vec![k(&a), k(&b)]);
         assert!(add(&file, &a.join("note.md").to_string_lossy()).is_err());
         assert!(add(&file, &dir.join("absent").to_string_lossy()).is_err());
-        remove(&file, 5).unwrap();
-        remove(&file, 0).unwrap();
+        remove(&file, 5, &k(&a)).unwrap();
+        remove(&file, 0, &k(&a)).unwrap();
         assert_eq!(load(&file), vec![k(&b)]);
+        // Second clic d'un double clic : le rang désigne maintenant un autre favori.
+        remove(&file, 0, &k(&a)).unwrap();
+        assert_eq!(load(&file), vec![k(&b)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalide_mis_de_cote_et_erreur_de_lecture_remontee() {
+        let dir = tmp("ecriture");
+        let file = dir.join("favorites.json");
+        std::fs::write(&file, "{ pas du json").unwrap();
+        add(&file, &dir.to_string_lossy()).unwrap();
+        assert_eq!(load(&file), vec![k(&dir)]);
+        let bak = dir.join("favorites.json.bak");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "{ pas du json");
+        // Un répertoire à la place du fichier : lecture refusée, rien n'est écrit.
+        let illisible = dir.join("illisible.json");
+        std::fs::create_dir_all(&illisible).unwrap();
+        assert!(add(&illisible, &dir.to_string_lossy()).is_err());
+        assert!(remove(&illisible, 0, &k(&dir)).is_err());
+        assert!(illisible.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ajouts_simultanes_tous_gardes() {
+        let dir = tmp("simultanes");
+        let file = dir.join("favorites.json");
+        let dirs: Vec<PathBuf> = (0..8).map(|i| dir.join(i.to_string())).collect();
+        for d in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::thread::scope(|s| {
+            for d in &dirs {
+                s.spawn(|| add(&file, &d.to_string_lossy()).unwrap());
+            }
+        });
+        assert_eq!(load(&file).len(), dirs.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -171,7 +250,7 @@ mod tests {
         std::fs::remove_dir_all(&parti).unwrap();
         add(&file, &reste.to_string_lossy()).unwrap();
         assert_eq!(load(&file), vec![key, k(&reste)]);
-        remove(&file, 0).unwrap();
+        remove(&file, 0, &load(&file)[0]).unwrap();
         assert_eq!(load(&file), vec![k(&reste)]);
         let _ = std::fs::remove_dir_all(&dir);
     }

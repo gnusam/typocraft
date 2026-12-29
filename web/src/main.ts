@@ -550,7 +550,7 @@ async function main() {
   library.setRecent([...settings.recent])
   void refreshFavorites()
 
-  const pending =await invoke<string[]>('take_pending_paths')
+  const pending = await invoke<string[]>('take_pending_paths')
   // 队列只在启动时填一次；刷新页面后从这里兜底，保持文档不变
   const path = pending[0] ?? sessionStorage.getItem('md-path')
 
@@ -3881,7 +3881,7 @@ const library = createLibrary({
   onPinFolder: (rel) => void pinFolder(rel),
   onPickFavorite: () => void favoriteCommand('pick_favorite').then(refreshFavorites),
   onOpenFavorite: (index) => void favoriteCommand('open_favorite', { index }).then(reroot),
-  onRemoveFavorite: (index, active) => void removeFavorite(index, active),
+  onRemoveFavorite: (index, path, active) => void removeFavorite(index, path, active),
   onLeaveFavorite: () => void favoriteCommand('leave_favorite').then(reroot),
 })
 
@@ -3941,11 +3941,14 @@ const refreshLibrary = coalesce(async (stale) => {
     if (doc === docPath) libraryDocKey = libraryKey(doc)
   }
   libraryTab = tab
+  const rerooted = top.root !== libraryRoot
   libraryRoot = top.root
   libraryOrigin = top.origin
   library.setRoot(top.root)
   library.setDir(top)
   updateCrumb()
+  // « Déjà épinglé » dépend de la racine affichée, et se calcule côté Rust.
+  if (rerooted) void refreshFavorites()
   // L'index récursif est long sur un gros dossier : l'arbre s'affiche sans l'attendre. Lancé par
   // le seul passage non périmé et attendu ici, il n'y en a jamais deux en cours.
   const all = await invoke<{ root: string; notes: NoteCard[]; truncated: boolean }>('list_notes', { tab }).catch((e) => {
@@ -3962,7 +3965,7 @@ const refreshLibrary = coalesce(async (stale) => {
 // --- Dossiers favoris ---------------------------------------------------
 
 async function refreshFavorites() {
-  library.setFavorites(await invoke<Favorite[]>('list_favorites').catch(() => []))
+  library.setFavorites(await invoke<Favorite[]>('list_favorites', { root: libraryRoot }).catch(() => []))
 }
 
 async function favoriteCommand(cmd: string, args?: Record<string, unknown>) {
@@ -3984,13 +3987,13 @@ async function reroot() {
 /** `rel` vaut pour l'arbre affiché : résolu contre son onglet, s'il est encore ouvert. */
 async function pinFolder(rel: string) {
   const tab = tabs.some((x) => x.id === libraryTab) ? libraryTab : tid()
-  await favoriteCommand('add_favorite', { tab, rel })
+  await favoriteCommand('add_favorite', { tab, rel, shown: libraryRoot })
   await refreshFavorites()
 }
 
 /** Retirer le favori ouvert revient au dossier du document : sa ligne de retour part avec lui. */
-async function removeFavorite(index: number, active: boolean) {
-  await favoriteCommand('remove_favorite', { index })
+async function removeFavorite(index: number, path: string, active: boolean) {
+  await favoriteCommand('remove_favorite', { index, path })
   if (!active) return refreshFavorites()
   await favoriteCommand('leave_favorite')
   await reroot()
