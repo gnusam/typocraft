@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(label(r"C:\Users\gab\Notes"), "Notes");
         assert_eq!(label(r"\\?\C:\Projets"), "Projets");
         assert_eq!(label(r"\\serveur\partage\Docs"), "Docs");
-        assert_eq!(label("/home/sam/notes/"), "notes");
+        assert_eq!(label("/home/gab/notes/"), "notes");
         assert_eq!(label(r"D:\"), "D:");
         assert_eq!(label("/"), "/");
     }
