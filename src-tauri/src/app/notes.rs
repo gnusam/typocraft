@@ -353,14 +353,9 @@ pub fn list_dir(root: &str, rel: &str) -> Result<DirListing, String> {
     dir_with(root, rel, BOUNDS, PROBE_PER_DIR, PROBE_TOTAL, &load_meta())
 }
 
-fn dir_with(
-    root: &str,
-    rel: &str,
-    bounds: Bounds,
-    per_dir: usize,
-    total: usize,
-    meta: &BTreeMap<String, NoteMeta>,
-) -> Result<DirListing, String> {
+/// Dossier `rel` de la racine (`''` pour elle), liens résolus : clé de la racine, clé du
+/// dossier et sa profondeur. Refusé hors de la racine ou dans un dossier que `walk` ignore.
+pub fn dir_in_root(root: &str, rel: &str) -> Result<(String, String, usize), String> {
     // Validé avant tout accès au disque.
     let segments: Vec<&str> = if rel.is_empty() { Vec::new() } else { rel.split('/').collect() };
     if !dirs_walkable(&segments) {
@@ -380,10 +375,22 @@ fn dir_with(
         Some(parts) if dirs_walkable(&parts) => parts.len(),
         _ => return Err(outside_error()),
     };
-    let dir = Path::new(&key);
-    if !dir.is_dir() {
+    if !Path::new(&key).is_dir() {
         return Err(no_dir_error());
     }
+    Ok((root_key, key, depth))
+}
+
+fn dir_with(
+    root: &str,
+    rel: &str,
+    bounds: Bounds,
+    per_dir: usize,
+    total: usize,
+    meta: &BTreeMap<String, NoteMeta>,
+) -> Result<DirListing, String> {
+    let (root_key, key, depth) = dir_in_root(root, rel)?;
+    let dir = Path::new(&key);
     let entries = std::fs::read_dir(dir).map_err(|e| {
         tr!(
             fr: "Impossible de lire {} : {e}",

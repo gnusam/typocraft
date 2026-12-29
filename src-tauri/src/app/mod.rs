@@ -1,5 +1,6 @@
 pub mod atomic;
 pub mod export;
+pub mod favorites;
 pub mod history;
 pub mod files;
 pub mod i18n;

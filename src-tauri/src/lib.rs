@@ -417,6 +417,80 @@ fn claim_library_note(
     claim_note(&state, &tab, &path)
 }
 
+/// Dossiers favoris, le courant marqué. Ne touche pas à leurs disques.
+#[tauri::command]
+fn list_favorites(state: tauri::State<AppState>) -> Vec<app::favorites::Favorite> {
+    let session = state.library_root.lock().unwrap().clone();
+    app::favorites::list(&app::favorites::favorites_path(), session.as_deref())
+}
+
+/// Épingle le dossier `rel` de l'arbre de l'onglet, `''` pour la racine affichée.
+#[tauri::command]
+async fn add_favorite(
+    tab: String,
+    rel: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let (root, _) = library_root(&state, &tab);
+    if root.is_empty() {
+        return Err(no_notes_root());
+    }
+    tauri::async_runtime::spawn_blocking(move || pin_folder(&app::favorites::favorites_path(), &root, &rel))
+        .await
+        .map_err(|e| tr!(fr: "Échec de la lecture du dossier : {e}", en: "Failed to read the folder: {e}", es: "Error al leer la carpeta: {e}"))?
+}
+
+fn pin_folder(file: &Path, root: &str, rel: &str) -> Result<(), String> {
+    let (_, dir, _) = app::notes::dir_in_root(root, rel)?;
+    app::favorites::add(file, &dir)
+}
+
+/// Épingle un dossier choisi par le dialogue natif.
+#[tauri::command]
+async fn pick_favorite(app: tauri::AppHandle) -> Result<(), String> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(());
+    };
+    let path = folder.into_path().map_err(|e| e.to_string())?;
+    app::favorites::add(&app::favorites::favorites_path(), &path.to_string_lossy())
+}
+
+#[tauri::command]
+fn remove_favorite(index: usize) -> Result<(), String> {
+    app::favorites::remove(&app::favorites::favorites_path(), index)
+}
+
+/// Le favori de rang `index` devient le dossier de la session, s'il se lit.
+#[tauri::command]
+async fn open_favorite(index: usize, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    // Hors du thread principal : un lecteur réseau absent répond lentement.
+    let dir = tauri::async_runtime::spawn_blocking(move || {
+        readable_favorite(&app::favorites::favorites_path(), index)
+    })
+    .await
+    .map_err(|e| tr!(fr: "Échec de la lecture du dossier : {e}", en: "Failed to read the folder: {e}", es: "Error al leer la carpeta: {e}"))??;
+    if let Some(dir) = dir {
+        *state.library_root.lock().unwrap() = Some(dir);
+    }
+    Ok(())
+}
+
+fn readable_favorite(file: &Path, index: usize) -> Result<Option<String>, String> {
+    let Some(dir) = app::favorites::load(file).into_iter().nth(index) else {
+        return Ok(None);
+    };
+    if std::fs::read_dir(&dir).is_err() {
+        return Err(app::favorites::unreachable_error(&dir));
+    }
+    Ok(Some(dir))
+}
+
+/// Retour au dossier du document (ou du lancement).
+#[tauri::command]
+fn leave_favorite(state: tauri::State<AppState>) {
+    *state.library_root.lock().unwrap() = None;
+}
+
 /// 给笔记库里的一篇记标签和星标。不改 Markdown 正文。
 #[tauri::command]
 fn set_note_meta(
@@ -1382,6 +1456,12 @@ pub fn run() {
             list_notes,
             list_dir,
             claim_library_note,
+            list_favorites,
+            add_favorite,
+            pick_favorite,
+            remove_favorite,
+            open_favorite,
+            leave_favorite,
             set_note_meta,
             create_note,
             discard_new_note,
@@ -1488,6 +1568,34 @@ mod tests {
             library_pins: Mutex::new(HashMap::new()),
             launch_dir: String::new(),
         }
+    }
+
+    #[test]
+    fn favori_epingle_sous_la_racine_et_injoignable_refuse() {
+        let base = std::env::temp_dir().join(format!("typocraft-epingle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("racine/sous")).unwrap();
+        std::fs::create_dir_all(base.join("voisin")).unwrap();
+        let k = |p: PathBuf| canonical_key(&p.to_string_lossy()).unwrap();
+        let root = k(base.join("racine"));
+        let file = base.join("favorites.json");
+
+        assert!(pin_folder(&file, &root, "../voisin").is_err());
+        assert!(pin_folder(&file, &root, &k(base.join("voisin"))).is_err());
+        assert!(pin_folder(&file, &root, "absent").is_err());
+        pin_folder(&file, &root, "sous").unwrap();
+        pin_folder(&file, &root, "").unwrap();
+        let sous = k(base.join("racine/sous"));
+        assert_eq!(app::favorites::load(&file), vec![sous.clone(), root.clone()]);
+        let shown = app::favorites::list(&file, Some(&root));
+        assert_eq!(shown.iter().map(|f| f.active).collect::<Vec<_>>(), vec![false, true]);
+
+        assert_eq!(readable_favorite(&file, 0), Ok(Some(sous.clone())));
+        assert_eq!(readable_favorite(&file, 7), Ok(None));
+        std::fs::remove_dir_all(&sous).unwrap();
+        assert!(readable_favorite(&file, 0).is_err());
+        assert_eq!(app::favorites::load(&file).len(), 2);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
