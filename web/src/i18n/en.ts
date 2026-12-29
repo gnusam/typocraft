@@ -225,6 +225,13 @@ export const en: Messages = {
   libFilter: 'Filter by name',
   libNoMatch: 'No matching file.',
   libPartial: 'Partial index: only files close to the root and expanded folders are covered.',
+  // dossiers favoris
+  favTitle: 'Favorite folders',
+  favAdd: 'Pin another folder…',
+  favPinRoot: (name: string) => `Pin the current folder: ${name}`,
+  favPinDir: 'Pin this folder',
+  favRemove: 'Remove from favorite folders',
+  favBack: 'Back to the document folder',
   // para
   paraHeading: (level: number) => `Heading ${level}`,
   paraText: 'Body text',

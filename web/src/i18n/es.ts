@@ -225,6 +225,13 @@ export const es: Messages = {
   libFilter: 'Filtrar por nombre',
   libNoMatch: 'Ningún archivo coincide.',
   libPartial: 'Índice parcial: solo se cubren los archivos cercanos a la raíz y las carpetas desplegadas.',
+  // dossiers favoris
+  favTitle: 'Carpetas favoritas',
+  favAdd: 'Anclar otra carpeta…',
+  favPinRoot: (name: string) => `Anclar la carpeta mostrada: ${name}`,
+  favPinDir: 'Anclar esta carpeta',
+  favRemove: 'Quitar de las carpetas favoritas',
+  favBack: 'Volver a la carpeta del documento',
   // para
   paraHeading: (level: number) => `Título ${level}`,
   paraText: 'Texto normal',

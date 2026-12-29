@@ -36,7 +36,7 @@ import { applyStatic, locale, t as i18n } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
 import { renderDiagrams, runDiagramSelfTest } from './render-diagram'
 import { elementToPng, makeExportStage, runExportSelfTest } from './exporter'
-import { createLibrary, type DirListing, type NoteCard } from './library'
+import { createLibrary, type DirListing, type Favorite, type NoteCard } from './library'
 import { makeSidePanel } from './sidepanel'
 import { UploadQueue, runS3SelfTest, testS3Config } from './s3'
 import {
@@ -548,8 +548,9 @@ async function main() {
   settings = await invoke<Settings>('load_settings')
   applySettings()
   library.setRecent([...settings.recent])
+  void refreshFavorites()
 
-  const pending = await invoke<string[]>('take_pending_paths')
+  const pending =await invoke<string[]>('take_pending_paths')
   // 队列只在启动时填一次；刷新页面后从这里兜底，保持文档不变
   const path = pending[0] ?? sessionStorage.getItem('md-path')
 
@@ -3877,6 +3878,11 @@ const library = createLibrary({
   onCreate: () => void createLibraryNote(),
   onTrash: () => trashPanel.show(),
   onTags: (note, tags) => void updateNote(note, { tags }),
+  onPinFolder: (rel) => void pinFolder(rel),
+  onPickFavorite: () => void favoriteCommand('pick_favorite').then(refreshFavorites),
+  onOpenFavorite: (index) => void favoriteCommand('open_favorite', { index }).then(reroot),
+  onRemoveFavorite: (index, active) => void removeFavorite(index, active),
+  onLeaveFavorite: () => void favoriteCommand('leave_favorite').then(reroot),
 })
 
 /** Les panneaux latéraux changent la largeur du texte : relayout à la fin, update pendant le glissement. */
@@ -3952,6 +3958,43 @@ const refreshLibrary = coalesce(async (stale) => {
     updateCrumb()
   }
 })
+
+// --- Dossiers favoris ---------------------------------------------------
+
+async function refreshFavorites() {
+  library.setFavorites(await invoke<Favorite[]>('list_favorites').catch(() => []))
+}
+
+async function favoriteCommand(cmd: string, args?: Record<string, unknown>) {
+  try {
+    await invoke(cmd, args)
+  } catch (e) {
+    renderStats(i18n.appLibraryFailed(String(e)))
+  }
+}
+
+/** Après un changement de racine voulu : sous `session`, `gotoTab` ne relance pas le parcours. */
+async function reroot() {
+  // Sans quoi un onglet changé pendant le parcours garderait la liste du précédent.
+  libraryOrigin = ''
+  libraryDocKey = null
+  await Promise.all([refreshFavorites(), refreshLibrary()])
+}
+
+/** `rel` vaut pour l'arbre affiché : résolu contre son onglet, s'il est encore ouvert. */
+async function pinFolder(rel: string) {
+  const tab = tabs.some((x) => x.id === libraryTab) ? libraryTab : tid()
+  await favoriteCommand('add_favorite', { tab, rel })
+  await refreshFavorites()
+}
+
+/** Retirer le favori ouvert revient au dossier du document : sa ligne de retour part avec lui. */
+async function removeFavorite(index: number, active: boolean) {
+  await favoriteCommand('remove_favorite', { index })
+  if (!active) return refreshFavorites()
+  await favoriteCommand('leave_favorite')
+  await reroot()
+}
 
 /**
  * Note cliquée dans la bibliothèque : Rust revérifie le chemin avant de l'autoriser.
@@ -5200,7 +5243,7 @@ async function listenOpenRequests(rest: string[]) {
       return paths.length ? paths : [event.payload]
     })
   })
-  await listen('library-root', () => void refreshLibrary())
+  await listen('library-root', () => void reroot())
   // macOS 的 Opened 事件可能早于前端监听注册；补取一次启动队列，
   // 否则冷启动用“打开方式”仍然没有反应。
   enqueueOpen(async () => [...rest, ...(await invoke<string[]>('take_pending_paths'))])

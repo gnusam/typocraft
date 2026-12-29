@@ -34,6 +34,13 @@ export type DirListing = {
   truncated: boolean
 }
 
+/** Un dossier épinglé (`list_favorites`) ; `active` : c'est la racine affichée. */
+export type Favorite = {
+  name: string
+  path: string
+  active: boolean
+}
+
 export type LibraryFilter =
   | { kind: 'all' }
   | { kind: 'untagged' }
@@ -51,7 +58,19 @@ type Handlers = {
   onCreate: () => void
   onTrash: () => void
   onTags: (note: NoteCard, tags: string[]) => void
+  /** Dossier de l'arbre à épingler, `''` pour la racine affichée. */
+  onPinFolder: (rel: string) => void
+  /** Épingle un dossier choisi par le dialogue natif. */
+  onPickFavorite: () => void
+  /** Favori désigné par son rang : le chemin reste du côté de Rust. */
+  onOpenFavorite: (index: number) => void
+  onRemoveFavorite: (index: number, active: boolean) => void
+  onLeaveFavorite: () => void
 }
+
+/** Punaise tracée : ni emoji ni police d'icônes. */
+const PIN_ICON =
+  '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5h5l-.6 4.2 2.3 2.8H3.8l2.3-2.8zM8 9.5v4.5"/></svg>'
 
 export function createLibrary(h: Handlers) {
   const el = document.createElement('aside')
@@ -64,6 +83,15 @@ export function createLibrary(h: Handlers) {
         <button type="button" id="lib-new" class="lib-text">${t.libNew}</button>
       </header>
       <div class="lib-filter-row"><input id="lib-filter" class="lib-filter" type="text" spellcheck="false" autocomplete="off"></div>
+      <div id="lib-favs">
+        <div class="lib-favs-head">
+          <span>${t.favTitle}</span>
+          <button type="button" id="lib-fav-root" class="lib-fav-tool" hidden>${PIN_ICON}</button>
+          <button type="button" id="lib-fav-add" class="lib-fav-tool" title="${t.favAdd}" aria-label="${t.favAdd}">+</button>
+        </div>
+        <div id="lib-fav-rows"></div>
+        <button type="button" id="lib-fav-back" hidden>${t.favBack}</button>
+      </div>
       <div id="lib-tags" class="lib-tags"></div>
       <div id="lib-cards"></div>
     </section>
@@ -73,6 +101,12 @@ export function createLibrary(h: Handlers) {
   const cards = el.querySelector<HTMLElement>('#lib-cards')!
   const tagRow = el.querySelector<HTMLElement>('#lib-tags')!
   el.querySelector('#lib-new')!.addEventListener('click', () => h.onCreate())
+  const favRows = el.querySelector<HTMLElement>('#lib-fav-rows')!
+  const favRoot = el.querySelector<HTMLButtonElement>('#lib-fav-root')!
+  const favBack = el.querySelector<HTMLButtonElement>('#lib-fav-back')!
+  el.querySelector('#lib-fav-add')!.addEventListener('click', () => h.onPickFavorite())
+  favRoot.addEventListener('click', () => h.onPinFolder(''))
+  favBack.addEventListener('click', () => h.onLeaveFavorite())
   // Le champ est hors de `#lib-cards` : `paint` ne le recrée pas, il garde saisie et focus.
   const search = el.querySelector<HTMLInputElement>('#lib-filter')!
   const searchRow = search.parentElement!
@@ -88,6 +122,7 @@ export function createLibrary(h: Handlers) {
   let recent: string[] = []
   let root = ''
   let active = ''
+  let favorites: Favorite[] = []
   let filter: LibraryFilter = { kind: 'all' }
   let expanded = new Set<string>()
   /** Dossiers lus, par chemin relatif ; affichés tels quels pendant qu'ils sont relus. */
@@ -357,6 +392,15 @@ export function createLibrary(h: Handlers) {
         row.style.paddingLeft = indent(item.depth)
         row.innerHTML = `<span class="lib-dir-arrow"></span><span class="lib-dir-name"></span>`
         row.querySelector('.lib-dir-name')!.textContent = item.name
+        const pin = document.createElement('span')
+        pin.className = 'lib-dir-pin'
+        pin.innerHTML = PIN_ICON
+        pin.title = t.favPinDir
+        pin.onclick = (e) => {
+          e.stopPropagation()
+          h.onPinFolder(item.rel)
+        }
+        row.appendChild(pin)
         row.onclick = () => {
           // Redéplier relit le dossier.
           if (!expanded.delete(item.rel)) {
@@ -370,6 +414,33 @@ export function createLibrary(h: Handlers) {
         cards.appendChild(row)
       }
     }
+  }
+
+  /** Section des dossiers favoris, hors de `#lib-cards` : visible même sans dossier lisible. */
+  const paintFavorites = () => {
+    favRoot.hidden = !root || favorites.some((f) => f.path === root)
+    favRoot.title = t.favPinRoot(fileName(root))
+    favRoot.setAttribute('aria-label', favRoot.title)
+    favBack.hidden = !favorites.some((f) => f.active)
+    favRows.replaceChildren()
+    favorites.forEach((fav, index) => {
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'lib-fav' + (fav.active ? ' on' : '')
+      row.title = fav.path
+      row.setAttribute('aria-current', String(fav.active))
+      row.innerHTML = `<span class="lib-fav-name"></span><span class="lib-fav-drop">×</span>`
+      row.querySelector('.lib-fav-name')!.textContent = fav.name
+      const drop = row.querySelector<HTMLElement>('.lib-fav-drop')!
+      drop.title = t.favRemove
+      drop.onclick = (e) => {
+        e.stopPropagation()
+        h.onRemoveFavorite(index, fav.active)
+      }
+      // Un second clic sur le favori ouvert revient au dossier du document.
+      row.onclick = () => (fav.active ? h.onLeaveFavorite() : h.onOpenFavorite(index))
+      favRows.appendChild(row)
+    })
   }
 
   /** Liste des récents : nom du fichier, puis son dossier en discret. Pas de tags ni de favori. */
@@ -484,9 +555,14 @@ export function createLibrary(h: Handlers) {
         expanded = new Set(readExpanded(localStorage.getItem(EXPANDED_KEY), root))
         revealed = ''
       }
+      paintFavorites()
       paint()
     },
     setDir,
+    setFavorites(next: Favorite[]) {
+      favorites = next
+      paintFavorites()
+    },
     setRecent(next: string[]) {
       recent = next
       paint()

@@ -227,6 +227,13 @@ export const fr = {
   libFilter: 'Filtrer par nom',
   libNoMatch: 'Aucun fichier ne correspond.',
   libPartial: 'Index partiel : seuls les fichiers proches de la racine et les dossiers dépliés sont couverts.',
+  // dossiers favoris
+  favTitle: 'Dossiers favoris',
+  favAdd: 'Épingler un autre dossier…',
+  favPinRoot: (name: string) => `Épingler le dossier affiché : ${name}`,
+  favPinDir: 'Épingler ce dossier',
+  favRemove: 'Retirer des dossiers favoris',
+  favBack: 'Revenir au dossier du document',
   // para
   paraHeading: (level: number) => `Titre ${level}`,
   paraText: 'Corps de texte',

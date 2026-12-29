@@ -766,6 +766,126 @@ html[data-mode='minimal'] #statusbar {
   outline: none;
 }
 
+/* Dossiers favoris, entre le filtre et l'arbre ; une longue liste défile sans chasser l'arbre. */
+#lib-favs {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  margin-bottom: 8px;
+  padding: 0 8px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lib-favs-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0 2px 8px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+}
+
+.lib-favs-head span {
+  flex: 1;
+}
+
+.lib-fav-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* `display` ci-dessus annulerait l'attribut `hidden`. */
+.lib-fav-tool[hidden] {
+  display: none;
+}
+
+.lib-fav-tool:hover {
+  background: var(--paper);
+  color: var(--fg);
+}
+
+.lib-fav,
+#lib-fav-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 4px 8px;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lib-fav:hover,
+.lib-fav.on,
+#lib-fav-back:hover {
+  background: var(--paper);
+  color: var(--fg);
+}
+
+.lib-fav.on {
+  font-weight: 650;
+  box-shadow: inset 2px 0 0 var(--fg);
+}
+
+.lib-fav-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Épingler une ligne de l'arbre, retirer un favori : au survol seulement. */
+.lib-dir-pin,
+.lib-fav-drop {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--fg-faint);
+  visibility: hidden;
+}
+
+.lib-dir:hover .lib-dir-pin,
+.lib-fav:hover .lib-fav-drop {
+  visibility: visible;
+}
+
+.lib-dir-pin:hover,
+.lib-fav-drop:hover {
+  color: var(--fg);
+}
+
+#lib-fav-back {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--fg-faint);
+}
+
+#lib-fav-back[hidden] {
+  display: none;
+}
+
 #lib-cards {
   overflow: auto;
   padding: 0 8px 16px;
