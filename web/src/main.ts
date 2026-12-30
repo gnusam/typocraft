@@ -1835,6 +1835,7 @@ function wireInput() {
   document.addEventListener('click', blockNavigation, true)
   document.addEventListener('auxclick', blockNavigation, true)
   content.addEventListener('mousedown', (e) => {
+    goal = null
     const t = e.target as HTMLElement
     // 任务列表的勾选框：点击 = 勾选/取消勾选（改源码里的 "[ ]" ↔ "[x]"）。
     if (t instanceof HTMLInputElement && t.type === 'checkbox') {
@@ -3012,6 +3013,9 @@ async function moveToBlock(index: number, dir: -1 | 1, x: number, shift: boolean
   await placeCaret(index, src, hit ?? (dir < 0 ? src.length : 0), shift)
 }
 
+/** Colonne visée par Haut / Bas, gardée à travers les lignes vides : elles n'en ont qu'une. */
+let goal: { block: number; x: number } | null = null
+
 async function crossVertical(dir: -1 | 1, shift: boolean) {
   const blk = v.nodeAt(activeBlock)
   const rect = blk ? caretBox(blk) : null
@@ -3026,7 +3030,9 @@ async function crossVertical(dir: -1 | 1, shift: boolean) {
         return
       }
     }
-    await moveToBlock(activeBlock + dir, dir, rect.left, shift)
+    const held = goal?.block === activeBlock && v.metaAt(activeBlock)?.kind === KIND.BLANK ? goal.x : rect.left
+    await moveToBlock(activeBlock + dir, dir, held, shift)
+    goal = { block: activeBlock, x: held }
     return
   }
   await moveToBlock(activeBlock + dir, dir, 0, shift)
@@ -3047,8 +3053,10 @@ async function crossHorizontal(dir: -1 | 1, shift: boolean) {
 
 /** Saut de mot au bord d'un bloc : il continue dans le bloc voisin au lieu de buter. */
 async function crossWord(dir: -1 | 1, shift: boolean) {
-  const index = activeBlock + dir
+  let index = activeBlock + dir
   if (index < 0 || index >= v.metaCount()) return
+  // Les lignes vides n'ont pas de mot : le saut les traverse (jusqu'à la dernière du document).
+  while (v.metaAt(index)?.kind === KIND.BLANK && index + dir >= 0 && index + dir < v.metaCount()) index += dir
   await v.scrollToBlock(index)
   const src = await sourceOf(index)
   if (src == null) return
