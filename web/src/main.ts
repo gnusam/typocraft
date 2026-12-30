@@ -962,7 +962,15 @@ let leaving = false
 
 /** 切到某个标签页（重建视图 + 恢复光标状态）。 */
 function gotoTab(id: string): Promise<void> {
-  const run = tabTail.then(() => showTab(id))
+  const run = tabTail.then(async () => {
+    const hadFocus = document.activeElement === proxy.ta
+    try {
+      await showTab(id)
+    } finally {
+      // `showTab` retire le focus au proxy : rendu même si la bascule échoue, sauf si un champ l'a pris.
+      if (hadFocus && document.activeElement === document.body) proxy.ta.focus({ preventScroll: true })
+    }
+  })
   tabTail = run.catch(() => {})
   return run
 }
@@ -971,10 +979,15 @@ function gotoTab(id: string): Promise<void> {
 async function showTab(id: string): Promise<void> {
   const target = tabs.find((t) => t.id === id)
   if (!target) return
-  // Les touches encore en file visent l'onglet quitté : elles s'y jouent d'abord.
-  leaving = id !== curId
-  while (id !== curId && editPending.has(curId)) await editTail.get(curId)
-  leaving = false
+  if (id !== curId) {
+    // Une lettre tapée pendant la bascule n'est ni pour l'onglet quitté, ni pour son texte encore
+    // dans le proxy quand le suivant prend sa place.
+    proxy.ta.blur()
+    // Les touches encore en file visent l'onglet quitté : elles s'y jouent d'abord.
+    leaving = true
+    while (editPending.has(curId)) await editTail.get(curId)
+    leaving = false
+  }
   if (!tabs.includes(target)) return
   if (id !== curId) {
     // La sélection entre blocs porte les offsets de l'onglet quitté.
@@ -3355,7 +3368,8 @@ function onKey(e: KeyboardEvent): boolean {
       followKey(() => enterNow(shift))
       return true
     }
-    if ((mod && !shift && key.toLowerCase() === 'x') || (shift && key === 'Delete')) {
+    // Ctrl+Maj+X barre (`inlineFormatOf`) ; Maj+Suppr retire la sélection entre blocs, comme Suppr.
+    if ((mod && !shift && key.toLowerCase() === 'x') || (shift && key === 'Delete' && (later || !spanSel))) {
       if (later) followKey(cutNow)
       else if (spanSel) void cutSpan()
       else return false
