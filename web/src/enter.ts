@@ -1,14 +1,14 @@
 /**
- * Touche Entrée dans le bloc actif, comme Typora : Entrée ouvre un nouveau paragraphe (une
- * ligne vide dans la source), Maj+Entrée revient à la ligne dans le paragraphe (un `\n`,
- * affiché grâce au rendu `hardbreaks`). Une liste, une citation, un bloc de code et un tableau
- * gardent leur marque ; Entrée sur un point de liste, une ligne de citation ou une ligne de
- * tableau vides en sort.
+ * Touche Entrée dans le bloc actif, « une ligne c'est une ligne » : dans un paragraphe, un titre,
+ * sous un filet ou sur une ligne vide, Entrée (comme Maj+Entrée) insère un seul `\n`, et chaque
+ * ligne de la source a sa ligne à l'écran (rendu `hardbreaks`, rows des lignes vides). Une liste,
+ * une citation, un bloc de code et un tableau gardent leur marque ; Entrée sur un point de liste,
+ * une ligne de citation ou une ligne de tableau vides en sort.
  *
  * Calcul pur sur le texte du proxy (source normalisée du bloc). Quand le curseur finit au bout
- * du texte derrière une simple marque (`\n\n`, `\n- `, `\n>\n> `…), cette marque n'a encore
- * aucun bloc à elle : `main.ts` la garde en attente dans le proxy et ne l'envoie qu'avec la
- * première frappe. Partir sans rien taper n'écrit donc rien.
+ * du texte derrière une marque (`\n- `, `\n>\n> `…), cette marque n'a encore aucun bloc à elle :
+ * `main.ts` la garde en attente dans le proxy et ne l'envoie qu'avec la première frappe. Une fin
+ * faite des seuls retours à la ligne s'écrit tout de suite : la ligne vide a sa place à l'écran.
  */
 
 /** Familles de blocs pour Entrée (`main.ts` les tire de `KIND`) ; `verbatim` : HTML, formule… */
@@ -46,13 +46,13 @@ export function planEnter(kind: EnterSort, text: string, tail: string, s: number
     return planEnter(kind, rest, '', s, s, shift) ?? { text: rest, caret: s, tail: '' }
   }
   const full = text + tail
-  const next = nextFull(kind, full, s, shift)
-  if (!next) return null
-  const [out, caret] = next
-  // Curseur au bout derrière une marque sans contenu : elle reste en attente.
+  const [out, caret] = nextFull(kind, full, s, shift)
+  // Curseur au bout derrière une marque sans contenu : elle reste en attente. Des retours seuls
+  // sont des lignes vides, écrites telles quelles.
   if (caret === out.length) {
     for (let i = out.indexOf('\n'); i >= 0; i = out.indexOf('\n', i + 1)) {
-      if (TAIL.test(out.slice(i))) {
+      const end = out.slice(i)
+      if (TAIL.test(end) && !/^\n+$/.test(end)) {
         const plan = { text: out.slice(0, i), caret: i, tail: out.slice(i) }
         return plan.text === text && plan.tail === tail ? null : plan
       }
@@ -62,7 +62,7 @@ export function planEnter(kind: EnterSort, text: string, tail: string, s: number
 }
 
 /** Texte entier (`full`, marque comprise) et curseur après la touche. */
-function nextFull(kind: EnterSort, full: string, c: number, shift: boolean): [string, number] | null {
+function nextFull(kind: EnterSort, full: string, c: number, shift: boolean): [string, number] {
   switch (kind) {
     case 'code':
     case 'verbatim':
@@ -70,15 +70,13 @@ function nextFull(kind: EnterSort, full: string, c: number, shift: boolean): [st
     case 'table':
       return inTable(full, c)
     case 'list':
-      return inFence(full, c) ?? inList(full, c, shift) ?? inParagraph(full, c, shift)
+      return inFence(full, c) ?? inList(full, c, shift) ?? inParagraph(full, c)
     case 'quote':
-      return inFence(full, c) ?? inQuote(full, c, shift) ?? inParagraph(full, c, shift)
+      return inFence(full, c) ?? inQuote(full, c, shift) ?? inParagraph(full, c)
     case 'rule':
-      return [full + '\n\n', full.length + 2]
-    case 'heading':
-      return inParagraph(full, c, false)
+      return [full + '\n', full.length + 1]
     default:
-      return inParagraph(full, c, shift)
+      return inParagraph(full, c)
   }
 }
 
@@ -98,19 +96,12 @@ function leave(full: string, start: number): [string, number] {
   return [out, out.length]
 }
 
-function inParagraph(full: string, c: number, shift: boolean): [string, number] | null {
-  if (shift) return insert(full, c, '\n')
-  // Les retours qui touchent le curseur sont remplacés, pas empilés : un retour simple devient
-  // une ligne vide, et la marque `\n` en attente d'un Maj+Entrée devient un nouveau paragraphe.
-  let left = c
-  let right = c
-  while (left > 0 && full[left - 1] === '\n') left--
-  while (right < full.length && full[right] === '\n') right++
-  // Début de paragraphe : un paragraphe vide au-dessus n'a pas d'écriture Markdown.
-  if (left === 0) return null
-  // Le second paragraphe commence au mot : un retrait en tête n'est pas du texte (quatre espaces
-  // en feraient même du code), et le curseur y tomberait hors du nouveau bloc.
-  return [full.slice(0, left) + '\n\n' + full.slice(right).replace(/^[ \t]+/, ''), left + 2]
+/** Un seul `\n` au curseur, début de bloc compris (ligne vide au-dessus). */
+function inParagraph(full: string, c: number): [string, number] {
+  // Pas d'espace laissé à la coupure, et la suite commence au mot : un retrait en tête n'est pas
+  // du texte (quatre espaces en feraient même du code).
+  const head = full.slice(0, c).replace(/[ \t]+$/, '')
+  return [head + '\n' + full.slice(c).replace(/^[ \t]+/, ''), head.length + 1]
 }
 
 function inCode(code: boolean, full: string, c: number): [string, number] {
