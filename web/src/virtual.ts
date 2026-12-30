@@ -587,7 +587,7 @@ export class Virtualizer {
       const meta = this.meta[m.i]
       if (!meta || meta.kind !== KIND.PARAGRAPH) continue
       // Arrondi : la hauteur mesurée d'une seule ligne peut tomber juste sous LINE_H.
-      const l = Math.round(m.h / LINE_H)
+      const l = Math.round(m.h / (LINE_H * this.scale))
       if (l < 1) continue
       chars += meta.chars
       lines += l
