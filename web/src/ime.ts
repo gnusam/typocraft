@@ -10,15 +10,19 @@
  *    部分 Windows IME 不给 `isComposing` 时的回退路径。
  */
 
+export type FieldState = { value: string; start: number; end: number }
+
 export type ImeOptions = {
-  /** 组字结束（或非组字的 input）→ 把当前 value 提交出去。 */
-  onCommit: (value: string, selectionStart: number) => void
+  /** 组字结束（或非组字的 input）→ 把当前 value 提交出去。`before` : l'état d'avant la composition, à sa fin seulement. */
+  onCommit: (value: string, selectionStart: number, before?: FieldState) => void
   /** 组字状态变化（UI 提示用）。 */
   onComposing?: (composing: boolean) => void
 }
 
 export class ImeGuard {
   private composing = false
+  private before: FieldState | undefined
+  private waiters: (() => void)[] = []
 
   constructor(
     private ta: HTMLTextAreaElement,
@@ -26,6 +30,7 @@ export class ImeGuard {
   ) {
     ta.addEventListener('compositionstart', () => {
       this.composing = true
+      this.before = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd }
       this.opt.onComposing?.(true)
     })
 
@@ -34,10 +39,13 @@ export class ImeGuard {
     })
 
     ta.addEventListener('compositionend', () => {
+      // Touche morte sous WebKitGTK : une seconde fin, sans début, suit l'`input` qui a déjà tout rendu.
+      if (!this.composing) return
       this.composing = false
       this.opt.onComposing?.(false)
       // 组字期的 value 已经带上最终文字了，这时才允许提交。
-      this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0)
+      this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, this.before)
+      for (const done of this.waiters.splice(0)) done()
     })
 
     ta.addEventListener('input', () => {
@@ -56,6 +64,14 @@ export class ImeGuard {
 
   get isComposing(): boolean {
     return this.composing
+  }
+
+  /** Résolue à la fin de la composition en cours, son texte déjà rendu par `onCommit`. */
+  whenIdle(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.composing) this.waiters.push(resolve)
+      else resolve()
+    })
   }
 
   /**

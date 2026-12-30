@@ -10,11 +10,11 @@
  */
 
 import { t } from './i18n'
-import { ImeGuard } from './ime'
+import { type FieldState, ImeGuard } from './ime'
 
 export type ProxyHandlers = {
-  /** 输入（非组字）→ 提交当前值。 */
-  onInput: (value: string, sel: number) => void
+  /** 输入（非组字）→ 提交当前值。Fin d'une composition : `before`, l'état du champ quand elle a commencé. */
+  onInput: (value: string, sel: number, before?: FieldState) => void
   /** 快捷键：返回 true 表示已处理（调用方负责 preventDefault）。 */
   onKey?: (e: KeyboardEvent) => boolean
   /** textarea 的选区变了（方向键 / Home / End）→ 重画光标。 */
@@ -38,7 +38,7 @@ export class Proxy {
     this.overlay.appendChild(ta)
 
     this.ime = new ImeGuard(ta, {
-      onCommit: (v, sel) => h.onInput(v, sel),
+      onCommit: h.onInput,
     })
 
     ta.addEventListener('keydown', (e) => {
@@ -47,16 +47,16 @@ export class Proxy {
 
     // Les flèches changent la sélection du textarea = offsets dans la source du bloc → on
     // redessine curseur et sélection. Origine/Fin natifs visent les lignes de source, pas les
-    // lignes affichées : `onKey` les reprend (main.ts `handleLineEdge`).
+    // lignes affichées : `onKey` les reprend (main.ts `lineEdge`).
     document.addEventListener('selectionchange', () => {
       if (document.activeElement === ta) h.onSelection?.()
     })
   }
 
   /** 换块：直接换内容（不在组字期才安全，调用方自己判断）。 */
-  setValue(value: string, sel: number) {
+  setValue(value: string, sel: number, end = sel) {
     this.ta.value = value
-    this.ta.setSelectionRange(sel, sel)
+    this.ta.setSelectionRange(sel, end)
   }
 
   /** 把光标矩形换算成 overlay 内的坐标，贴上去（代理 textarea = 候选窗锚点）。 */

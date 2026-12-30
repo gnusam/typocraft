@@ -214,17 +214,10 @@ let pending: { base: string; tail: string } | null = null
 /** Ligne affichée pour la marque en attente, et son bloc. */
 let pendingEl: HTMLElement | null = null
 let pendingBlock = -1
-/** Génération des saisies : celles d'avant un report de frappes (`rebaseTyping`) sont ignorées. */
+/** Génération des saisies : celles en file quand l'une d'elles change le bloc sont ignorées (`commitInput`). */
 let inputGen = 0
 /** Report de frappes attendu par une composition en cours ; exécuté à `compositionend`. */
 let deferredRebase: { expect: string; sel: number; at: number; block: number; tab: string } | null = null
-/**
- * Rafale de Retour arrière et de Suppr en bord de bloc : un seul job de la file, auquel s'ajoutent
- * les appuis arrivés avant qu'il finisse. `value` et `sel` : ce que le proxy montre au dernier état
- * confirmé ; un appui s'y ajoute tant que rien d'autre n'a été tapé.
- */
-type DeleteRun = { tab: string; value: string; sel: number; steps: { dir: -1 | 1; word: boolean }[] }
-let deleteRun: DeleteRun | null = null
 /** 每个标签一条队列：下一笔差分用上一笔已经确认的源码。 */
 const editTail = new Map<string, Promise<void>>()
 /** Éditions en attente ou en cours par onglet : le rechargement silencieux attend une file vide. */
@@ -241,6 +234,36 @@ function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<void> {
   const run = prev.then(job, job)
   editTail.set(tab, run.then(settle, settle))
   return run
+}
+
+/** Jobs en file ou en cours qui changent de bloc ou réécrivent le proxy, par onglet. */
+const following = new Map<string, number>()
+
+function followed(): boolean {
+  return (following.get(curId) ?? 0) > 0
+}
+
+/**
+ * Met en file un job qui change de bloc ou réécrit le proxy. Une saisie s'exprime dans le texte du
+ * bloc actif : jusqu'à la fin du job, les touches passent aussi par la file (`onKey`, `beforeinput`)
+ * et se jouent sur l'état qu'il laisse. À ne pas attendre depuis un job de la même file.
+ */
+function follow(job: () => Promise<void>): Promise<void> {
+  const tab = tid()
+  following.set(tab, (following.get(tab) ?? 0) + 1)
+  return enqueueTabEdit(tab, async () => {
+    try {
+      await composed()
+      if (tab === curId) await job()
+    } finally {
+      following.set(tab, (following.get(tab) ?? 1) - 1)
+    }
+  })
+}
+
+/** Attend la fin d'une composition commencée derrière une touche en file : le proxy est à elle jusque-là. */
+async function composed() {
+  while (followed() && proxy.ime.isComposing) await proxy.ime.whenIdle()
 }
 /** 当前文档的路径（空 = 还没打开）。 */
 let docPath = ''
@@ -491,20 +514,35 @@ function docLabel(): string {
 
 
 const proxy = new Proxy(overlay, {
-  onInput: (value, sel) => {
-    // Fin d'une composition commencée avant le retour d'une Entrée : le texte composé est dans
-    // le proxy, en coordonnées de l'ancien texte ; il part avec le report de frappes.
+  onInput: (value, sel, before) => {
+    // Fin d'une composition commencée avant le retour d'une saisie qui a changé le bloc : le texte
+    // composé est dans le proxy, en coordonnées de l'ancien texte ; il part avec le report de frappes.
     const late = deferredRebase
+    deferredRebase = null
+    const here = !late || (late.tab === tid() && late.block === activeBlock)
+    if (before && here && followed()) {
+      // Composé derrière une touche en file : le proxy reprend ce qu'il montrait, le texte attend son tour.
+      const from = late ? { value: late.expect, start: late.sel, end: late.sel } : before
+      const text = value.slice(from.start, value.length - (from.value.length - from.end))
+      const back = late ? { value: activeNorm, start: late.at, end: late.at } : before
+      proxy.setValue(back.value, back.start, back.end)
+      caretRaw = normToRaw(activeRaw, back.end)
+      lastTypedAt = performance.now()
+      if (text) typeLater(text)
+      return
+    }
     if (late) {
-      deferredRebase = null
       pending = null
       lastTypedAt = performance.now()
-      if (late.tab === tid() && late.block === activeBlock) rebaseTyping(late.expect, late.sel, late.at)
-      else proxy.ime.writeBack(activeNorm)
+      if (!here) {
+        proxy.ime.writeBack(activeNorm)
+        return
+      }
+      const job = carriedInput(late.expect, late.sel, late.at)
+      if (job) lastEdit = enqueueTabEdit(tid(), job)
       return
     }
     const tab = tid()
-    const block = activeBlock
     const whole = wholeDoc
     const gen = inputGen
     const now = performance.now()
@@ -513,7 +551,7 @@ const proxy = new Proxy(overlay, {
     lastTypedAt = now
     // La marque en attente fait partie de la valeur : elle part avec cette frappe.
     pending = null
-    lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, whole, value, t0, sel, gen))
+    lastEdit = enqueueTabEdit(tab, () => commitInput(tab, whole, value, t0, sel, gen))
   },
   onKey: (e) => onKey(e),
   onSelection: () => {
@@ -526,28 +564,42 @@ const proxy = new Proxy(overlay, {
 })
 proxy.ta.spellcheck = prefs.spellcheck
 srcMode.spellcheck = prefs.spellcheck
+/**
+ * Le natif écrirait au mauvais endroit : au curseur sans remplacer la sélection entre blocs, ou
+ * dans le bloc qu'une touche encore en file va quitter.
+ */
+function typesLater(): boolean {
+  return !srcModeOn && (followed() || (spanSel !== null && !wholeDoc))
+}
 // Couper sans la touche (menu) : le natif ne verrait pas la sélection entre blocs.
 proxy.ta.addEventListener('cut', (e) => {
-  if (!spanSel) return
+  if (!typesLater()) return
   e.preventDefault()
-  void cutSpan()
+  if (followed()) followKey(cutNow)
+  else void cutSpan()
 })
-// Coller sur une sélection entre blocs : le natif écrirait au curseur sans la remplacer. Une
-// image garde son chemin (écouteur du document).
+// Une image collée garde son chemin (écouteur du document).
 proxy.ta.addEventListener(
   'paste',
   (e) => {
     const data = e.clipboardData
-    if (!spanSel || srcModeOn || wholeDoc || !data) return
+    if (!data || !typesLater()) return
     if ([...data.items].some((it) => it.type.startsWith('image/'))) return
     e.preventDefault()
     const text = data.getData('text/plain')
     // Lecture seule ou rechargement en cours : rien ne part.
     if (!text || proxy.ta.readOnly) return
-    void replaceSpan(text.replace(/\r\n?/g, '\n'))
+    typeLater(text.replace(/\r\n?/g, '\n'))
   },
   true,
 )
+// Une composition, elle, ne s'annule pas : son texte est repris à la fin (`onInput`).
+proxy.ta.addEventListener('beforeinput', (e) => {
+  if (proxy.ime.isComposing || !typesLater()) return
+  e.preventDefault()
+  const text = e.inputType === 'insertLineBreak' ? '\n' : e.data
+  if (text) typeLater(text)
+})
 
 // --- 打开 ---------------------------------------------------------------
 
@@ -903,10 +955,27 @@ function syncTopbarHeight() {
   document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`)
 }
 
+/** Bascules d'onglet en cours, l'une derrière l'autre : la dernière demandée reste affichée. */
+let tabTail: Promise<void> = Promise.resolve()
+/** Une bascule attend la file de l'onglet encore affiché. */
+let leaving = false
+
 /** 切到某个标签页（重建视图 + 恢复光标状态）。 */
-async function gotoTab(id: string): Promise<void> {
+function gotoTab(id: string): Promise<void> {
+  const run = tabTail.then(() => showTab(id))
+  tabTail = run.catch(() => {})
+  return run
+}
+
+/** Le corps de `gotoTab` : ne jamais l'appeler directement, ni appeler `gotoTab` d'ici. */
+async function showTab(id: string): Promise<void> {
   const target = tabs.find((t) => t.id === id)
   if (!target) return
+  // Les touches encore en file visent l'onglet quitté : elles s'y jouent d'abord.
+  leaving = id !== curId
+  while (id !== curId && editPending.has(curId)) await editTail.get(curId)
+  leaving = false
+  if (!tabs.includes(target)) return
   if (id !== curId) {
     // La sélection entre blocs porte les offsets de l'onglet quitté.
     clearSpan()
@@ -961,6 +1030,8 @@ async function gotoTab(id: string): Promise<void> {
 async function closeTab(id: string): Promise<boolean> {
   const t = tabs.find((x) => x.id === id)
   if (!t) return true
+  await editTail.get(id)
+  if (!tabs.includes(t)) return true
   if (t.dirty) {
     if (t.id !== curId) await gotoTab(t.id)
     const choice = await askSave(tabTitle(t))
@@ -1005,6 +1076,8 @@ async function saveTab(t: Tab): Promise<boolean> {
     return doSaveAs()
   }
   try {
+    // Les frappes encore en file font partie de ce qu'on enregistre.
+    await editTail.get(t.id)
     await invoke<string>('save_document', { tab: t.id })
     t.dirty = false
     t.conflict = false
@@ -1734,6 +1807,10 @@ function clearRecent() {
 // --- 输入接线 -----------------------------------------------------------
 
 function wireInput() {
+  // Document vide au clic, mais une frappe encore en file a pu le remplir.
+  const clickEmpty = async () => {
+    if (v.metaCount() === 0) beginEmptyEdit()
+  }
   // 点击渲染层 → 把点击位置换算成源码偏移 → 激活该块。
   // La webview est l'application : un lien ne doit jamais la faire naviguer. Le mousedown
   // ci-dessous ouvre les liens externes dans le navigateur, mais le click qui suit gardait son
@@ -1774,27 +1851,29 @@ function wireInput() {
     if (!blk) {
       if (v.metaCount() === 0) {
         e.preventDefault()
-        beginEmptyEdit()
+        void follow(clickEmpty)
       }
       return
     }
-    const index = Number(blk.dataset.index)
-    if (!Number.isFinite(index)) return
+    const at = trackPoint(blk, e.clientX, e.clientY)
+    if (!at) return
     e.preventDefault() // 别让浏览器把焦点/原生光标抢走
-    const seq = ++dragSeq
+    if (proxy.ime.isComposing) return
+    dragSeq++
+    dragAt = null
     const shift = e.shiftKey
     // Le preventDefault ci-dessus retire aussi au navigateur le double clic (mot) et le triple
     // clic (paragraphe) : ils sont refaits ici, sur la source du bloc. Pas de glissé derrière.
     const clicks = shift ? 1 : Math.min(e.detail, 3)
     dragging = clicks < 2
     const para = clicks === 3 ? (t.closest?.('p, li, h1, h2, h3, h4, h5, h6, td, th') as HTMLElement | null) : null
-    void (async () => {
+    void follow(async () => {
+      const { index, x, y } = at()
       if (shift && activeBlock >= 0) {
         dragBlock = activeBlock
         dragRaw = anchorRaw()
       }
-      await activateAt(index, e.clientX, e.clientY)
-      if (seq !== dragSeq) return
+      await activateAt(index, x, y)
       if (clicks >= 2) {
         if (index === activeBlock) selectUnit(clicks, para && blk.contains(para) ? para : null)
         return
@@ -1806,23 +1885,28 @@ function wireInput() {
         spanSel = { aBlock: dragBlock, aRaw: dragRaw, fBlock: index, fRaw: caretRaw }
         void drawSpan()
       }
-    })()
+    })
   })
   document.addEventListener('mousemove', (e) => {
-    if (!dragging || e.buttons !== 1 || srcModeOn || wholeDoc) return
-    const el = document.elementFromPoint(e.clientX, e.clientY)
-    const hit = el?.closest?.('.blk') as HTMLElement | null
-    if (!hit) return
-    const index = Number(hit.dataset.index)
-    if (!Number.isFinite(index) || dragBlock < 0) return
+    if (!dragging || e.buttons !== 1 || srcModeOn) return
+    // Un seul job en file pour tous les points d'un glissé : il prend le dernier.
+    const queued = dragAt !== null
+    dragAt = { x: e.clientX, y: e.clientY }
+    if (queued) return
     const seq = dragSeq
-    void (async () => {
+    void follow(async () => {
+      if (seq !== dragSeq || !dragAt) return
+      const { x, y } = dragAt
+      dragAt = null
+      const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('.blk')
+      const index = Number(hit?.dataset.index ?? NaN)
+      if (!Number.isFinite(index) || dragBlock < 0 || wholeDoc) return
       const src = await sourceOf(index)
       const node = v.nodeAt(index)
-      if (seq !== dragSeq || src == null || !node) return
+      if (src == null || !node) return
       // Point sans équivalent dans la source : on garde la sélection telle quelle plutôt que de
       // la ramener au début du bloc.
-      const raw = pointToSource(node, src, e.clientX, e.clientY)
+      const raw = pointToSource(node, src, x, y)
       if (raw === null) return
       if (index === dragBlock && raw === dragRaw) {
         if (spanSel) clearSpan()
@@ -1836,7 +1920,7 @@ function wireInput() {
         proxy.ta.setSelectionRange(n, n)
         drawCaret()
       }
-    })()
+    })
   })
   document.addEventListener('mouseup', () => {
     dragging = false
@@ -1854,10 +1938,15 @@ function wireInput() {
       if (e.shiftKey) return
       e.preventDefault()
       const blk = t.closest?.('.blk') as HTMLElement | null
-      const index = blk ? Number(blk.dataset.index) : NaN
+      const at = blk && trackPoint(blk, e.clientX, e.clientY)
       void (async () => {
         // 先把光标落到右键的那块里，菜单里的命令才知道改谁
-        if (Number.isFinite(index)) await activateAt(index, e.clientX, e.clientY)
+        if (at && !proxy.ime.isComposing) {
+          await follow(() => {
+            const { index, x, y } = at()
+            return activateAt(index, x, y)
+          })
+        }
         ctxMenu.show(e.clientX, e.clientY)
       })()
     },
@@ -1877,7 +1966,7 @@ function wireInput() {
     const t = e.target as HTMLElement
     if (t.closest?.('.blk')) return
     e.preventDefault()
-    beginEmptyEdit()
+    void follow(clickEmpty)
   })
 
   // 旧按钮（兼容快捷键脚本 / 验收脚本）：仍然保留在 DOM 里，只是藏在 #toolbar。
@@ -2164,7 +2253,7 @@ function wireInput() {
     ) {
       e.preventDefault()
       const toEnd = e.key === 'End'
-      queueNav(async () => {
+      void follow(async () => {
         await docEdge(toEnd, false)
         proxy.ta.focus({ preventScroll: true })
       })
@@ -2265,6 +2354,17 @@ function inlineFormatOf(e: KeyboardEvent, k: string): InlineFormat | null {
  */
 function applyInline(fmt: InlineFormat): void {
   if (reloading > 0) return
+  if (!srcModeOn && followed()) {
+    followKey(async () => {
+      if (activeBlock < 0 || wholeDoc || spanSel || srcModeOn || proxy.ta.readOnly) return
+      cancelPending()
+      const r = toggleInline(activeNorm, proxy.ta.selectionStart, proxy.ta.selectionEnd, fmt)
+      if (r.value === activeNorm) return
+      proxy.setValue(r.value, r.start, r.end)
+      await commitInput(tid(), false, r.value, performance.now(), r.start)
+    })
+    return
+  }
   let ta: HTMLTextAreaElement
   if (srcModeOn) ta = srcMode
   else if (activeBlock >= 0 && !wholeDoc && !spanSel && !proxy.ime.isComposing) ta = proxy.ta
@@ -2310,6 +2410,7 @@ async function activateBlock(
   focus = true,
   keepSpan = false,
 ) {
+  await composed()
   if (proxy.ime.isComposing) return
   const blk = v.nodeAt(index)
   if (!blk) return
@@ -2325,7 +2426,8 @@ async function activateBlock(
   proxy.setValue(activeNorm, rawToNorm(activeRaw, caretRaw))
   // `focus=false`：查找面板在用的时候**不能抢焦点** ——
   // 焦点一走，用户接着打的字就打到文档里去了（查找框里打字却改到了正文）。
-  if (focus) proxy.ta.focus({ preventScroll: true })
+  // Pareil pour un onglet que l'on quitte : la suite de la frappe n'est plus pour lui.
+  if (focus && !leaving) proxy.ta.focus({ preventScroll: true })
   drawCaret()
   updateDirtyUI()
 }
@@ -2352,9 +2454,22 @@ async function holdActive(index: number, src: string | null, caret: number, focu
   drawCaret()
 }
 
+/**
+ * Point d'un clic mis en file : il reste sur le bloc cliqué si les éditions d'avant le déplacent
+ * ou en changent l'index. Null hors d'un bloc.
+ */
+function trackPoint(blk: HTMLElement, x: number, y: number): (() => { index: number; x: number; y: number }) | null {
+  const index = Number(blk.dataset.index)
+  if (!Number.isFinite(index)) return null
+  const top = blk.getBoundingClientRect().top
+  return () => {
+    if (blk.isConnected) return { index: Number(blk.dataset.index), x, y: y + blk.getBoundingClientRect().top - top }
+    return { index: Number(blockNear(x, y)?.dataset.index ?? index), x, y }
+  }
+}
+
 /** 点击渲染层 → 换算成源码偏移 → 激活该块。 */
 async function activateAt(index: number, x: number, y: number) {
-  if (proxy.ime.isComposing) return
   const src = await sourceOf(index)
   if (src === null) return
   const blk = v.nodeAt(index)
@@ -2413,11 +2528,13 @@ async function jumpToFootnote(sup: HTMLElement) {
   } catch {
     /* 转义坏了就按原样查 */
   }
-  const idx = await invoke<number | null>('footnote_block', { tab: tid(), label })
-  if (idx === null || idx === undefined) return
-  await v.scrollToBlock(idx)
-  const src = await sourceOf(idx)
-  if (src !== null) await activateBlock(idx, src, 0)
+  await follow(async () => {
+    const idx = await invoke<number | null>('footnote_block', { tab: tid(), label })
+    if (idx === null || idx === undefined) return
+    await v.scrollToBlock(idx)
+    const src = await sourceOf(idx)
+    if (src !== null) await activateBlock(idx, src, 0)
+  })
 }
 
 /**
@@ -2430,10 +2547,11 @@ async function toggleTask(input: HTMLInputElement) {
   const li = input.closest('li') as HTMLElement | null
   const blk = li?.closest('.blk') as HTMLElement | null
   if (!li || !blk) return
-  const index = Number(blk.dataset.index)
   const checked = input.checked
   const tab = tid()
   lastEdit = enqueueTabEdit(tab, async () => {
+    // Relu dans la file : une édition d'avant a pu décaler les blocs.
+    const index = Number(blk.dataset.index)
     const src =
       tab === curId && !wholeDoc && index === activeBlock
         ? activeRaw
@@ -2489,21 +2607,15 @@ function beginEmptyEdit(focus = true) {
  * 用这一笔执行时已经确认的源码做差分。
  * 全文模式替换的是差分区间，不能拿插入的那几个字去盖掉整篇。
  */
-async function commitInput(
-  tab: string,
-  block: number,
-  whole: boolean,
-  value: string,
-  t0: number,
-  sel?: number,
-  gen = inputGen,
-) {
+async function commitInput(tab: string, whole: boolean, value: string, t0: number, sel?: number, gen = inputGen) {
   const t = tabs.find((x) => x.id === tab)
   if (!t) return
-  // Frappe déjà reportée dans un autre bloc par `rebaseTyping`.
+  // Texte d'un bloc qu'une saisie d'avant a changé : déjà écrit, ou reporté par `carriedInput`.
   if (gen !== inputGen) return
-  if (!whole && block < 0) return
   const onScreen = tab === curId
+  // Le bloc se lit ici avec sa source : relevé à la frappe, il ne serait plus forcément le sien.
+  const block = onScreen ? activeBlock : t.activeBlock
+  if (!whole && block < 0) return
   const baseRaw = whole ? t.fullRaw : onScreen ? activeRaw : t.activeRaw
   const baseNorm = whole ? normalizeSource(baseRaw) : onScreen ? activeNorm : t.activeNorm
   const d = diff(baseNorm, value)
@@ -2528,13 +2640,17 @@ async function commitInput(
   })
   if (whole) t.fullRaw = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
   const tInvoke = performance.now()
+  await composed()
   applyEdit(out, false, tab, value)
-  if (tab === curId && !whole && sel !== undefined) {
-    // Le bloc confirmé n'est pas le texte envoyé (bloc coupé, curseur rendu dans un autre bloc ou
-    // dans le même à un autre endroit) et des frappes ont suivi : elles sont à reporter.
-    if (proxy.ta.value !== activeNorm && activeNorm !== value) {
-      rebaseTyping(value, sel)
-    } else if (activeBlock === block && proxy.ta.value === activeNorm && sel <= activeNorm.length) {
+  if (tab === curId && sel !== undefined) {
+    if (activeNorm !== value) {
+      // Le bloc confirmé n'est pas le texte envoyé (bloc coupé, curseur rendu dans un autre bloc ou
+      // dans le même à un autre endroit) : les saisies en file, prises dans l'ancien texte, sont
+      // périmées. Les frappes qui ont suivi sont à reporter, avant que la suite de la file (une
+      // flèche) ne change de bloc.
+      if (proxy.ta.value === activeNorm) inputGen++
+      else await carriedInput(value, sel)?.()
+    } else if (!whole && activeBlock === block && proxy.ta.value === activeNorm && sel <= activeNorm.length) {
       // Même bloc : le curseur reste où la saisie l'a laissé (une insertion répétée comme
       // `\n- ` dans une liste se place de plusieurs façons ; Rust prend la dernière).
       caretRaw = normToRaw(activeRaw, sel)
@@ -2551,21 +2667,15 @@ async function commitInput(
 }
 
 /**
- * Des frappes sont arrivées pendant une édition qui a changé le bloc actif (Entrée puis la
- * première lettre du nouveau paragraphe, tapées très vite) : elles sont dans le proxy en
- * coordonnées de l'ancien texte, et leurs éditions en file aussi. Rejouées telles quelles, elles
- * écriraient à de mauvais offsets. On les reporte dans le bloc confirmé et on les renvoie en une
- * fois ; les éditions en file, périmées, sont ignorées (`inputGen`).
+ * Des frappes sont arrivées pendant une saisie qui a changé le bloc actif (la lettre qui fait un
+ * nouveau bloc, tapée très vite) : elles sont dans le proxy en coordonnées de l'ancien texte, et
+ * leurs éditions en file aussi. Rejouées telles quelles, elles écriraient à de mauvais offsets. On
+ * les reporte dans le bloc confirmé et on rend l'édition qui les renvoie en une fois ; les éditions
+ * en file, périmées, sont ignorées (`inputGen`).
  *
  * Pendant une composition (touche morte, IME), le proxy ne peut pas être réécrit : le report
  * attend `compositionend` (voir `onInput`), avec le curseur confirmé relevé maintenant.
  */
-function rebaseTyping(expect: string, sel: number, at?: number) {
-  const job = carriedInput(expect, sel, at)
-  if (job) lastEdit = enqueueTabEdit(tid(), job)
-}
-
-/** Le report de `rebaseTyping` : pose le texte reporté dans le proxy et rend l'édition à envoyer. */
 function carriedInput(expect: string, sel: number, at = rawToNorm(activeRaw, caretRaw)): (() => Promise<void>) | null {
   inputGen++
   if (proxy.ime.isComposing) {
@@ -2582,9 +2692,8 @@ function carriedInput(expect: string, sel: number, at = rawToNorm(activeRaw, car
   drawCaret()
   if (!next) return null
   const tab = tid()
-  const block = activeBlock
   const gen = inputGen
-  return () => commitInput(tab, block, false, text, performance.now(), caret, gen)
+  return () => commitInput(tab, false, text, performance.now(), caret, gen)
 }
 
 /** 源码模式：差分对着上一笔已确认的全文，成功后才改 srcRaw 和待保存。 */
@@ -2709,11 +2818,12 @@ function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?
 type SpanSel = { aBlock: number; aRaw: number; fBlock: number; fRaw: number }
 let spanSel: SpanSel | null = null
 let spanPaint = 0
-let navTail: Promise<void> = Promise.resolve()
 let dragging = false
 let dragSeq = 0
 let dragBlock = -1
 let dragRaw = 0
+/** Dernier point du glissé, pas encore pris par son job. */
+let dragAt: { x: number; y: number } | null = null
 
 function clearSpanPaint() {
   overlay.querySelectorAll('.md-sel').forEach((n) => n.remove())
@@ -2776,10 +2886,6 @@ function caretBox(blk: HTMLElement): DOMRect | null {
     return caretRect(blk, activeRaw, caretRaw, trail[0].length)
   }
   return caretRect(blk, activeRaw, caretRaw)
-}
-
-function queueNav(job: () => Promise<void>) {
-  navTail = navTail.then(job, job)
 }
 
 /** Le curseur est entièrement à l'écran. */
@@ -2850,6 +2956,7 @@ async function drawSpan() {
 }
 
 async function placeCaret(block: number, src: string, raw: number, shift: boolean) {
+  await composed()
   raw = Math.max(0, Math.min(raw, src.length))
   eolCaret = null
   if (shift) {
@@ -2937,34 +3044,6 @@ async function crossWord(dir: -1 | 1, shift: boolean) {
   await placeCaret(index, src, normToRaw(src, n), shift)
 }
 
-/**
- * Ctrl+Gauche / Ctrl+Droite : le proxy garde la main tant que le bout mobile n'est pas au bord.
- * Avec une sélection entre blocs, Maj l'étend ou la réduit mot par mot, sans Maj elle se replie.
- */
-function handleWordArrow(e: KeyboardEvent): boolean {
-  const key = e.key
-  const dir = key === 'ArrowLeft' ? -1 : 1
-  const shift = e.shiftKey
-  const ta = proxy.ta
-  if (spanSel) {
-    // Bord et cible se calculent dans la file : la touche précédente a pu changer de bloc.
-    queueNav(async () => {
-      if (!shift) return collapseSpan(key)
-      const n = rawToNorm(activeRaw, caretRaw)
-      if (n === (dir < 0 ? 0 : activeNorm.length)) return crossWord(dir, true)
-      await placeCaret(activeBlock, activeRaw, normToRaw(activeRaw, wordStep(activeNorm, n, dir)), true)
-    })
-    return true
-  }
-  const pos = ta.selectionStart ?? 0
-  const end = ta.selectionEnd ?? pos
-  if (!shift && pos !== end) return false
-  const focus = ta.selectionDirection === 'backward' ? pos : end
-  if (focus !== (dir < 0 ? 0 : ta.value.length)) return false
-  queueNav(() => crossWord(dir, shift))
-  return true
-}
-
 async function collapseSpan(key: string) {
   const ord = spanOrdered()
   clearSpan()
@@ -2978,24 +3057,26 @@ async function collapseSpan(key: string) {
   await activateBlock(block, src, raw)
 }
 
-async function replaceSpan(text: string) {
+/** Remplace la sélection entre blocs ; faux s'il n'y avait rien à remplacer. */
+async function replaceSpanNow(text: string): Promise<boolean> {
   const ord = spanOrdered()
-  if (!ord || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) {
-    clearSpan()
-    return
-  }
-  const tab = tid()
-  const m0 = v.metaAt(ord.b0)
-  const m1 = v.metaAt(ord.b1)
-  if (!m0 || !m1) return
-  const start = m0.u16_start + ord.r0
-  const end = m1.u16_start + ord.r1
-  const inserted = text.replace(/\n/g, eolOf(activeRaw))
+  const m0 = ord && v.metaAt(ord.b0)
+  const m1 = ord && v.metaAt(ord.b1)
   clearSpan()
-  lastEdit = enqueueTabEdit(tab, async () => {
-    const out = await invoke<EditOut>('edit', { tab, start, end, text: inserted })
-    applyEdit(out, false, tab)
-    await syncSourceView(tab)
+  if (!m0 || !m1 || (ord.b0 === ord.b1 && ord.r0 === ord.r1)) return false
+  const tab = tid()
+  const inserted = text.replace(/\n/g, eolOf(activeRaw))
+  const out = await invoke<EditOut>('edit', { tab, start: m0.u16_start + ord.r0, end: m1.u16_start + ord.r1, text: inserted })
+  await composed()
+  applyEdit(out, false, tab)
+  return true
+}
+
+/** Texte tapé ou collé derrière une touche en file, ou sur une sélection entre blocs. */
+function typeLater(text: string) {
+  followKey(async () => {
+    if (srcModeOn || proxy.ta.readOnly) return
+    if (!spanSel || !(await replaceSpanNow(text))) await insertNow(text)
   })
 }
 
@@ -3031,41 +3112,64 @@ async function cutSpan() {
   // Une édition appliquée pendant la copie (Ctrl+Z, frappe en file) déplace les offsets.
   const rev = cur()?.rev
   if (!(await copySpan())) return
-  if (proxy.ta.readOnly || tab !== tid() || cur()?.rev !== rev || JSON.stringify(spanOrdered()) !== cut) return
-  await replaceSpan('')
+  followKey(async () => {
+    if (proxy.ta.readOnly || tab !== tid() || cur()?.rev !== rev || JSON.stringify(spanOrdered()) !== cut) return
+    await replaceSpanNow('')
+  })
 }
 
-function handleArrow(e: KeyboardEvent): boolean {
-  const key = e.key
-  const shift = e.shiftKey
-  const ta = proxy.ta
-  const pos = ta.selectionStart ?? 0
-  const end = ta.selectionEnd ?? pos
-  if (!shift && pos !== end && !spanSel) return false
-  if (spanSel && !shift) {
-    queueNav(() => collapseSpan(key))
-    return true
+/** Touche mise en file ; comme au calme, la vue revient d'abord sur le curseur. */
+function followKey(job: () => Promise<void>) {
+  lastEdit = follow(async () => {
+    if (activeBlock >= 0 && !wholeDoc && !srcModeOn && !caretVisible()) await revealCaret()
+    await composed()
+    await job()
+  })
+}
+
+/** La touche de déplacement reste au proxy : son effet tient dans le bloc actif. */
+function movesNatively(key: string, shift: boolean, mod: boolean): boolean {
+  const { value, selectionStart: s, selectionEnd: e, selectionDirection } = proxy.ta
+  if (wholeDoc) return shift || mod || !allSelected() || key.startsWith('Page')
+  if (activeBlock < 0) return true
+  if (spanSel || !key.startsWith('Arrow')) return false
+  const folds = !shift && s !== e
+  if (key === 'ArrowUp' || key === 'ArrowDown') return mod || folds
+  // Avec Maj, c'est le bout mobile de la sélection qui doit toucher le bord du bloc.
+  return folds || (selectionDirection === 'backward' ? s : e) !== (key === 'ArrowLeft' ? 0 : value.length)
+}
+
+/** Déplacement joué dans la file, sur le bloc et la sélection qu'y ont laissés les touches d'avant. */
+async function moveCaret(key: string, shift: boolean, mod: boolean) {
+  if (srcModeOn) return
+  cancelPending()
+  const dir = /^(ArrowLeft|ArrowUp|Home|PageUp)$/.test(key) ? -1 : 1
+  const page = key.startsWith('Page')
+  if (allSelected() && !shift && !mod && !page) {
+    // Tout sélectionné : la touche ramène le curseur au début ou à la fin du document.
+    wholeDoc = false
+    const t = cur()
+    if (t) t.whole = false
+    return docEdge(dir > 0, false)
   }
-  if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    const dir = key === 'ArrowLeft' ? -1 : 1
-    // Avec Maj, c'est le bout mobile de la sélection du proxy qui doit toucher le bord du bloc.
-    const focus = ta.selectionDirection === 'backward' ? pos : end
-    const atStart = shift ? focus === 0 : pos === 0 && end === 0
-    const atEnd = shift ? focus === ta.value.length : pos === ta.value.length && end === ta.value.length
-    if (!spanSel && ((dir < 0 && !atStart) || (dir > 0 && !atEnd))) return false
-    if (spanSel && ((dir < 0 && pos > 0) || (dir > 0 && pos < ta.value.length))) {
-      queueNav(async () => {
-        const src = activeRaw
-        const step = dir < 0 ? Math.max(0, caretRaw - 1) : Math.min(src.length, caretRaw + 1)
-        await placeCaret(activeBlock, src, step, true)
-      })
-      return true
+  if (wholeDoc || activeBlock < 0) return
+  if (page) return pageMove(dir, shift)
+  if (key === 'Home' || key === 'End') return mod ? docEdge(dir > 0, shift) : lineEdge(dir > 0, shift)
+  if (spanSel && !shift) return collapseSpan(key)
+  const { selectionStart: s, selectionEnd: e, selectionDirection } = proxy.ta
+  const folds = !shift && s !== e
+  if (key === 'ArrowUp' || key === 'ArrowDown') {
+    if (mod) return
+    if (folds) {
+      const n = dir < 0 ? s : e
+      proxy.ta.setSelectionRange(n, n)
+      caretRaw = normToRaw(activeRaw, n)
     }
-    queueNav(() => crossHorizontal(dir, shift))
-    return true
+    return crossVertical(dir, shift)
   }
-  queueNav(() => crossVertical(key === 'ArrowUp' ? -1 : 1, shift))
-  return true
+  const step = folds && !mod ? { start: s, end: e } : cutAt(activeNorm, selectionDirection === 'backward' ? s : e, dir, mod)
+  if (!step) return mod ? crossWord(dir, shift) : crossHorizontal(dir, shift)
+  await applyLineEdge({ at: normToRaw(activeRaw, dir < 0 ? step.start : step.end), wrap: false }, shift)
 }
 
 /** Cible d'Origine / Fin : offset brut, et fin d'une ligne repliée (`eolCaret`). */
@@ -3117,10 +3221,7 @@ function lineEdgeTarget(toEnd: boolean): LineEdge | null {
   return { at: normToRaw(activeRaw, n), wrap }
 }
 
-/**
- * Pose le curseur sur la cible, la sélection étendue avec Maj et repliée sans. Sans sélection
- * entre blocs, rien n'est attendu : la sélection du proxy est posée avant la touche suivante.
- */
+/** Pose le curseur sur la cible dans le bloc actif, la sélection étendue avec Maj et repliée sans. */
 async function applyLineEdge({ at, wrap }: LineEdge, shift: boolean) {
   const block = activeBlock
   if (spanSel) {
@@ -3138,31 +3239,14 @@ async function applyLineEdge({ at, wrap }: LineEdge, shift: boolean) {
 /**
  * Origine / Fin, avec ou sans Maj : début ou fin de la ligne affichée, comme dans Typora. Le
  * proxy tient la source du bloc sur ses lignes de source (`white-space: pre`) : ses Origine/Fin
- * natifs prenaient tout un paragraphe replié, et le marqueur d'un point de liste. Il ne garde la
- * main que dans un bloc de code (lignes affichées = lignes de source). Curseur hors de la vue :
- * elle revient dessus avant la mesure ; ligne qui ne se mesure pas : bouts de la ligne de source.
+ * natifs prenaient tout un paragraphe replié, et le marqueur d'un point de liste. Bouts de la ligne
+ * de source dans un bloc de code (lignes affichées = lignes de source) ou quand la ligne affichée
+ * ne se mesure pas.
  */
-function handleLineEdge(e: KeyboardEvent): boolean {
-  if (v.metaAt(activeBlock)?.kind === KIND.CODE) return false
-  const toEnd = e.key === 'End'
-  const shift = e.shiftKey
-  const now = !spanSel && caretVisible() ? lineEdgeTarget(toEnd) : null
-  if (now) {
-    void applyLineEdge(now, shift)
-    return true
-  }
-  queueNav(async () => {
-    // Curseur à l'écran, même près d'un bord : la vue ne bouge pas.
-    if (!caretVisible()) await revealCaret()
-    if (activeBlock < 0 || wholeDoc || srcModeOn) return
-    let target = lineEdgeTarget(toEnd)
-    if (!target) {
-      const line = sourceLine()
-      target = { at: normToRaw(activeRaw, toEnd ? line.end : line.start), wrap: false }
-    }
-    await applyLineEdge(target, shift)
-  })
-  return true
+async function lineEdge(toEnd: boolean, shift: boolean) {
+  const line = sourceLine()
+  const target = v.metaAt(activeBlock)?.kind === KIND.CODE ? null : lineEdgeTarget(toEnd)
+  await applyLineEdge(target ?? { at: normToRaw(activeRaw, toEnd ? line.end : line.start), wrap: false }, shift)
 }
 
 /** Ctrl+Origine / Ctrl+Fin : début ou fin du document, la sélection étendue jusque-là avec Maj. */
@@ -3247,7 +3331,11 @@ function onKey(e: KeyboardEvent): boolean {
       (k === 'backspace' || k === 'delete' || (mod ? k === 'x' : e.key.length === 1 || k === 'enter'))
     if (spanEdit || (mod && (k === 'z' || k === 'y'))) return true
   }
-  if (pendingNow()) {
+  // Derrière une touche en file, le bloc et le proxy ne sont pas encore ceux que la touche trouvera :
+  // elle attend son tour, et tout se lit à l'exécution.
+  const later = followed()
+  const busy = (editPending.get(tid()) ?? 0) > 0
+  if (!later && pendingNow()) {
     // Retour arrière : la marque disparaît, le curseur revient au bout du bloc.
     if (e.key === 'Backspace' && !mod) {
       cancelPending()
@@ -3255,129 +3343,35 @@ function onKey(e: KeyboardEvent): boolean {
     }
     if (!keepsPending(e)) cancelPending()
   }
-  // Curseur hors de la vue : elle revient dessus pour la touche qui le déplace ou qui édite.
-  // La touche suit son cours, une navigation passe après dans la même file.
-  if (
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !proxy.ime.isComposing &&
-    (/^(Arrow(Left|Right|Up|Down)|Home|End|Backspace|Delete|Enter)$/.test(e.key) || (!mod && e.key.length === 1)) &&
-    !caretVisible()
-  ) {
-    queueNav(revealCaret)
-  }
-  if (e.key === 'Enter' && !mod && !e.altKey && !spanSel && !srcModeOn && !wholeDoc && activeBlock >= 0) {
-    // Pendant une composition, Entrée choisit le mot (ImeGuard l'a déjà bloquée).
-    if (e.isComposing || e.keyCode === 229 || proxy.ime.isComposing) return false
-    onEnter(e.shiftKey)
-    return true
-  }
-  // Maj+Suppr coupe : elle reste au natif.
-  if (
-    (e.key === 'Backspace' || (e.key === 'Delete' && !e.shiftKey)) &&
-    !e.altKey &&
-    !spanSel &&
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !e.isComposing &&
-    e.keyCode !== 229 &&
-    !proxy.ime.isComposing &&
-    onDelete(e.key === 'Backspace' ? -1 : 1, mod)
-  ) {
-    return true
-  }
-  // Tout sélectionné : une flèche ramène le curseur au début ou à la fin du document.
-  if (!mod && !e.altKey && !e.shiftKey && allSelected() && /^(Arrow(Left|Up|Right|Down)|Home|End)$/.test(e.key)) {
-    const toEnd = e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'End'
-    wholeDoc = false
-    const t = cur()
-    if (t) t.whole = false
-    queueNav(() => docEdge(toEnd, false))
-    return true
-  }
-  if (mod && !e.altKey && e.key.toLowerCase() === 'x' && spanSel) {
-    void cutSpan()
-    return true
-  }
-  // Ctrl+Retour arrière / Ctrl+Suppr : la sélection entre blocs part comme avec la touche seule.
-  if (mod && !e.altKey && spanSel && (e.key === 'Backspace' || e.key === 'Delete')) {
-    void replaceSpan('')
-    return true
-  }
-  if (
-    spanSel &&
-    !mod &&
-    !e.altKey &&
-    (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter')
-  ) {
-    const text = e.key === 'Enter' ? '\n' : e.key.length === 1 ? e.key : ''
-    void replaceSpan(text)
-    return true
-  }
-  if (
-    !mod &&
-    !e.altKey &&
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !proxy.ime.isComposing &&
-    (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
-  ) {
-    if (handleArrow(e)) return true
-  }
-  if (
-    mod &&
-    !e.altKey &&
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !proxy.ime.isComposing &&
-    (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
-    handleWordArrow(e)
-  ) {
-    return true
-  }
-  if (
-    !mod &&
-    !e.altKey &&
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !proxy.ime.isComposing &&
-    (e.key === 'Home' || e.key === 'End') &&
-    handleLineEdge(e)
-  ) {
-    return true
-  }
-  if (
-    mod &&
-    !e.altKey &&
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !proxy.ime.isComposing &&
-    (e.key === 'Home' || e.key === 'End')
-  ) {
-    const toEnd = e.key === 'End'
+  // Pendant une composition, Entrée choisit le mot (ImeGuard l'a déjà bloquée).
+  if (!srcModeOn && !e.altKey && !e.isComposing && e.keyCode !== 229 && !proxy.ime.isComposing) {
+    const key = e.key
     const shift = e.shiftKey
-    queueNav(() => docEdge(toEnd, shift))
-    return true
-  }
-  if (
-    !mod &&
-    !e.altKey &&
-    !srcModeOn &&
-    !wholeDoc &&
-    activeBlock >= 0 &&
-    !proxy.ime.isComposing &&
-    (e.key === 'PageUp' || e.key === 'PageDown')
-  ) {
-    const dir = e.key === 'PageUp' ? -1 : 1
-    const shift = e.shiftKey
-    queueNav(() => pageMove(dir, shift))
-    return true
+    // Curseur hors de la vue : elle revient dessus pour la touche qui le déplace ou qui édite.
+    // Une touche en file le fait elle-même (`followKey`).
+    const native = /^(Arrow(Left|Right)|Backspace|Delete)$/.test(key) || (!mod && key.length === 1)
+    if (native && !later && !wholeDoc && activeBlock >= 0 && !caretVisible()) void enqueueTabEdit(tid(), revealCaret)
+    if (key === 'Enter' && !mod) {
+      followKey(() => enterNow(shift))
+      return true
+    }
+    if ((mod && !shift && key.toLowerCase() === 'x') || (shift && key === 'Delete')) {
+      if (later) followKey(cutNow)
+      else if (spanSel) void cutSpan()
+      else return false
+      return true
+    }
+    if (key === 'Backspace' || key === 'Delete') {
+      const dir = key === 'Backspace' ? -1 : 1
+      if (!later && !spanSel && deletesNatively(dir)) return false
+      followKey(() => deleteNow(dir, mod))
+      return true
+    }
+    if (/^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(key) || (!mod && /^Page(Up|Down)$/.test(key))) {
+      if (!busy && movesNatively(key, shift, mod)) return false
+      followKey(() => moveCaret(key, shift, mod))
+      return true
+    }
   }
   if (!mod) return false
   const k = e.key.toLowerCase()
@@ -3454,124 +3448,89 @@ function cancelPending() {
  * bloc reste en attente dans le proxy ; un changement du bloc part comme une saisie, curseur
  * compris, et l'éventuelle marque suit une fois le bloc confirmé.
  */
-function onEnter(shift: boolean) {
-  if (proxy.ta.readOnly) return
+async function enterNow(shift: boolean) {
+  if (srcModeOn || proxy.ta.readOnly) return
+  if (spanSel && (await replaceSpanNow('\n'))) return
+  if (wholeDoc || activeBlock < 0) return insertNow('\n')
   const meta = v.metaAt(activeBlock)
   if (!meta) return
   const p = pendingNow()
   const base = p ? p.base : proxy.ta.value
   const plan = planEnter(enterSort(meta.kind), base, p ? p.tail : '', proxy.ta.selectionStart ?? 0, proxy.ta.selectionEnd ?? 0, shift)
   if (!plan) return
-  lastTypedAt = performance.now()
   if (plan.text === base) {
     setPending(base, plan.tail)
     return
   }
   pending = null
   proxy.setValue(plan.text, plan.caret)
-  const tab = tid()
-  const block = activeBlock
-  const gen = inputGen
-  // Un Retour arrière ou un Suppr tapé avant le retour de cette édition la suit dans le même job.
-  const run: DeleteRun = { tab, value: plan.text, sel: plan.caret, steps: [] }
-  openRun(run, async () => {
-    const live = gen === inputGen
-    await commitInput(tab, block, false, plan.text, performance.now(), plan.caret, gen)
-    if (live && tab === curId) {
-      run.value = activeNorm
-      run.sel = rawToNorm(activeRaw, caretRaw)
-      if (plan.tail && proxy.ta.value === activeNorm) {
-        // Le premier Retour arrière retire la marque : elle n'est pas posée.
-        if (!run.steps.length) setPending(activeNorm, plan.tail)
-        else if (run.steps[0].dir < 0) run.steps.shift()
-      }
-    }
-  })
+  await commitInput(tid(), false, plan.text, performance.now(), plan.caret)
+  if (plan.tail && proxy.ta.value === activeNorm) setPending(activeNorm, plan.tail)
+}
+
+/** Le natif suffit : sélection, ou curseur qui n'est pas au bord du bloc de ce côté. */
+function deletesNatively(dir: -1 | 1): boolean {
+  const { value, selectionStart: s, selectionEnd: e } = proxy.ta
+  return wholeDoc || activeBlock < 0 || s !== e || s !== (dir < 0 ? 0 : value.length)
 }
 
 /**
- * Retour arrière en tête du bloc ou Suppr à sa fin : retire le saut de ligne voisin, hors du
- * proxy. Rend false quand le natif suffit (curseur dans le bloc, sélection).
+ * Retour arrière ou Suppr : retire la marque en attente, la sélection, ce qui touche le curseur, ou
+ * le saut de ligne voisin quand il est au bord du bloc.
  */
-function onDelete(dir: -1 | 1, word: boolean): boolean {
-  const { value, selectionStart: sel, selectionEnd: end, readOnly } = proxy.ta
-  if (readOnly || sel !== end) return false
-  const tab = tid()
-  const step = { dir, word }
-  if (deleteRun?.tab === tab && deleteRun.value === value && deleteRun.sel === sel) {
-    deleteRun.steps.push(step)
-    return true
+async function deleteNow(dir: -1 | 1, word: boolean) {
+  if (srcModeOn || proxy.ta.readOnly) return
+  if (pendingNow()) {
+    cancelPending()
+    if (dir < 0 && !word) return
   }
-  if (sel !== (dir < 0 ? 0 : value.length)) return false
-  openRun({ tab, value, sel, steps: [step] })
-  return true
+  if (spanSel && (await replaceSpanNow(''))) return
+  const { value, selectionStart: s, selectionEnd: e } = proxy.ta
+  const cut = s === e ? cutAt(value, s, dir, word) : { start: s, end: e }
+  if (cut) return insertNow('', cut.start, cut.end)
+  if (wholeDoc || activeBlock < 0) return
+  const tab = tid()
+  const out = await invoke<EditOut | null>('delete_break', { tab, block: activeBlock, backward: dir < 0 })
+  await composed()
+  if (out) applyEdit(out, false, tab)
 }
 
-/** Met la rafale en file, après l'édition `first` dont elle attend le bloc. */
-function openRun(run: DeleteRun, first?: () => Promise<void>) {
-  deleteRun = run
-  lastEdit = enqueueTabEdit(run.tab, async () => {
-    try {
-      await first?.()
-      await runDeletes(run)
-    } finally {
-      if (deleteRun === run) deleteRun = null
-    }
-  })
+/** Coupe derrière une touche en file : rien ne part si le texte n'atteint pas le presse-papiers. */
+async function cutNow() {
+  if (proxy.ta.readOnly) return
+  if (spanSel) {
+    if (await copySpan()) await replaceSpanNow('')
+    return
+  }
+  const { value, selectionStart: s, selectionEnd: e } = proxy.ta
+  if (s !== e && legacyCopy(value.slice(s, e))) await insertNow('')
 }
 
 /**
- * Exécute la rafale : chaque appui part du bloc et du curseur confirmés par le précédent, et
- * redevient une suppression ordinaire quand un saut retiré a mis le curseur à l'intérieur du bloc.
+ * Remplace la sélection du proxy (ou l'intervalle donné), à la position exacte ; `commitInput`, lui,
+ * la déduit d'un diff. Une marque en attente part avec le texte, au bout du bloc.
  */
-async function runDeletes(run: DeleteRun) {
-  const { tab } = run
-  const here = () => tab === curId && !wholeDoc && !srcModeOn && activeBlock >= 0
-  // Curseur parti ailleurs depuis l'appui : la touche est sans effet.
-  if (!here() || run.value !== activeNorm) return
-  let at = run.sel
-  let applied = false
-  for (let step = run.steps.shift(); step; step = run.steps.shift()) {
-    const block = activeBlock
-    const text = activeNorm
-    const cut = cutAt(text, at, step.dir, step.word)
-    const meta = blockMeta(tab, block)
-    if (!meta) return
-    const out = cut
-      ? await invoke<EditOut>('edit', {
-          tab,
-          start: meta.u16_start + normToRaw(activeRaw, cut.start),
-          end: meta.u16_start + normToRaw(activeRaw, cut.end),
-          text: '',
-        })
-      : await invoke<EditOut | null>('delete_break', { tab, block, backward: step.dir < 0 })
-    // Flèche, clic ou autre onglet pendant l'aller-retour : le proxy ne tient plus ce bloc, il
-    // n'y a ni frappe à reporter ni appui à poursuivre.
-    const moved = !here() || activeBlock !== block || activeNorm !== text
-    if (out) {
-      // Les saisies en file visent le texte d'avant : elles sont reportées à la fin.
-      inputGen++
-      applied = true
-      applyEdit(out, false, tab, moved ? undefined : run.value)
-    }
-    if (moved || !here()) return
-    if (!out) continue
-    at = rawToNorm(activeRaw, caretRaw)
-    if (proxy.ta.value === activeNorm) {
-      run.value = activeNorm
-      run.sel = at
-    }
-  }
-  if (deleteRun === run) deleteRun = null
-  // Report dans ce job et non en queue de file : un Ctrl+Z ou une Entrée déjà en file part du
-  // texte reporté.
-  if (applied && proxy.ta.value !== activeNorm) await carriedInput(run.value, run.sel, at)?.()
+async function insertNow(text: string, start = proxy.ta.selectionStart, end = proxy.ta.selectionEnd) {
+  const tab = tid()
+  const origin = wholeDoc ? 0 : v.metaAt(activeBlock)?.u16_start
+  if (origin === undefined || proxy.ta.readOnly) return
+  const mark = pendingNow()?.tail ?? ''
+  pending = null
+  const s = normToRaw(activeRaw, start)
+  const e = normToRaw(activeRaw, end)
+  const inserted = (mark + text).replace(/\n/g, eolOf(activeRaw))
+  if (s === e && !inserted) return
+  const out = await invoke<EditOut>('edit', { tab, start: origin + s, end: origin + e, text: inserted })
+  await composed()
+  applyEdit(out, false, tab)
 }
 
 async function doUndo() {
   const tab = tid()
-  lastEdit = enqueueTabEdit(tab, async () => {
+  lastEdit = follow(async () => {
+    cancelPending()
     const out = await invoke<EditOut | null>('undo', { tab })
+    await composed()
     if (out) applyEdit(out, false, tab)
     await syncSourceView(tab)
   })
@@ -3580,8 +3539,10 @@ async function doUndo() {
 
 async function doRedo() {
   const tab = tid()
-  lastEdit = enqueueTabEdit(tab, async () => {
+  lastEdit = follow(async () => {
+    cancelPending()
     const out = await invoke<EditOut | null>('redo', { tab })
+    await composed()
     if (out) applyEdit(out, false, tab)
     await syncSourceView(tab)
   })
@@ -3836,8 +3797,9 @@ async function openSearch() {
  * 搜索并填结果。
  *
  * `keepIndex`：重搜后要选中第几条（替换之后要停在"下一条"上）。
+ * `inQueue` : appelée depuis un job de la file, le saut en fait partie (il s'attendrait lui-même).
  */
-async function runSearch(query: string, keepIndex = 0) {
+async function runSearch(query: string, keepIndex = 0, inQueue = false) {
   if (!query.trim()) {
     searchHits = []
     searchBind = null
@@ -3866,7 +3828,9 @@ async function runSearch(query: string, keepIndex = 0) {
       hits.length,
     )
     if (searchCur >= 0) {
-      await jumpTo(searchHits[searchCur].block, searchHits[searchCur].u16_start, false)
+      const h = searchHits[searchCur]
+      const jump = () => jumpTo(h.block, h.u16_start, false)
+      await (inQueue ? jump() : follow(jump))
     }
     searchPanel.setCurrent(searchCur)
   } catch (e) {
@@ -3881,7 +3845,7 @@ async function selectHit(i: number) {
   searchCur = ((i % n) + n) % n
   searchPanel.setCurrent(searchCur)
   const h = searchHits[searchCur]
-  await jumpTo(h.block, h.u16_start, false)
+  await follow(() => jumpTo(h.block, h.u16_start, false))
 }
 
 /**
@@ -3894,13 +3858,13 @@ async function replaceCurrent() {
   const text = searchPanel.replaceInput.value
   const query = searchPanel.input.value
   const at = searchCur
-  lastEdit = enqueueTabEdit(tab, async () => {
+  lastEdit = follow(async () => {
     const t = tabs.find((x) => x.id === tab)
     if (!searchBind || searchBind.tab !== tab || searchBind.rev !== t?.rev) {
       searchHits = []
       searchBind = null
       if (tab === curId) {
-        await runSearch(query)
+        await runSearch(query, 0, true)
         renderStats(i18n.appSearchStale)
       }
       return
@@ -3917,9 +3881,10 @@ async function replaceCurrent() {
       end: h.u16_end,
       text,
     })
+    await composed()
     applyEdit(out, false, tab)
     await syncSourceView(tab)
-    if (tab === curId) await runSearch(query, at)
+    if (tab === curId) await runSearch(query, at, true)
   })
   await lastEdit
 }
@@ -3935,7 +3900,7 @@ async function replaceAll() {
   if (!query.trim()) return
   const text = searchPanel.replaceInput.value
   const tab = tid()
-  lastEdit = enqueueTabEdit(tab, async () => {
+  lastEdit = follow(async () => {
     const t = tabs.find((x) => x.id === tab)
     if (searchBind && (searchBind.tab !== tab || searchBind.rev !== t?.rev)) {
       searchHits = []
@@ -3961,11 +3926,12 @@ async function replaceAll() {
         end: h.u16_end,
         text,
       })
+      await composed()
       applyEdit(out, false, tab)
       n++
     }
     await syncSourceView(tab)
-    if (tab === curId) await runSearch(query)
+    if (tab === curId) await runSearch(query, 0, true)
     renderStats(
       targets.length > capped.length
         ? i18n.appReplacedCapped(n, targets.length, capped.length)
@@ -3975,7 +3941,7 @@ async function replaceAll() {
   await lastEdit
 }
 
-/** 跳到某个块的某个**全局** UTF-16 偏移。 */
+/** 跳到某个块的某个**全局** UTF-16 偏移。Change de bloc : seulement dans un job de `follow`. */
 async function jumpTo(block: number, globalU16: number, focus = true) {
   await v.scrollToBlock(block)
   const src = await sourceOf(block)
@@ -3987,7 +3953,7 @@ async function jumpTo(block: number, globalU16: number, focus = true) {
 
 // --- M6.2 大纲 ----------------------------------------------------------
 
-const outlinePanel = createOutlinePanel((block) => void jumpTo(block, 0))
+const outlinePanel = createOutlinePanel((block) => void follow(() => jumpTo(block, 0)))
 
 const library = createLibrary({
   onOpen: (path) => void openLibraryNote(path),
@@ -4570,7 +4536,7 @@ function openCommandPalette(): void {
           group: i18n.readCurrentDoc,
           label: i18n.appPaletteGoTo(item.text),
           hint: `H${item.level}`,
-          run: () => void jumpTo(item.block, item.u16_start),
+          run: () => void follow(() => jumpTo(item.block, item.u16_start)),
         })),
       ]
       commandPalette.setCommands(withOutline)
@@ -4828,7 +4794,13 @@ async function selectAll() {
     field.select()
     return
   }
+  await follow(selectWhole)
+}
+
+async function selectWhole() {
+  if (srcModeOn) return
   const text = await invoke<string>('get_document_text', { tab: tid() })
+  if (proxy.ime.isComposing) await composed()
   clearSpan()
   wholeDoc = true
   activeBlock = -1
@@ -5059,15 +5031,11 @@ async function runBlockCommand(cmd: BlockCommand) {
     return
   }
   const tab = tid()
+  lastEdit = follow(async () => {
   const index = activeBlock
   const caret = caretRaw
+  const src = activeRaw
   if (index < 0) return
-  lastEdit = enqueueTabEdit(tab, async () => {
-  const src =
-    tab === curId && !wholeDoc && index === activeBlock
-      ? activeRaw
-      : await invoke<string | null>('get_block_source', { tab, index })
-  if (src === null) return
   const meta = blockMeta(tab, index)
   if (!meta) return
   // 列表块只改光标所在的那一项（列表是容器，整块改会连别的项一起改）。
@@ -5079,6 +5047,7 @@ async function runBlockCommand(cmd: BlockCommand) {
     end: meta.u16_start + target.end,
     text: rewrite(cmd, target.lines),
   })
+  await composed()
   applyEdit(out, false, tab)
   await syncSourceView(tab)
   if (tab === curId) proxy.ta.focus({ preventScroll: true })
@@ -5279,16 +5248,17 @@ function uploadQueue(): UploadQueue {
 /** 在光标处插入一段文本（走同一条 edit 路径）。 */
 async function insertAtCaret(text: string) {
   const tab = tid()
-  const block = activeBlock
-  const whole = wholeDoc
-  const caret = caretRaw
-  lastEdit = enqueueTabEdit(tab, async () => {
+  lastEdit = follow(async () => {
+    const block = activeBlock
+    const whole = wholeDoc
+    const caret = caretRaw
     const t = tabs.find((x) => x.id === tab)
     if (block < 0 || whole) {
       const base = t?.fullRaw ?? ''
       const at = Math.max(0, Math.min(caret, base.length))
       const out = await invoke<EditOut>('edit', { tab, start: at, end: at, text })
       if (t) t.fullRaw = base.slice(0, at) + text + base.slice(at)
+      await composed()
       applyEdit(out, false, tab)
       await syncSourceView(tab)
       return
@@ -5303,6 +5273,7 @@ async function insertAtCaret(text: string) {
       end: at,
       text: `\n${text}\n`.replace(/\n/g, eolOf(raw)),
     })
+    await composed()
     applyEdit(out, false, tab)
     await syncSourceView(tab)
   })
