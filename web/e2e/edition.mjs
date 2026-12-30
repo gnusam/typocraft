@@ -258,7 +258,8 @@ async function main() {
       text = await saved(doc, text, `suppression annulée (${c.label})`)
     }
     // Bouton relâché sur le schéma, sous le paragraphe : le point n'a pas d'équivalent dans la
-    // source, la sélection reste où elle était et le schéma garde sa place (jamais collé au texte).
+    // source, la sélection reste où elle était, ligne vide traversée comprise : elle part avec le
+    // texte, et le schéma reste un bloc à part (un bloc clôturé n'a pas besoin de ligne vide).
     {
       from = await startOf('le debut du texte')
       await drag(from, mid(box(shot(), MERMAID)))
@@ -266,7 +267,7 @@ async function main() {
       xdo('key', 'ctrl+s')
       await sleep(800)
       const got = readFileSync(doc, 'utf8')
-      check(got.includes('\n\n```mermaid\nflowchart LR') && got.includes('Autre compte rendu : '), 'sélection relâchée sur le schéma, Suppr', JSON.stringify(got.slice(300, 700)))
+      check(got === text.replace(`${link}\n`, ''), 'sélection relâchée sur le schéma, Suppr', JSON.stringify(got.slice(40, 330)))
       await key('ctrl+z')
       await sleep(300)
       text = await saved(doc, text, 'suppression annulée (schéma)')
@@ -296,7 +297,7 @@ async function main() {
     const c = await waitCaret()
     const above = { x: 420, y: TOP + 10, w: 1170, h: Math.max(10, c.y - 40 - TOP) }
     const before = shot()
-    // Nouveau bloc, puis retour simple dans ce bloc.
+    // Nouvelle ligne, puis une autre : un seul `\n` à chaque fois.
     await key('Return')
     await type('Fin', 1)
     const after = [shot(), shot()]
@@ -307,8 +308,8 @@ async function main() {
     after.push(shot())
     const changed = after.map((a) => changedPixels(before, a, above))
     check(changed.every((n) => n <= 400), 'rien ne bouge au-dessus du curseur à l’Entrée', `pixels changés ${changed.join(' ')} (${before})`)
-    text = text.replace('Sous le schéma.\n', 'Sous le schéma.\n\nFin\n2\n')
-    text = await saved(doc, text, 'nouveau paragraphe sous le schéma')
+    text = text.replace('Sous le schéma.\n', 'Sous le schéma.\nFin\n2\n')
+    text = await saved(doc, text, 'nouvelle ligne sous le schéma')
 
     // Un retour simple de la source s'affiche comme un retour à la ligne : le début de la
     // seconde ligne est sous le début de la première.
@@ -321,7 +322,7 @@ async function main() {
     text = text.replace('\nligne deux', '\nXligne deux')
     text = await saved(doc, text, 'clic après un retour simple affiché')
 
-    // Clic dans un paragraphe, fin de ligne, Entrée : nouveau paragraphe, frappe rapide derrière.
+    // Clic dans un paragraphe, fin de ligne, Entrée : nouvelle ligne, frappe rapide derrière.
     // Fin va au bout de la ligne affichée : le clic tombe sur la dernière, celle du dernier mot.
     const p = await caretAt('affichage')
     xdo('mousemove', String(p.x + 1), String(p.y + Math.floor(p.h / 2)), 'click', '1')
@@ -333,19 +334,22 @@ async function main() {
     // quelques pixels vers la gauche.
     const lineStart = (c, prev) => Math.abs(c.x - l1.x) <= 6 && c.y > prev.y + 5
     const endAAA = await waitCaret()
+    // Entrée écrit tout de suite : le curseur descend au retour de l'écriture, sans autre frappe.
     await key('Return')
+    await sleep(300)
     const afterEnter = await waitCaret()
     await type('BBB', 1)
     const endBBB = await waitCaret()
     await key('shift+Return')
+    await sleep(300)
     const afterBreak = await waitCaret()
     await type('CCC')
     check(lineStart(afterEnter, endAAA) && lineStart(afterBreak, endBBB) && endBBB.y >= afterEnter.y - 3,
       'curseur à la ligne dès l’Entrée et la Maj+Entrée', JSON.stringify({ endAAA, afterEnter, endBBB, afterBreak }))
-    text = text.replace('même en grand affichage.\n', 'même en grand affichage. AAA\n\nBBB\nCCC\n')
+    text = text.replace('même en grand affichage.\n', 'même en grand affichage. AAA\nBBB\nCCC\n')
     text = await saved(doc, text, 'Entrée puis Maj+Entrée en fin de paragraphe')
 
-    // Entrée sans rien taper puis clic ailleurs : aucune ligne vide ne s'accumule. La vue a pu
+    // Entrée sans rien taper puis clic ailleurs : les deux lignes vides sont écrites. La vue a pu
     // défiler en suivant le curseur : la position du paragraphe se reprend.
     await key('Return', 'Return')
     const q = await caretAt('AAA')
@@ -353,8 +357,8 @@ async function main() {
     await sleep(300)
     await key('End')
     await type('Z')
-    text = text.replace(' AAA\n', ' AAAZ\n')
-    text = await saved(doc, text, 'Entrée abandonnée : rien d’écrit')
+    text = text.replace(' AAA\nBBB\nCCC\n', ' AAAZ\nBBB\nCCC\n\n\n')
+    text = await saved(doc, text, 'Entrée sans frappe : les lignes vides restent')
 
     // Liste : Entrée continue la liste, Entrée sur un point vide en sort.
     await clickOn('second point')
@@ -386,11 +390,11 @@ async function main() {
     text = text.replace('| alpha | 1 |\n', '| alpha | 1 |\n| beta |  |\n')
     text = await saved(doc, text, 'Entrée dans un tableau')
 
-    // Milieu de paragraphe : coupe en deux paragraphes, curseur au début du second.
+    // Milieu de paragraphe : coupe en deux lignes, curseur au début de la seconde.
     await clickOn('Suite du')
     await key('Return')
     await type('Ici ')
-    text = text.replace('Dernier paragraphe. Suite du dernier.', 'Dernier paragraphe. \n\nIci Suite du dernier.')
+    text = text.replace('Dernier paragraphe. Suite du dernier.', 'Dernier paragraphe.\nIci Suite du dernier.')
     text = await saved(doc, text, 'Entrée au milieu d’un paragraphe')
   } finally {
     app.kill()
@@ -434,13 +438,13 @@ async function races() {
     await sleep(3000)
 
     // Frappe sans délai derrière l'Entrée : elle doit être reportée dans le texte confirmé.
-    // Coupure devant une espace : le curseur confirmé tombe au début du mot, dans le nouveau
-    // paragraphe.
+    // Coupure devant une espace : le curseur confirmé tombe au début du mot, sur la nouvelle
+    // ligne.
     await clickOn('ici maintenant')
     await key('Right', 'Right', 'Right')
     xdo('key', '--delay', '1', 'Return', 'type', '--delay', '1', 'X')
     await sleep(1000)
-    text = text.replace('Coupe ici maintenant.', 'Coupe ici\n\nXmaintenant.')
+    text = text.replace('Coupe ici maintenant.', 'Coupe ici\nXmaintenant.')
     text = await saved(doc, text, 'frappe sans délai après une Entrée devant une espace')
 
     // Citation suivie d'une ligne paresseuse : Entrée en fin de première ligne coupe le
@@ -464,7 +468,7 @@ async function races() {
     await key('Right', 'Right', 'Right')
     xdo('key', '--delay', '1', 'Return', 'Right', 'Return', 'dead_circumflex', 'sleep', '1.5', 'key', 'e')
     await sleep(1000)
-    text = text.replace('Accent sur Hello.', 'Accent sur Hel\n\nl\n\nêo.')
+    text = text.replace('Accent sur Hello.', 'Accent sur Hel\nl\nêo.')
     text = await saved(doc, text, 'touche morte en cours de composition au retour d’une Entrée')
   } finally {
     app.kill()
@@ -773,9 +777,11 @@ async function longdoc() {
     const was = text.split('\n')
     const changed = was.flatMap((line, i) => (line === got[i] ? [] : [i]))
     const i = changed[0]
+    // Partie de la ligne 300, une ligne vide sur deux : 40 flèches descendent de 20 paragraphes, la
+    // colonne gardée à travers les lignes vides, et Gauche reste dans le paragraphe (ligne 340).
     check(
       got.length === was.length && changed.length === 1 && was[i].startsWith(got[i]) &&
-        was[i].length - got[i].length > 10 && i >= 2 * 180,
+        was[i].length - got[i].length > 10 && i === 340,
       'F après 40 flèches Bas : Maj+Fin n’emporte que la fin de la ligne',
       JSON.stringify(changed.slice(0, 3).map((n) => [n, got[n]])),
     )
@@ -814,8 +820,8 @@ async function navigation() {
       await key(k)
       await sleep(700)
     }
-    /** `add` au bout de la dernière ligne de `s`. */
-    const atEnd = (s, add) => `${s.slice(0, -1)}${add}\n`
+    /** `add` à la fin de `s`, qui finit par `\n` : sur la dernière ligne, vide. */
+    const atEnd = (s, add) => `${s}${add}`
 
     await press('ctrl+End')
     await type('ZZ')
@@ -840,7 +846,7 @@ async function navigation() {
     await clickAt('Jalon100')
     await press('ctrl+shift+End')
     await key('BackSpace')
-    await saved(doc, `${text.slice(0, cut)}\n`, 'Ctrl+Maj+Fin sélectionne jusqu’à la fin du document')
+    await saved(doc, text.slice(0, cut), 'Ctrl+Maj+Fin sélectionne jusqu’à la fin du document')
     await restore('Ctrl+Maj+Fin')
 
     await clickAt('Jalon100')
@@ -935,7 +941,7 @@ async function span() {
     const pasted = async (base, add, label) => {
       await press('ctrl+End')
       await press('ctrl+v')
-      await saved(doc, `${base.slice(0, -1)}${add}\n`, label)
+      await saved(doc, `${base}${add}`, label)
       await restore(label)
     }
 
@@ -957,7 +963,7 @@ async function span() {
     check(!selBox(after), 'Flèche droite après Ctrl+A retire le surlignage', `${JSON.stringify(selBox(after))} ${after}`)
     await press('Z')
     await key('ctrl+s')
-    await saved(doc, `${text.slice(0, -1)}Z\n`, 'Flèche droite après Ctrl+A : curseur à la fin du document')
+    await saved(doc, `${text}Z`, 'Flèche droite après Ctrl+A : curseur à la fin du document')
     await restore('Ctrl+A puis flèche')
 
     // Mode source : Ctrl+A est celui du champ.
@@ -972,7 +978,7 @@ async function span() {
     await clickAt('Charlie')
     await press('ctrl+shift+End')
     await press('ctrl+c')
-    await pasted(text, text.slice(text.indexOf('Charlie'), -1), 'Ctrl+C sur une sélection entre blocs la copie à l’identique')
+    await pasted(text, text.slice(text.indexOf('Charlie')), 'Ctrl+C sur une sélection entre blocs la copie à l’identique')
 
     await clickAt('Bravo')
     await key(...Array(5).fill('shift+Right'))
@@ -1121,7 +1127,7 @@ async function span() {
     await over(async () => {
       await clickAt('Echo')
       await press('ctrl+shift+End')
-    }, text.slice(text.indexOf('Echo'), -1), 'Ctrl+V de plusieurs lignes sur une sélection entre blocs')
+    }, text.slice(text.indexOf('Echo')), 'Ctrl+V de plusieurs lignes sur une sélection entre blocs')
 
     // Sélection entre blocs ramenée à son ancre : il ne reste qu'un curseur, Ctrl+V colle là.
     await clickAt('Foxtrot')
