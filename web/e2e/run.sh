@@ -12,6 +12,8 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 export E2E_BIN="${E2E_BIN:-$here/../../src-tauri/target/debug/typocraft}"
+# En release l'app se détache : le test tuerait le lanceur et garderait la même instance d'un cas à l'autre.
+export TYPOCRAFT_FOREGROUND=1
 [ -x "$E2E_BIN" ] || { echo "binaire absent : $E2E_BIN" >&2; exit 2; }
 # Taille inhabituelle : c'est elle qui prouve qu'on parle à notre Xvfb.
 size=1600x1000
