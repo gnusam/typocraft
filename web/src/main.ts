@@ -2821,8 +2821,14 @@ async function drawSpan() {
     if (gen !== spanPaint || src == null) return
     const s = i === ord.b0 ? ord.r0 : 0
     const e = i === ord.b1 ? Math.min(ord.r1, src.length) : src.length
-    if (e <= s) continue
-    for (const r of sourceRangeRects(el, src, s, e)) {
+    // Ligne vide traversée : sans texte, seul son saut de ligne est pris, un petit rectangle le montre.
+    let rects: DOMRect[]
+    if (v.metaAt(i)?.kind === KIND.BLANK) {
+      const r = i < ord.b1 ? caretRect(el, src, s) : null
+      rects = r ? [new DOMRect(r.left, r.top, 6, r.height)] : []
+    } else if (e > s) rects = sourceRangeRects(el, src, s, e)
+    else continue
+    for (const r of rects) {
       if (r.width < 1 || r.height < 1) continue
       const mark = document.createElement('div')
       mark.className = 'md-sel'

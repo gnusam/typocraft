@@ -2011,6 +2011,30 @@ html[data-theme='dark'] .settings-test-result.err {
   border-left-color: #cf222e;
 }
 
+/* --- Pas de marge entre blocs ----------------------------------------
+   L'espace vient des lignes vides de la source (`.md-blank`, un paragraphe ordinaire) : une ligne
+   c'est une ligne. Vaut aussi pour les étages d'export (`.md-export-stage`, `#print-root`), qui
+   sont dans #content. Après les styles de blocs : ceux de même poids perdent. */
+#content .blk > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+/* Formules et diagrammes sont imbriqués dans le paragraphe ou le bloc : leur marge basse le traverse. */
+#content .blk :is(.md-math-display, .md-mermaid, .md-mermaid-error) { margin-bottom: 0; }
+/* Le filet occupe une ligne, trait au milieu. */
+#content .blk > hr {
+  margin: calc((var(--md-line-h) - 1px) / 2) 0;
+}
+
+/* Marge basse du dernier enfant (paragraphe d'une citation, d'un point de liste lâche) : elle
+   sortirait du bloc. */
+#content .blk > * > :last-child:is(p, ul, ol, blockquote, pre, table, div),
+#content .blk > * > :last-child > :last-child:is(p, ul, ol, blockquote, pre, table, div),
+#content .blk > * > :last-child > :last-child > :last-child:is(p, ul, ol, blockquote, pre, table, div) {
+  margin-bottom: 0;
+}
+
 /* --- M4.3 语法高亮 ---------------------------------------------------
    类名来自 scope 的第一段（keyword/string/comment…），配色在这里统一管。 */
 .hl-keyword {

@@ -28,6 +28,8 @@ export const KIND = {
   REFDEF: 12,
   /** 警告框 / callout（`> [!NOTE]`）。 */
   ALERT: 13,
+  /** Ligne de la source qu'aucun bloc ne couvre (ligne vide ou d'espaces). */
+  BLANK: 14,
 } as const
 
 export type BlockMeta = {
@@ -154,13 +156,16 @@ export type OnMount = (el: HTMLElement, index: number, edited?: boolean) => void
  */
 const LINE_H = 25.6 // 16px × 1.6（--md-line-h = 16.5 × 1.6，由 scale 换算）
 const CODE_LINE_H = 23.2 // 13.5px × 1.72（--md-code-line-h）
-const GAP = 18 // --md-gap
+const ALERT_LINE_H = 24.65 // 14.5px × 1.7
+const HTML_LINE_H = 22 // HTML brut : interligne de body, hors paragraphe
 const OVERSCAN_PX = 1500 // 视口上下各多挂载多少 px
 
 /** 估算一个块的高度（px）。数值必须与 `web/src/style.css` 的块样式对得上。 */
 export function estimateHeight(b: BlockMeta, charsPerLine: number, scale = 1): number {
   const h = estimateBase(b, charsPerLine)
-  return scale === 1 ? h : Math.round(h * scale)
+  // Code, HTML brut et callouts ont un corps fixe : la taille du texte du document ne les touche pas.
+  const fixed = b.kind === KIND.CODE || b.kind === KIND.HTML || b.kind === KIND.ALERT
+  return scale === 1 || fixed ? h : Math.round(h * scale)
 }
 
 /**
@@ -173,31 +178,35 @@ function estimateBase(b: BlockMeta, charsPerLine: number): number {
   // "视觉行数"：源码里的软换行数与按字符折行数取大者。
   // 只按源码行数估会低估长段落，只按字符数估会高估带软换行的段落。
   const visual = Math.max(b.lines, Math.ceil(b.chars / charsPerLine), 1)
+  // Aucune marge entre blocs : l'espace vient des lignes vides, qui ont leur propre bloc.
   switch (b.kind) {
+    case KIND.BLANK:
+      return LINE_H
     case KIND.H1:
-      return 43 + 24 // 32 × 1.32 + margin-bottom
+      return 42 // 32 × 1.32
     case KIND.H2:
-      return 30 + 22 + 12 // 21 × 1.4 + margin-top + margin-bottom
+      return 29 // 21 × 1.4
     case KIND.H3:
-      return 27 + 18 + 10 // 18 × 1.45 + margin-top + margin-bottom
+      return 26 // 18 × 1.45
     case KIND.H4:
-      return Math.round(LINE_H) + GAP
+      return LINE_H
     case KIND.CODE:
-      return b.lines * CODE_LINE_H + 32 + 22 // 30 = padding 15×2，2 = border；22 = margin-bottom
+      // `lines` ne compte pas les clôtures ; 32 = padding 15×2 + bordure 2.
+      return Math.max(1, b.lines) * CODE_LINE_H + 32
     case KIND.HTML:
-      return visual * LINE_H + GAP
+      return visual * HTML_LINE_H
     case KIND.LIST:
-      return visual * LINE_H + GAP
+      return visual * LINE_H + (visual + 1) * 2 // marges de 2px entre les points
     case KIND.QUOTE:
-      return visual * LINE_H + 4 + 22
+      return visual * LINE_H + 4
     case KIND.RULE:
-      return 1 + 34
+      return LINE_H // le filet occupe sa ligne
     case KIND.TABLE:
-      return Math.max(1, b.lines - 1) * (LINE_H + 13) + 23 // padding 6×2 + border 1；22 = margin-bottom
+      return Math.max(1, b.lines - 1) * (LINE_H + 13) + 1 // padding 6×2 + border 1
     case KIND.ALERT:
-      return visual * LINE_H + 26 + 22
+      return (visual + 1) * ALERT_LINE_H + 21 // le titre compte une ligne, plus sa marge et le padding
     default:
-      return visual * LINE_H + GAP
+      return visual * LINE_H
   }
 }
 
@@ -560,7 +569,7 @@ export class Virtualizer {
    * 平均字宽偏窄 → 每行字符数估多了 → 段落高度**系统性偏小**
    * → 视口里的内容会被真实高度顶下去（实测跳动 180 px）。
    * 改成从**这份文档自己的排版**反推：量过的段落块给出
-   * "真实行数 = (真实高度 - 块间距) / 行高"，用它反推每行字符数。
+   * "真实行数 = 真实高度 / 行高"，用它反推每行字符数。
    *
    * **只标定一次**：重估所有未测量的块会让整个布局挪动（实测 10,488 px），
    * 滚动到一半才标定 = 用户眼前的内容被推走。首屏就标定，
@@ -577,7 +586,8 @@ export class Virtualizer {
     for (const m of measured) {
       const meta = this.meta[m.i]
       if (!meta || meta.kind !== KIND.PARAGRAPH) continue
-      const l = (m.h - GAP) / LINE_H
+      // Arrondi : la hauteur mesurée d'une seule ligne peut tomber juste sous LINE_H.
+      const l = Math.round(m.h / LINE_H)
       if (l < 1) continue
       chars += meta.chars
       lines += l

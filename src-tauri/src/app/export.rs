@@ -64,10 +64,9 @@ hr { border: none; border-top: 1px solid #d0d7de; }
 .markdown-alert-caution { border-left-color: #cf222e; }
 /* Les lignes vides ont leur propre paragraphe : une marge de bloc en plus les doublerait. */
 body > *, body > .markdown-alert { margin-top: 0; margin-bottom: 0; }
-body > h2 { margin-top: 22px; }
-body > h3 { margin-top: 18px; }
-body > h4, body > h5, body > h6 { margin-top: 14px; }
-body > hr { margin-top: 8px; }
+body > hr { margin: calc(.875em - .5px) 0; }
+blockquote > p:first-child, li > p:first-child { margin-top: 0; }
+body > * > p:last-child, body > * > :last-child > p:last-child { margin-bottom: 0; }
 @media print {
   body { max-width: none; padding: 0; color: #000; background: #fff; }
   pre, blockquote, table, tr, h1, h2, h3, h4, h5, h6 { break-inside: avoid; page-break-inside: avoid; }

@@ -313,7 +313,7 @@ export function caretRect(
     const last = lastTextOf(root)
     if (last) pos = { node: last, off: last.length, pad: trailing }
   }
-  if (!pos) return null
+  if (!pos) return blankRect(root, offset)
   // Espaces qui finissent le dernier texte du bloc : le navigateur les laisse pendre au bout de
   // la ligne et rend le curseur avant eux. Il est posé au bord du dernier caractère, puis décalé.
   const hang = /[ \t]+$/.exec(pos.node.data.slice(0, pos.off))
@@ -343,6 +343,19 @@ export function caretRect(
   // vue, et Origine/Fin ne trouvaient plus sa ligne. Il se pose au bord du caractère voisin.
   if (!rect || rect.height === 0) rect = besideRect(pos) ?? rect
   return rect
+}
+
+/**
+ * Ligne vide (`.md-blank`) : aucun texte où poser le curseur, il prend la place du `<br>`, à la
+ * hauteur du texte d'une ligne, décalé des espaces que porte la ligne avant `offset`.
+ */
+function blankRect(root: HTMLElement, offset: number): DOMRect | null {
+  const p = root.querySelector<HTMLElement>(':scope > .md-blank')
+  if (!p) return null
+  const br = p.querySelector('br')?.getBoundingClientRect()
+  const r = br?.height ? br : p.getBoundingClientRect()
+  if (!r.height) return null
+  return new DOMRect(r.left + (offset ? spacesWidth(p, offset) : 0), r.top, 0, r.height)
 }
 
 /** Largeur de `n` espaces dans la police de `el`, mesurée sur une copie invisible dans `el` même. */
