@@ -251,7 +251,8 @@ await scene('document vide', '', async () => {
 
 // (g) Clic sous le dernier bloc d'un fichier terminé par `\n` : la dernière ligne.
 await scene('clic dessous', 'a\n\nb\n', async () => {
-  xdo('mousemove', px(600), px(700), 'click', '1')
+  // Assez bas pour être sous `b`, assez haut pour rester dans l'écran à 144 dpi.
+  xdo('mousemove', px(600), px(600), 'click', '1')
   await sleep(600)
   await type('z')
   await expect('a\n\nb\nz', '(g) clic sous le dernier bloc : dernière ligne')
