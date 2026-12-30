@@ -18,11 +18,11 @@ import {
 } from './virtual'
 import {
   Proxy,
-  diff,
   normalizeSource,
   normToRaw,
   rawToNorm,
 } from './proxy'
+import { diff } from './diff'
 import { caretRect, domToSource, pointToSource, sourceRangeRects, sourceToDom, srcRange } from './caret'
 import { toggleInline, type InlineFormat } from './format'
 import { BLOCK_COMMANDS, findTarget, rewrite, type BlockCommand } from './paragraph'
@@ -2642,7 +2642,7 @@ async function commitInput(tab: string, whole: boolean, value: string, t0: numbe
   if (!whole && block < 0) return
   const baseRaw = whole ? t.fullRaw : onScreen ? activeRaw : t.activeRaw
   const baseNorm = whole ? normalizeSource(baseRaw) : onScreen ? activeNorm : t.activeNorm
-  const d = diff(baseNorm, value)
+  const d = diff(baseNorm, value, sel)
   if (!d) return
   const localStart = normToRaw(baseRaw, d.start)
   const localEnd = normToRaw(baseRaw, d.end)
@@ -2762,6 +2762,7 @@ async function syncSourceView(tab: string) {
  * 那时无条件回写会把新敲的字抹掉（快打时丢字）。传了它就只在代理框还是原样时才回写。
  */
 function applyEdit(out: EditOut, keepCaret = false, origin = curId, expectInput?: string) {
+  goal = null
   const t = tabs.find((x) => x.id === origin)
   if (t) {
     t.dirty = true
@@ -3174,6 +3175,7 @@ function movesNatively(key: string, shift: boolean, mod: boolean): boolean {
 async function moveCaret(key: string, shift: boolean, mod: boolean) {
   if (srcModeOn) return
   cancelPending()
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') goal = null
   const dir = /^(ArrowLeft|ArrowUp|Home|PageUp)$/.test(key) ? -1 : 1
   const page = key.startsWith('Page')
   if (allSelected() && !shift && !mod && !page) {

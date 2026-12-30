@@ -319,6 +319,35 @@ await scene('export', 'Nid\nNid\n\n\n\nNid', async () => {
 })
 process.env.PATH = PATH
 
+// Entrée en fin d'une ligne non finale d'un paragraphe : le curseur va sur la ligne créée.
+const PARA = 'a\nb'
+for (const [nom, text, keys, want] of [
+  ['entrée', PARA, ['ctrl+Home', 'End', 'Return'], 'a\nx\nb'],
+  ['deux entrées', PARA, ['ctrl+Home', 'End', 'Return', 'Return'], 'a\n\nx\nb'],
+  ['retour arrière', PARA, ['ctrl+Home', 'End', 'Return', 'BackSpace'], 'ax\nb'],
+  ['milieu', 'un\ndeux\ntrois', ['ctrl+End', 'Up', 'End', 'Return'], 'un\ndeux\nx\ntrois'],
+]) {
+  await scene(`paragraphe ${nom}`, text, async () => {
+    await key(...keys)
+    await type('x')
+    await expect(want, `paragraphe, ${nom} : la lettre suit le curseur`)
+  })
+}
+
+// Colonne visée : Origine, un déplacement horizontal ou une édition l'oublient.
+const COL = 'longue ligne\n\nab'
+for (const [nom, keys, want] of [
+  ['origine', ['ctrl+Home', 'End', 'Down', 'Home', 'Down'], 'longue ligne\n\nxab'],
+  ['droite puis gauche', ['ctrl+Home', 'End', 'Down', 'Right', 'Left', 'Down'], 'longue ligne\n\nxab'],
+  ['édition', ['ctrl+Home', 'End', 'Down', 'z', 'BackSpace', 'Down'], 'longue ligne\n\nxab'],
+]) {
+  await scene(`paragraphe colonne ${nom}`, COL, async () => {
+    await key(...keys)
+    await type('x')
+    await expect(want, `colonne visée après ${nom} : la lettre suit le curseur`)
+  })
+}
+
 // Sortie d'un bloc de code clôturé : une seule ligne.
 await scene('sortie de code', '```\ncode\n```', async () => {
   await key('ctrl+End', 'Return')

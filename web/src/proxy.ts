@@ -131,38 +131,3 @@ export function normToRaw(raw: string, normOff: number): number {
 function unitWidth(c: number): number {
   return c >= 0xd800 && c <= 0xdbff ? 2 : 1
 }
-
-/**
- * 两个字符串的差异：共同前缀 + 共同后缀，中间那段就是改动。
- *
- * 代理 textarea 的值每次只变几个字符，前后缀对齐比逐字符比对快得多。
- * 返回的 `start`/`end` 是偏移，`text` 是替换上去的内容。
- */
-export function diff(
-  oldS: string,
-  newS: string,
-): { start: number; end: number; text: string } | null {
-  if (oldS === newS) return null
-  const min = Math.min(oldS.length, newS.length)
-  let p = 0
-  while (p < min && oldS[p] === newS[p]) p++
-  p = snapPair(newS, p)
-  let s = 0
-  while (
-    s < oldS.length - p &&
-    s < newS.length - p &&
-    oldS[oldS.length - 1 - s] === newS[newS.length - 1 - s]
-  ) {
-    s++
-  }
-  return { start: p, end: oldS.length - s, text: newS.slice(p, newS.length - s) }
-}
-
-/** 别把代理对（emoji）切开：偏移落在代理对中间就往前退一个。 */
-function snapPair(s: string, i: number): number {
-  if (i > 0 && i < s.length) {
-    const c = s.charCodeAt(i - 1)
-    if (c >= 0xd800 && c <= 0xdbff) return i - 1
-  }
-  return i
-}

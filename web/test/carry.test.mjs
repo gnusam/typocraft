@@ -4,16 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { carryTyping } from '../src/carry.ts'
-
-/** Différence préfixe et suffixe communs, comme `diff` de proxy.ts (non chargeable ici : DOM). */
-function diff(a, b) {
-  if (a === b) return null
-  let p = 0
-  while (p < a.length && p < b.length && a[p] === b[p]) p++
-  let s = 0
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
-  return { start: p, end: a.length - s, text: b.slice(p, b.length - s) }
-}
+import { diff } from '../src/diff.ts'
 
 /** `|` marque le curseur dans les trois textes ; rend le résultat sous la même forme. */
 function carry(expect, typed, next) {
