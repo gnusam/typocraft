@@ -1976,9 +1976,19 @@ function wireInput() {
     lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value))
   })
   scroller.addEventListener('mousedown', (e) => {
-    if (v.metaCount() !== 0) return
     const t = e.target as HTMLElement
     if (t.closest?.('.blk')) return
+    if (v.metaCount() !== 0) {
+      // Clic sous le dernier bloc : le curseur va à la fin du document, sa dernière ligne.
+      const last = v.nodeAt(v.metaCount() - 1)
+      const bar = e.clientX >= scroller.getBoundingClientRect().left + scroller.clientWidth
+      // La page sous les blocs : `#content` n'a pas de hauteur, le clic tombe sur son fond.
+      if (![scroller, content, content.parentElement].includes(t) || bar || e.button !== 0 || srcModeOn) return
+      if (!last || e.clientY <= last.getBoundingClientRect().bottom) return
+      e.preventDefault()
+      void follow(() => docEdge(true, e.shiftKey))
+      return
+    }
     e.preventDefault()
     void follow(clickEmpty)
   })
