@@ -759,8 +759,8 @@ async function longdoc() {
       }
     })
 
-    // Jeton sans accent : `xdotool type` les refuse ici. La première flèche Bas d'un paragraphe
-    // d'une ligne mène au bout de celle-ci : 20 flèches Gauche ramènent le curseur dedans.
+    // Jeton sans accent : `xdotool type` les refuse ici. Le clic vise le milieu de la ligne : après
+    // les flèches Bas, 20 flèches Gauche y laissent assez de texte à droite.
     await clickAt('Remplissage 150,', 300)
     xdo('key', '--repeat', '40', '--delay', '100', 'Down')
     await sleep(1500)
