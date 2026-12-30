@@ -108,10 +108,13 @@ function inCode(code: boolean, full: string, c: number): [string, number] {
   const { start, end } = lineAt(full, c)
   const line = full.slice(start, end)
   const atEnd = c === full.length
-  // Après la clôture du bloc (ou d'un bloc HTML, d'une formule) : paragraphe suivant.
+  // Après la clôture d'un bloc de code : la ligne suivante est déjà hors du bloc, un seul `\n`.
+  // Un bloc HTML ou une formule ne se ferment que sur une ligne vide : elle est écrite avec.
   // Sur une ligne vide en fin de bloc indenté : on en sort.
   if (atEnd && (!code || (start > 0 && FENCE.test(line)) || (start > 0 && line.trim() === ''))) {
-    return line.trim() === '' && start > 0 ? leave(full, start) : [full + '\n\n', full.length + 2]
+    if (line.trim() === '' && start > 0) return leave(full, start)
+    const out = full + (code ? '\n' : '\n\n')
+    return [out, out.length]
   }
   const indent = /^[ \t]*/.exec(full.slice(start, c))![0]
   return insert(full, c, '\n' + indent)

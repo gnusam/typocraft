@@ -81,9 +81,12 @@ assert.deepEqual(at(KIND.QUOTE, '> a\n> - b', 3), { text: '> a\n>\n> \n> - b', c
 // Ligne `>` vide entre deux paragraphes : celui du dessous n'est pas une suite.
 assert.deepEqual(at(KIND.QUOTE, '> a\n>\n> b', 5), { text: '> a\n>\n>\n>\n> b', caret: 9, tail: '' })
 
-// Bloc de code : simple retour avec le retrait de la ligne ; après la clôture, paragraphe.
+// Bloc de code : simple retour avec le retrait de la ligne ; après la clôture, une seule ligne.
 assert.deepEqual(at(KIND.CODE, '```\n  code\n```', 10), { text: '```\n  code\n  \n```', caret: 13, tail: '' })
-assert.deepEqual(at(KIND.CODE, '```\ncode\n```'), { text: '```\ncode\n```\n\n', caret: 14, tail: '' })
+assert.deepEqual(at(KIND.CODE, '```\ncode\n```'), { text: '```\ncode\n```\n', caret: 13, tail: '' })
+assert.deepEqual(at(KIND.CODE, '~~~ sh\ncode\n~~~'), { text: '~~~ sh\ncode\n~~~\n', caret: 16, tail: '' })
+// Un bloc HTML ne se ferme que sur une ligne vide.
+assert.deepEqual(at('verbatim', '<div>a</div>'), { text: '<div>a</div>\n\n', caret: 14, tail: '' })
 
 // Tableau : ligne vide sous la ligne courante (sous la séparation depuis l'en-tête), curseur
 // dans sa première cellule ; Entrée sur une dernière ligne vide : sortie du tableau.
