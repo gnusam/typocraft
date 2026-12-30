@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test de bout en bout de l'édition : l'application compilée tourne sur un écran X virtuel
+# Tests de bout en bout de l'édition et des lignes vides : l'application compilée tourne sur un écran X virtuel
 # (Xvfb + i3, comme sur le poste) et reçoit de vraies frappes par xdotool. Une passe par DPI.
 #
 #   docker compose up e2e                (compile puis lance ce script)
@@ -76,11 +76,16 @@ for dpi in ${E2E_DPI:-84 144}; do
     echo "i3 ne démarre pas, traces dans $work" >&2
     ps -eo pid,stat,etime,args | grep "[i]3 -c" >&2 || true
     status=1
-  elif ! HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
-    XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" NO_AT_BRIDGE=1 \
-    E2E_DPI="$dpi" E2E_WORK="$work" dbus-run-session -- node "$here/edition.mjs"; then
-    status=1
-    echo "échec à $dpi dpi, traces dans $work" >&2
+  else
+    # E2E_SCRIPTS=lignes-vides : ce seul script, pour itérer.
+    for script in ${E2E_SCRIPTS:-edition lignes-vides}; do
+      if ! HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
+        XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" NO_AT_BRIDGE=1 \
+        E2E_DPI="$dpi" E2E_WORK="$work" dbus-run-session -- node "$here/$script.mjs"; then
+        status=1
+        echo "échec de $script à $dpi dpi, traces dans $work" >&2
+      fi
+    done
   fi
   kill $i3pid $xvfb 2>/dev/null || true
   wait $i3pid $xvfb 2>/dev/null || true
