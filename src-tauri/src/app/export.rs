@@ -4,7 +4,7 @@
 //! （导出到文档旁边时才看得到图，这是有意的：自包含指的是样式，不含二进制）。
 
 use super::i18n::lang;
-use crate::doc::blocks::BlockIndex;
+use crate::doc::blocks::{rows, BlockIndex};
 use crate::doc::defs::DocDefs;
 use crate::doc::edit::Editor;
 use crate::doc::render::render_block;
@@ -62,6 +62,12 @@ hr { border: none; border-top: 1px solid #d0d7de; }
 .markdown-alert-important { border-left-color: #8250df; }
 .markdown-alert-warning { border-left-color: #9a6700; }
 .markdown-alert-caution { border-left-color: #cf222e; }
+/* Les lignes vides ont leur propre paragraphe : une marge de bloc en plus les doublerait. */
+body > *, body > .markdown-alert { margin-top: 0; margin-bottom: 0; }
+body > h2 { margin-top: 22px; }
+body > h3 { margin-top: 18px; }
+body > h4, body > h5, body > h6 { margin-top: 14px; }
+body > hr { margin-top: 8px; }
 @media print {
   body { max-width: none; padding: 0; color: #000; background: #fff; }
   pre, blockquote, table, tr, h1, h2, h3, h4, h5, h6 { break-inside: avoid; page-break-inside: avoid; }
@@ -76,7 +82,8 @@ pub fn export_html(editor: &Editor, title: &str) -> String {
     let index = BlockIndex::build(&editor.doc);
     let defs = DocDefs::scan(editor.doc.text());
     let mut body = String::new();
-    for b in &index.blocks {
+    // Les rows et non les blocs : chaque ligne vide donne son paragraphe, comme à l'écran.
+    for b in &rows(&editor.doc, &index.blocks) {
         let rendered = strip_internal_attrs(&render_block(&editor.doc, b, &defs));
         body.push_str(&sanitize_html(&rendered));
     }
@@ -469,6 +476,12 @@ mod tests {
         let html = export_html(&e, "t");
         assert!(!html.contains("data-src"), "还残留 data-src：{html}");
         assert!(!html.contains("data-sourcepos"), "还残留 data-sourcepos：{html}");
+    }
+
+    #[test]
+    fn une_ligne_vide_donne_un_paragraphe() {
+        let html = export_html(&Editor::new("a\n\n\nb"), "t");
+        assert_eq!(html.matches("<p class=\"md-blank\"><br").count(), 2, "{html}");
     }
 
     #[test]

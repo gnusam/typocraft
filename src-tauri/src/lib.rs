@@ -666,6 +666,19 @@ fn edit(
     Ok(with_doc(&state, &tab, |s| s.editor.edit(start, end, &text))?)
 }
 
+/// Retour arrière (`backward`) ou Suppr en bord de row : retire le saut de ligne voisin de la
+/// row `block`. `None` au début ou à la fin du document.
+#[tauri::command]
+fn delete_break(
+    tab: String,
+    block: usize,
+    backward: bool,
+    state: tauri::State<AppState>,
+) -> Result<Option<EditOut>, String> {
+    ensure_writable(&state)?;
+    Ok(with_doc(&state, &tab, |s| s.editor.delete_break(block, backward))?)
+}
+
 /// 撤销一步。返回 None 表示没有可撤销的步骤。
 #[tauri::command]
 fn undo(tab: String, state: tauri::State<AppState>) -> Result<Option<EditOut>, String> {
@@ -1460,6 +1473,7 @@ pub fn run() {
             close_document,
             get_blocks_html,
             edit,
+            delete_break,
             undo,
             redo,
             get_block_source,

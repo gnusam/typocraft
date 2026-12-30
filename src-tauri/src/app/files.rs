@@ -121,7 +121,7 @@ impl DocSession {
         DocMeta {
             path: self.path.clone(),
             byte_len: self.editor.doc.len() as u64,
-            block_count: self.editor.index.len() as u32,
+            block_count: self.editor.rows.len() as u32,
             blocks: self.editor.meta_all(),
         }
     }
@@ -411,25 +411,27 @@ mod tests {
         std::fs::write(&p, "# 标题\n\n正文 **粗体**\n\n- 项一\n- 项二\n").unwrap();
         let s = DocSession::open(p.to_str().unwrap()).unwrap();
         let meta = s.meta();
-        assert_eq!(meta.block_count, 3);
+        // 三个块，每个后面一个空行 row
+        assert_eq!(meta.block_count, 6);
         assert_eq!(meta.blocks[0].kind, kind::H1);
-        assert_eq!(meta.blocks[1].kind, kind::PARAGRAPH);
-        assert_eq!(meta.blocks[2].kind, kind::LIST);
-        assert_eq!(meta.blocks[1].lines, 1);
-        assert!(meta.blocks[1].chars > 0);
-        // 块的全局 UTF-16 起点：第 2 块在 "# 标题\n\n" 之后
+        assert_eq!(meta.blocks[1].kind, kind::BLANK);
+        assert_eq!(meta.blocks[2].kind, kind::PARAGRAPH);
+        assert_eq!(meta.blocks[4].kind, kind::LIST);
+        assert_eq!(meta.blocks[2].lines, 1);
+        assert!(meta.blocks[2].chars > 0);
+        // 块的全局 UTF-16 起点：段落在 "# 标题\n\n" 之后
         assert_eq!(meta.blocks[0].u16_start, 0);
-        assert_eq!(meta.blocks[1].u16_start, "# 标题\n\n".chars().count() as u32);
+        assert_eq!(meta.blocks[2].u16_start, "# 标题\n\n".chars().count() as u32);
 
-        // 按需渲染：只取第 2 块
-        let htmls = s.blocks_html(1, 1);
+        // 按需渲染：只取段落
+        let htmls = s.blocks_html(2, 1);
         assert_eq!(htmls.len(), 1);
         assert!(htmls[0].contains("data-src="));
         assert!(htmls[0].contains("粗体"));
 
         // 越界要夹住，不能 panic
         assert_eq!(s.blocks_html(99, 5).len(), 0);
-        assert_eq!(s.blocks_html(2, 99).len(), 1);
+        assert_eq!(s.blocks_html(5, 99).len(), 1);
         let _ = std::fs::remove_file(&p);
     }
 
@@ -503,9 +505,9 @@ mod tests {
         assert_eq!(s.check_disk(plus_tard()), DiskState::Changed);
         let out = s.reload(false).unwrap().unwrap();
         assert!(!out.full);
-        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (10, 0, 1));
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (20, 0, 1));
         assert_eq!(out.html.len(), 1);
-        assert_eq!(out.block_count, 11);
+        assert_eq!(out.block_count, 22);
         assert_eq!(s.editor.doc.text(), apres);
         assert!(s.is_clean());
         assert_eq!(s.check_disk(plus_tard()), DiskState::Same);
@@ -521,9 +523,9 @@ mod tests {
         // `é` et `è` partagent leur premier octet : le diff doit reculer à la frontière
         std::fs::write(&p, "# Titre\n\nun\n\ndeux è\n\nbis\n\ntrois\n\nquatre\n").unwrap();
         let out = s.reload(false).unwrap().unwrap();
-        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (2, 1, 2));
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (4, 1, 3));
         assert_eq!(s.editor.doc.text(), std::fs::read_to_string(&p).unwrap());
-        assert_eq!(s.editor.blocks_html(0, 99).len(), 6);
+        assert_eq!(s.editor.blocks_html(0, 99).len(), 12);
         let _ = std::fs::remove_file(&p);
     }
 

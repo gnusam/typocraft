@@ -28,6 +28,9 @@ pub fn render_block(doc: &Document, block: &Block, defs: &DocDefs) -> String {
     if block.kind == BlockKind::RefDef {
         return render_refdef(src);
     }
+    if block.kind == BlockKind::Blank {
+        return render_blank(src);
+    }
     let mut opts = super::options();
     opts.render.sourcepos = true;
 
@@ -184,6 +187,17 @@ fn render_refdef(src: &str) -> String {
     }
     out.push_str("</p>");
     out
+}
+
+/// Row d'une ligne vide : un paragraphe d'une ligne, sans texte.
+fn render_blank(src: &str) -> String {
+    // Une ligne sans bloc mais non vide (définition sur deux lignes, avalée par comrak) reste
+    // visible et modifiable : rendue brute.
+    if !src.trim().is_empty() {
+        return render_refdef(src);
+    }
+    let u16: usize = src.chars().map(char::len_utf16).sum();
+    format!("<p class=\"md-blank\" data-src=\"0:{u16}\"><br></p>")
 }
 
 /// 块源码 + 拼在后面的定义。

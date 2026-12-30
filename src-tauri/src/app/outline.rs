@@ -22,7 +22,7 @@ pub struct OutlineItem {
 /// 扫出文档里所有标题，按文档顺序返回。
 pub fn outline_doc(editor: &Editor) -> Vec<OutlineItem> {
     let mut out = Vec::new();
-    for (i, b) in editor.index.blocks.iter().enumerate() {
+    for (i, b) in editor.rows.iter().enumerate() {
         let BlockKind::Heading(level) = b.kind else {
             continue;
         };
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(items.len(), 2, "{:?}", items);
         let at = src.find("## 二").unwrap();
         assert_eq!(items[1].u16_start, e.doc.byte_to_utf16(at) as u32);
-        assert_eq!(items[1].block, 2);
+        assert_eq!(items[1].block, 4);
     }
 
     #[test]

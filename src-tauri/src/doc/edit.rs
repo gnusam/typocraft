@@ -10,7 +10,7 @@
 
 use serde::Serialize;
 
-use super::blocks::{meta_of, parse_slice_with_state, Block, BlockIndex, BlockMeta};
+use super::blocks::{meta_of, parse_slice_with_state, rows, Block, BlockIndex, BlockMeta};
 use super::defs::{
     is_table_delimiter, line_kind, parse_def_line, verbatim_kind, DocDefs, LineKind, Verbatim,
 };
@@ -303,6 +303,9 @@ const UNDO_LIMIT: usize = 1024;
 pub struct Editor {
     pub doc: Document,
     pub index: BlockIndex,
+    /// Ce que le front affiche : les blocs de `index` plus une row par ligne vide (voir
+    /// `blocks::rows`). Tous les index de bloc échangés avec lui sont des index de row.
+    pub rows: Vec<Block>,
     /// 文档级定义（脚注 / 引用式链接定义）——渲染块时要拼在后面一起解析。
     pub defs: DocDefs,
     /// 文档的行尾风格：含 "\r\n" 就是 CRLF。
@@ -319,9 +322,11 @@ impl Editor {
         let index = BlockIndex::build(&doc);
         let defs = DocDefs::scan(doc.text());
         let crlf = text.contains("\r\n");
+        let rows = rows(&doc, &index.blocks);
         Self {
             doc,
             index,
+            rows,
             defs,
             crlf,
             undo: Vec::new(),
@@ -382,6 +387,28 @@ impl Editor {
         self.redo.clear();
     }
 
+    /// Retour arrière (`backward`) ou Suppr en bord de row : retire exactement le saut de ligne
+    /// qui précède la row ou qui la suit, `\r` compris. `None` au début ou à la fin du document.
+    /// Annulable comme une édition.
+    pub fn delete_break(&mut self, row: usize, backward: bool) -> Option<EditOut> {
+        let b = *self.rows.get(row)?;
+        let text = self.doc.text();
+        let lf = if backward {
+            self.doc.line_start_byte(b.start_line).checked_sub(1)?
+        } else {
+            b.end_byte + text[b.end_byte..].find('\n')?
+        };
+        let start = lf - usize::from(text[..lf].ends_with('\r'));
+        let removed = text[start..=lf].to_string();
+        let out = self.apply(start, &removed, "");
+        self.record(Change {
+            start,
+            removed,
+            inserted: String::new(),
+        });
+        Some(out)
+    }
+
     /// 撤销一步。
     pub fn undo(&mut self) -> Option<EditOut> {
         let ch = self.undo.pop()?;
@@ -409,19 +436,15 @@ impl Editor {
 
     /// 全部块的元数据（前端建高度估算表用）。
     pub fn meta_all(&self) -> Vec<BlockMeta> {
-        self.index
-            .blocks
-            .iter()
-            .map(|b| meta_of(&self.doc, b))
-            .collect()
+        self.rows.iter().map(|b| meta_of(&self.doc, b)).collect()
     }
 
     /// 渲染 `[from, from + count)` 区间的块。
     pub fn blocks_html(&self, from: usize, count: usize) -> Vec<String> {
-        let n = self.index.len();
+        let n = self.rows.len();
         let start = from.min(n);
         let end = from.saturating_add(count).min(n);
-        self.index.blocks[start..end]
+        self.rows[start..end]
             .iter()
             .map(|b| render_block(&self.doc, b, &self.defs))
             .collect()
@@ -429,21 +452,25 @@ impl Editor {
 
     /// 某个块的源码（代理 textarea 要的就是它）。
     pub fn block_source(&self, index: usize) -> Option<&str> {
-        self.index.blocks.get(index).map(|b| b.source(&self.doc))
+        self.rows.get(index).map(|b| b.source(&self.doc))
     }
 
     /// 脚注定义所在的块索引（前端点脚注引用时要跳过去）。
     pub fn footnote_block(&self, label: &str) -> Option<usize> {
         let d = self.defs.footnote(label)?;
-        Some(self.block_of(d.start))
+        Some(self.row_of(d.start))
     }
 
     // ---------- 内部 ----------
 
     /// 应用一次字节区间变更，并重算块结构。
     fn apply(&mut self, start: usize, removed: &str, inserted: &str) -> EditOut {
-        let ((win_from, win_old_len, win_new_len), u16_delta, defs_changed) =
-            self.splice(start, removed, inserted);
+        // La fenêtre de l'index structurel ne sert pas au front, qui ne connaît que les rows.
+        let (_, u16_delta, defs_changed) = self.splice(start, removed, inserted);
+        let old = std::mem::replace(&mut self.rows, rows(&self.doc, &self.index.blocks));
+        let delta = inserted.len() as isize - removed.len() as isize;
+        let (win_from, win_old_len, win_new_len) =
+            changed_span(&old, &self.rows, start, start + removed.len(), delta);
         let line_delta = inserted.matches('\n').count() as i32 - removed.matches('\n').count() as i32;
         self.out(
             win_from,
@@ -836,28 +863,17 @@ impl Editor {
         line_delta: i32,
         defs_changed: bool,
     ) -> EditOut {
-        let n = self.index.len();
-        let caret_block = if n == 0 {
-            0
-        } else {
-            self.block_of(caret_byte).min(n - 1)
-        };
-        let (caret_u16, caret_block_u16, caret_source) = if n == 0 {
-            (0, 0, String::new())
-        } else {
-            let b = &self.index.blocks[caret_block];
-            let bu = self.doc.byte_to_utf16(b.start_byte);
-            (
-                // 光标可能落在**块起点之前**（比如第一行缩进里、两个块之间的空行里）→
-                // 这时块内偏移是 0，不能算成负数（CI 上真炸过：
-                // attempt to subtract with overflow）。
-                self.doc.byte_to_utf16(caret_byte).saturating_sub(bu),
-                bu,
-                b.source(&self.doc).to_string(),
-            )
-        };
+        let n = self.rows.len();
+        let caret_block = self.row_of(caret_byte);
+        let b = &self.rows[caret_block];
+        let caret_block_u16 = self.doc.byte_to_utf16(b.start_byte);
+        // 光标可能落在**块起点之前**（比如第一行缩进里）→
+        // 这时块内偏移是 0，不能算成负数（CI 上真炸过：
+        // attempt to subtract with overflow）。
+        let caret_u16 = self.doc.byte_to_utf16(caret_byte).saturating_sub(caret_block_u16);
+        let caret_source = b.source(&self.doc).to_string();
         let meta: Vec<BlockMeta> = (win_from..win_from + win_new_len)
-            .map(|i| meta_of(&self.doc, &self.index.blocks[i]))
+            .map(|i| meta_of(&self.doc, &self.rows[i]))
             .collect();
         // 整篇重建时**不逐块渲染 HTML**：4.4 万块逐块建渲染树实测要 5 秒。
         // 前端拿到 full=true 会整表替换并按视口重新取 HTML（`get_blocks_html`）。
@@ -866,7 +882,7 @@ impl Editor {
             Vec::new()
         } else {
             (win_from..win_from + win_new_len)
-                .map(|i| render_block(&self.doc, &self.index.blocks[i], &self.defs))
+                .map(|i| render_block(&self.doc, &self.rows[i], &self.defs))
                 .collect()
         };
         EditOut {
@@ -1081,14 +1097,13 @@ impl Editor {
         }
     }
 
-    /// 字节偏移所在的块（落在块间空白里时归前一个块）。
-    fn block_of(&self, byte: usize) -> usize {
-        if self.index.blocks.is_empty() {
-            return 0;
-        }
-        self.index
-            .blocks
-            .partition_point(|b| b.start_byte <= byte)
+    /// Row de la ligne qui contient l'octet `byte`. Par ligne et non par octet de début : comrak
+    /// fait commencer un bloc après son retrait, et le curseur placé dans ce retrait reste sur ce
+    /// bloc au lieu de remonter sur la ligne précédente.
+    fn row_of(&self, byte: usize) -> usize {
+        let line = self.doc.line_of_byte(byte);
+        self.rows
+            .partition_point(|b| b.start_line <= line)
             .saturating_sub(1)
     }
 }
@@ -1126,15 +1141,40 @@ mod tests {
         let out = e.edit(6, 6, "\n\n");
         assert_eq!(e.doc.text(), "Un\n\nDe\n\nux\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nTrois\n");
         assert!(!out.full);
-        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (1, 1, 2));
-        assert_eq!(out.html.len(), 2);
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (2, 1, 3));
+        assert_eq!(out.html.len(), 3);
         assert_eq!(out.line_delta, 2);
-        assert_eq!((out.caret_block, out.caret_u16), (2, 0));
+        assert_eq!((out.caret_block, out.caret_u16), (4, 0));
         // Retour simple dans un paragraphe : même nombre de blocs, un seul re-rendu.
         let out = e.edit(1, 1, "\n");
         assert!(!out.full);
         assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (0, 1, 1));
         assert_eq!(out.line_delta, 1);
+    }
+
+    #[test]
+    fn delete_break_retire_un_saut_de_ligne() {
+        let mut e = Editor::new("a\n\n\nb");
+        assert!(e.delete_break(0, true).is_none(), "début du document");
+        assert!(e.delete_break(3, false).is_none(), "fin du document");
+        let out = e.delete_break(3, true).unwrap();
+        assert_eq!(e.doc.text(), "a\n\nb");
+        assert_eq!((out.caret_block, out.caret_u16), (2, 0));
+        e.delete_break(2, true).unwrap();
+        assert_eq!(e.doc.text(), "a\nb");
+        e.undo().unwrap();
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "a\n\n\nb");
+        // Suppr en fin de « a » : la ligne vide qui suit disparaît.
+        e.delete_break(0, false).unwrap();
+        assert_eq!(e.doc.text(), "a\n\nb");
+        // En CRLF, le `\r` part avec son `\n`.
+        let mut e = Editor::new("a\r\n\r\nb");
+        e.delete_break(2, true).unwrap();
+        assert_eq!(e.doc.text(), "a\r\nb");
+        e.undo().unwrap();
+        e.delete_break(0, false).unwrap();
+        assert_eq!(e.doc.text(), "a\r\nb");
     }
 
     /// 编辑把段落**撑长**时，窗口重索引必须盖到新段落的末尾。
@@ -1313,7 +1353,7 @@ mod tests {
         let out = e.undo().expect("应能撤销");
         assert_eq!(e.doc.text(), "A\n\nB\n");
         assert_eq!(e.index.len(), 2, "撤销后块结构也要还原");
-        assert_eq!(out.block_count, 2);
+        assert_eq!(out.block_count, 4); // 两段 + 两个空行 row
         e.redo().expect("应能重做");
         assert_eq!(e.doc.text(), "AB\n");
         assert_eq!(e.index.len(), 1);
@@ -1359,7 +1399,7 @@ mod tests {
             e.edit(pos, pos, ch);
             pos += utf16_len(ch) as u32;
         }
-        let html = e.blocks_html(1, 1).join("");
+        let html = e.blocks_html(2, 1).join("");
         assert!(
             html.contains("footnote-ref"),
             "引用没渲染成 <sup>：{}",

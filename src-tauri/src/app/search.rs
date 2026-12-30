@@ -57,14 +57,13 @@ pub fn search_doc(editor: &Editor, query: &str, limit: usize) -> Vec<SearchHit> 
 /// 把一处命中（原文里的字节区间）组装成 `SearchHit`。
 fn hit_of(editor: &Editor, s: usize, e: usize) -> SearchHit {
     let doc = &editor.doc;
-    let (bi, inside) = block_of_byte(&editor.index.blocks, s);
+    let (bi, inside) = block_of_byte(&editor.rows, s);
     let (u16_start, u16_end) = if inside {
         (doc.byte_to_utf16(s), doc.byte_to_utf16(e))
     } else {
         // 落在块外（块间空白 / 文档末尾）→ 归属块的起点，零宽命中。
         let at = editor
-            .index
-            .blocks
+            .rows
             .get(bi)
             .map_or_else(|| doc.byte_to_utf16(s), |b| doc.byte_to_utf16(b.start_byte));
         (at, at)
@@ -241,9 +240,9 @@ mod tests {
         let e = ed(DOC);
         let hits = search_doc(&e, "第二段", 0);
         assert_eq!(hits.len(), 1, "{:?}", hits);
-        // 第二块的起点
+        // 第二块的起点（序号 1 是两段之间的空行 row）
         let at = DOC.find("第二段").unwrap();
-        assert_eq!(hits[0].block, 1);
+        assert_eq!(hits[0].block, 2);
         assert_eq!(hits[0].u16_start, e.doc.byte_to_utf16(at) as u32);
         assert_eq!(hits[0].u16_end, e.doc.byte_to_utf16(at + "第二段".len()) as u32);
         assert_eq!(hits[0].line, 3);
@@ -269,22 +268,22 @@ mod tests {
         assert_eq!(hits.len(), 1, "{:?}", hits);
         assert_eq!(hits[0].block, 1);
         assert_eq!(hits[0].u16_start, hits[0].u16_end);
-        // 零宽位置 = 归属块的起点
-        let at = DOC.find("第二段").unwrap();
+        // 零宽位置 = 归属块的起点（这里是空行 row）
+        let at = DOC.find("\n\n").unwrap() + 1;
         assert_eq!(hits[0].u16_start, e.doc.byte_to_utf16(at) as u32);
     }
 
     #[test]
     fn 块归属规则() {
         let e = ed(DOC);
-        let blocks = &e.index.blocks;
-        assert_eq!(blocks.len(), 2);
+        let blocks = &e.rows;
+        assert_eq!(blocks.len(), 4);
         // 块内 → 就是那一块
         assert_eq!(block_of_byte(blocks, 0), (0, true));
         // 块间空白 → 下一个块
         assert_eq!(block_of_byte(blocks, 15), (1, false));
         // 文档末尾（在所有块之外）→ 最后一个块
-        assert_eq!(block_of_byte(blocks, e.doc.len()), (1, false));
+        assert_eq!(block_of_byte(blocks, e.doc.len()), (3, false));
     }
 
     #[test]

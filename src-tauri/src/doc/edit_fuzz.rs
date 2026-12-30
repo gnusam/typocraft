@@ -26,7 +26,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{parse_document, Arena};
 
-use super::blocks::{BlockIndex, BlockKind, BlockMeta};
+use super::blocks::{Block, BlockIndex, BlockKind, BlockMeta};
 use super::defs::DocDefs;
 use super::edit::{EditOut, Editor};
 use super::model::Document;
@@ -181,10 +181,24 @@ fn render_sig(defs: &DocDefs, text: &str) -> Vec<String> {
 
 /// 块索引的可比签名（`Block` 没实现 `PartialEq`，自己拼一个）。
 fn index_sig(idx: &BlockIndex) -> Vec<(BlockKind, usize, usize, usize, usize)> {
-    idx.blocks
+    blocks_sig(&idx.blocks)
+}
+
+fn blocks_sig(blocks: &[Block]) -> Vec<(BlockKind, usize, usize, usize, usize)> {
+    blocks
         .iter()
         .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
         .collect()
+}
+
+/// Les rows tenues à jour par `apply` = celles d'un éditeur neuf sur le même texte.
+fn assert_rows(e: &Editor, seed: u64, step: usize) {
+    assert_eq!(
+        blocks_sig(&e.rows),
+        blocks_sig(&Editor::new(e.doc.text()).rows),
+        "seed={seed} step={step} rows fausses\n文档:\n{:?}",
+        e.doc.text()
+    );
 }
 
 /// 上一次 panic 的原始信息（消息 + 位置）。
@@ -380,6 +394,7 @@ fn 增量维护与整篇重算始终一致() {
                 "seed={seed} step={step} table du front fausse après la fenêtre annoncée\n{}",
                 diagnose(&e, &old_text, s, en, tok, seed, step)
             );
+            assert_rows(&e, seed, step);
 
             // 0. 块索引必须是一个**划分**：按 start_byte 升序、互不重叠。
             //    `blocks_around` 靠这个前提挑块；一旦重叠 → 挑错块 →
@@ -443,6 +458,7 @@ fn 增量维护与整篇重算始终一致() {
                     ),
                 }
                 assert_eq!(front, e.meta_all(), "seed={seed} step={step} table du front fausse après annulation");
+                assert_rows(&e, seed, step);
                 let truth = DocDefs::scan(e.doc.text());
                 assert_eq!(
                     sig(&e.defs),
@@ -464,6 +480,7 @@ fn 增量维护与整篇重算始终一致() {
                     ),
                 }
                 assert_eq!(front, e.meta_all(), "seed={seed} step={step} table du front fausse après rétablissement");
+                assert_rows(&e, seed, step);
                 let truth = DocDefs::scan(e.doc.text());
                 assert_eq!(
                     sig(&e.defs),

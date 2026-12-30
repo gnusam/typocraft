@@ -34,6 +34,8 @@ pub mod kind {
     pub const REFDEF: u8 = 12;
     /// 警告框 / callout（`> [!NOTE]`）。
     pub const ALERT: u8 = 13;
+    /// Ligne vide hors bloc (voir `rows`).
+    pub const BLANK: u8 = 14;
 }
 
 /// 顶层块类型。M1.1 的高度估算器按类型给初始高度。
@@ -55,6 +57,9 @@ pub enum BlockKind {
     /// 警告框（callout）：comrak 的 `alerts` 扩展把 `> [!NOTE]` 解析成
     /// **顶层**节点（不是 BlockQuote）→ 必须单独认，否则会落到 `Other`。
     Alert,
+    /// Ligne vide (ou d'espaces) qu'aucun bloc ne couvre : n'existe que dans `rows`, jamais
+    /// dans `BlockIndex`.
+    Blank,
     Other,
 }
 
@@ -114,6 +119,42 @@ impl BlockIndex {
 
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
+    }
+}
+
+/// Vue affichée : les blocs, plus une row `Blank` par ligne de la source qu'aucun bloc ne couvre.
+/// La source n'est pas réécrite et l'index structurel ne change pas ; pour le front, une ligne
+/// vide est un bloc ordinaire. Jamais vide : un document a au moins une ligne.
+pub fn rows(doc: &Document, blocks: &[Block]) -> Vec<Block> {
+    let lines = doc.line_count();
+    let mut out = Vec::with_capacity(blocks.len() * 2 + 1);
+    let mut next = 1;
+    for b in blocks {
+        // comrak coupe aussi sur un `\r` isolé : ses numéros de ligne peuvent dépasser les nôtres.
+        out.extend((next..b.start_line.min(lines + 1)).map(|l| blank_row(doc, l)));
+        out.push(*b);
+        next = next.max(b.end_line + 1);
+    }
+    out.extend((next..=lines).map(|l| blank_row(doc, l)));
+    out
+}
+
+/// La row de la ligne vide `line` (1-based) : son contenu, sans `\n` ni `\r\n`.
+fn blank_row(doc: &Document, line: usize) -> Block {
+    let text = doc.text();
+    let start = doc.line_start_byte(line);
+    let end = if line < doc.line_count() {
+        doc.line_start_byte(line + 1) - 1
+    } else {
+        text.len()
+    };
+    let end = start + text[start..end].trim_end_matches('\r').len();
+    Block {
+        kind: BlockKind::Blank,
+        start_line: line,
+        end_line: line,
+        start_byte: start,
+        end_byte: end,
     }
 }
 
@@ -272,6 +313,7 @@ pub fn kind_code(k: BlockKind) -> u8 {
         BlockKind::Table => kind::TABLE,
         BlockKind::RefDef => kind::REFDEF,
         BlockKind::Alert => kind::ALERT,
+        BlockKind::Blank => kind::BLANK,
         BlockKind::Other => kind::OTHER,
     }
 }
@@ -682,6 +724,67 @@ fn main() {
         assert!(idx.is_empty());
         let (_doc, idx) = index_of("\n\n   \n");
         assert!(idx.is_empty());
+    }
+
+    /// (type, première ligne, dernière ligne) des rows de `src`.
+    fn rows_of(src: &str) -> Vec<(BlockKind, usize, usize)> {
+        let (doc, idx) = index_of(src);
+        rows(&doc, &idx.blocks)
+            .iter()
+            .map(|b| (b.kind, b.start_line, b.end_line))
+            .collect()
+    }
+
+    #[test]
+    fn une_row_par_ligne_vide_hors_bloc() {
+        use BlockKind::{Blank, Paragraph};
+        assert_eq!(
+            rows_of("a\n\n\nb\n"),
+            [(Paragraph, 1, 1), (Blank, 2, 2), (Blank, 3, 3), (Paragraph, 4, 4), (Blank, 5, 5)]
+        );
+        assert_eq!(rows_of(""), [(Blank, 1, 1)]);
+        assert_eq!(rows_of("\n"), [(Blank, 1, 1), (Blank, 2, 2)]);
+    }
+
+    #[test]
+    fn rows_vides_en_crlf_et_lignes_d_espaces() {
+        let (doc, idx) = index_of("a\r\n\r\n  \r\nb\r\n");
+        let got: Vec<(u8, &str, u32, u32)> = rows(&doc, &idx.blocks)
+            .iter()
+            .map(|b| {
+                let m = meta_of(&doc, b);
+                (m.kind, b.source(&doc), m.lines, m.chars)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (kind::PARAGRAPH, "a", 1, 1),
+                (kind::BLANK, "", 1, 0),
+                (kind::BLANK, "  ", 1, 2),
+                (kind::PARAGRAPH, "b", 1, 1),
+                (kind::BLANK, "", 1, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn pas_de_row_vide_dans_un_bloc() {
+        use BlockKind::{Blank, CodeBlock, List};
+        assert_eq!(rows_of("```\na\n\n\nb\n```"), [(CodeBlock, 1, 6)]);
+        // Liste lâche.
+        assert_eq!(rows_of("- a\n\n- b"), [(List, 1, 3)]);
+        // Les lignes vides qui suivent un bloc n'en font pas partie.
+        for (src, kind) in [
+            ("- a\n- b\n\n\n# T", List),
+            ("> a\n> b\n\n\n# T", BlockKind::Quote),
+            ("[^f]: a\nb\n\n\n# T", BlockKind::Other),
+            ("| a |\n| - |\n\n\n# T", BlockKind::Table),
+            ("<div>\n</div>\n\n\n# T", BlockKind::HtmlBlock),
+        ] {
+            let heading = (BlockKind::Heading(1), 5, 5);
+            assert_eq!(rows_of(src), [(kind, 1, 2), (Blank, 3, 3), (Blank, 4, 4), heading], "{src:?}");
+        }
     }
 
     /// 代码块的两个围栏行不渲染成代码行 → 高度估算必须扣掉。
