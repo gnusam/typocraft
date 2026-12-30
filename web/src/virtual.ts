@@ -1009,7 +1009,10 @@ export class Virtualizer {
     // Ancre comme `applyMeasured` : un bloc de la fenêtre au-dessus de la vue, jamais mesuré jusque
     // là (hauteur estimée), change de taille en se montrant. Sans compensation tout ce qui est à
     // l'écran, ligne éditée comprise, glisserait de cette différence.
-    const anchor = this.indexAt(this.scroller.scrollTop)
+    // L'ancre est le bloc réellement au bord haut de la vue (`lo`). Prise sur `scrollTop` brut, elle
+    // tombe sous la ligne éditée en haut de page : la première lettre d'une ligne vide, qui réunit
+    // trois blocs en un, faisait alors défiler la page de deux lignes.
+    const anchor = lo
     const anchorY = this.yAt(anchor)
     const anchorDelta = this.scroller.scrollTop - anchorY
     for (const { i, el } of patched) {
