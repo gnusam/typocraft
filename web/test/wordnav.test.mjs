@@ -3,7 +3,7 @@
 // Lancement : npm test (Node >= 22.6), sans dépendance.
 
 import assert from 'node:assert/strict'
-import { wordStep } from '../src/wordnav.ts'
+import { cutAt, wordStep } from '../src/wordnav.ts'
 
 /** Offsets atteints depuis chaque position de `from`. */
 const steps = (text, dir, from) => from.map((pos) => wordStep(text, pos, dir))
@@ -38,5 +38,18 @@ for (let pos = 0; pos <= pic.length; pos++)
 // Lettre hors du plan de base (U+1D49C) : un caractère de mot, pris en entier.
 assert.equal(wordStep('\u{1D49C}b c', 0, 1), 3)
 assert.equal(wordStep('\u{1D49C}b c', 3, -1), 0)
+
+// Retour arrière et Suppr : rien au bord du texte, sinon un caractère, une paire comprise, ou un mot.
+for (const word of [false, true]) {
+  assert.equal(cutAt('ab', 0, -1, word), null)
+  assert.equal(cutAt('ab', 2, 1, word), null)
+  assert.equal(cutAt('', 0, -1, word), null)
+}
+assert.deepEqual(cutAt('a\nb', 2, -1, false), { start: 1, end: 2 })
+assert.deepEqual(cutAt('a\nb', 1, 1, false), { start: 1, end: 2 })
+assert.deepEqual(cutAt(pic, 4, -1, false), { start: 2, end: 4 })
+assert.deepEqual(cutAt(pic, 2, 1, false), { start: 2, end: 4 })
+assert.deepEqual(cutAt('foo bar', 7, -1, true), { start: 4, end: 7 })
+assert.deepEqual(cutAt('foo bar', 3, 1, true), { start: 3, end: 7 })
 
 console.log('ok - wordnav')

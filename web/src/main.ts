@@ -30,7 +30,8 @@ import { planEnter, type EnterSort } from './enter'
 import { arrival, remapActive, remapCaret } from './reload'
 import { coalesce } from './coalesce'
 import { paragraphRange, wordAt } from './selection'
-import { wordStep } from './wordnav'
+import { cutAt, wordStep } from './wordnav'
+import { carryTyping } from './carry'
 // `i18n` plutôt que `t` : dans ce fichier, `t` désigne l'onglet.
 import { applyStatic, locale, t as i18n } from './i18n'
 import { renderMath, runMathSelfTest } from './render-math'
@@ -217,6 +218,13 @@ let pendingBlock = -1
 let inputGen = 0
 /** Report de frappes attendu par une composition en cours ; exécuté à `compositionend`. */
 let deferredRebase: { expect: string; sel: number; at: number; block: number; tab: string } | null = null
+/**
+ * Rafale de Retour arrière et de Suppr en bord de bloc : un seul job de la file, auquel s'ajoutent
+ * les appuis arrivés avant qu'il finisse. `value` et `sel` : ce que le proxy montre au dernier état
+ * confirmé ; un appui s'y ajoute tant que rien d'autre n'a été tapé.
+ */
+type DeleteRun = { tab: string; value: string; sel: number; steps: { dir: -1 | 1; word: boolean }[] }
+let deleteRun: DeleteRun | null = null
 /** 每个标签一条队列：下一笔差分用上一笔已经确认的源码。 */
 const editTail = new Map<string, Promise<void>>()
 /** Éditions en attente ou en cours par onglet : le rechargement silencieux attend une file vide. */
@@ -2552,31 +2560,31 @@ async function commitInput(
  * Pendant une composition (touche morte, IME), le proxy ne peut pas être réécrit : le report
  * attend `compositionend` (voir `onInput`), avec le curseur confirmé relevé maintenant.
  */
-function rebaseTyping(expect: string, sel: number, at = rawToNorm(activeRaw, caretRaw)) {
+function rebaseTyping(expect: string, sel: number, at?: number) {
+  const job = carriedInput(expect, sel, at)
+  if (job) lastEdit = enqueueTabEdit(tid(), job)
+}
+
+/** Le report de `rebaseTyping` : pose le texte reporté dans le proxy et rend l'édition à envoyer. */
+function carriedInput(expect: string, sel: number, at = rawToNorm(activeRaw, caretRaw)): (() => Promise<void>) | null {
   inputGen++
   if (proxy.ime.isComposing) {
     deferredRebase = { expect, sel, at, block: activeBlock, tab: tid() }
-    return
+    return null
   }
-  const shift = sel - at
   caretRaw = normToRaw(activeRaw, at)
-  const extra = diff(expect, proxy.ta.value)
-  const caret = (proxy.ta.selectionStart ?? 0) - shift
-  if (!extra || extra.start < shift || extra.end - shift > activeNorm.length || caret < 0) {
-    // Hors du nouveau bloc : on s'en tient au texte confirmé.
-    proxy.ime.writeBack(activeNorm)
-    proxy.ta.setSelectionRange(at, at)
-    drawCaret()
-    return
-  }
-  const next = activeNorm.slice(0, extra.start - shift) + extra.text + activeNorm.slice(extra.end - shift)
-  proxy.ime.writeBack(next)
+  const typed = proxy.ta.value
+  const next = carryTyping(expect, sel, typed, proxy.ta.selectionStart ?? 0, diff(expect, typed), activeNorm, at)
+  // Hors du nouveau bloc : on s'en tient au texte confirmé.
+  const { text, caret } = next ?? { text: activeNorm, caret: at }
+  proxy.ime.writeBack(text)
   proxy.ta.setSelectionRange(caret, caret)
+  drawCaret()
+  if (!next) return null
   const tab = tid()
   const block = activeBlock
   const gen = inputGen
-  lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, false, next, performance.now(), caret, gen))
-  drawCaret()
+  return () => commitInput(tab, block, false, text, performance.now(), caret, gen)
 }
 
 /** 源码模式：差分对着上一笔已确认的全文，成功后才改 srcRaw 和待保存。 */
@@ -3265,6 +3273,21 @@ function onKey(e: KeyboardEvent): boolean {
     onEnter(e.shiftKey)
     return true
   }
+  // Maj+Suppr coupe : elle reste au natif.
+  if (
+    (e.key === 'Backspace' || (e.key === 'Delete' && !e.shiftKey)) &&
+    !e.altKey &&
+    !spanSel &&
+    !srcModeOn &&
+    !wholeDoc &&
+    activeBlock >= 0 &&
+    !e.isComposing &&
+    e.keyCode !== 229 &&
+    !proxy.ime.isComposing &&
+    onDelete(e.key === 'Backspace' ? -1 : 1, mod)
+  ) {
+    return true
+  }
   // Tout sélectionné : une flèche ramène le curseur au début ou à la fin du document.
   if (!mod && !e.altKey && !e.shiftKey && allSelected() && /^(Arrow(Left|Up|Right|Down)|Home|End)$/.test(e.key)) {
     const toEnd = e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'End'
@@ -3449,10 +3472,100 @@ function onEnter(shift: boolean) {
   const tab = tid()
   const block = activeBlock
   const gen = inputGen
-  lastEdit = enqueueTabEdit(tab, async () => {
+  // Un Retour arrière ou un Suppr tapé avant le retour de cette édition la suit dans le même job.
+  const run: DeleteRun = { tab, value: plan.text, sel: plan.caret, steps: [] }
+  openRun(run, async () => {
+    const live = gen === inputGen
     await commitInput(tab, block, false, plan.text, performance.now(), plan.caret, gen)
-    if (plan.tail && tab === curId && proxy.ta.value === activeNorm) setPending(activeNorm, plan.tail)
+    if (live && tab === curId) {
+      run.value = activeNorm
+      run.sel = rawToNorm(activeRaw, caretRaw)
+      if (plan.tail && proxy.ta.value === activeNorm) {
+        // Le premier Retour arrière retire la marque : elle n'est pas posée.
+        if (!run.steps.length) setPending(activeNorm, plan.tail)
+        else if (run.steps[0].dir < 0) run.steps.shift()
+      }
+    }
   })
+}
+
+/**
+ * Retour arrière en tête du bloc ou Suppr à sa fin : retire le saut de ligne voisin, hors du
+ * proxy. Rend false quand le natif suffit (curseur dans le bloc, sélection).
+ */
+function onDelete(dir: -1 | 1, word: boolean): boolean {
+  const { value, selectionStart: sel, selectionEnd: end, readOnly } = proxy.ta
+  if (readOnly || sel !== end) return false
+  const tab = tid()
+  const step = { dir, word }
+  if (deleteRun?.tab === tab && deleteRun.value === value && deleteRun.sel === sel) {
+    deleteRun.steps.push(step)
+    return true
+  }
+  if (sel !== (dir < 0 ? 0 : value.length)) return false
+  openRun({ tab, value, sel, steps: [step] })
+  return true
+}
+
+/** Met la rafale en file, après l'édition `first` dont elle attend le bloc. */
+function openRun(run: DeleteRun, first?: () => Promise<void>) {
+  deleteRun = run
+  lastEdit = enqueueTabEdit(run.tab, async () => {
+    try {
+      await first?.()
+      await runDeletes(run)
+    } finally {
+      if (deleteRun === run) deleteRun = null
+    }
+  })
+}
+
+/**
+ * Exécute la rafale : chaque appui part du bloc et du curseur confirmés par le précédent, et
+ * redevient une suppression ordinaire quand un saut retiré a mis le curseur à l'intérieur du bloc.
+ */
+async function runDeletes(run: DeleteRun) {
+  const { tab } = run
+  const here = () => tab === curId && !wholeDoc && !srcModeOn && activeBlock >= 0
+  // Curseur parti ailleurs depuis l'appui : la touche est sans effet.
+  if (!here() || run.value !== activeNorm) return
+  let at = run.sel
+  let applied = false
+  for (let step = run.steps.shift(); step; step = run.steps.shift()) {
+    const block = activeBlock
+    const text = activeNorm
+    const cut = cutAt(text, at, step.dir, step.word)
+    const meta = blockMeta(tab, block)
+    if (!meta) return
+    const out = cut
+      ? await invoke<EditOut>('edit', {
+          tab,
+          start: meta.u16_start + normToRaw(activeRaw, cut.start),
+          end: meta.u16_start + normToRaw(activeRaw, cut.end),
+          text: '',
+        })
+      : await invoke<EditOut | null>('delete_break', { tab, block, backward: step.dir < 0 })
+    // Flèche, clic ou autre onglet pendant l'aller-retour : le proxy ne tient plus ce bloc, il
+    // n'y a ni frappe à reporter ni appui à poursuivre.
+    const moved = !here() || activeBlock !== block || activeNorm !== text
+    if (out) {
+      // Les saisies en file visent le texte d'avant : elles sont reportées à la fin.
+      inputGen++
+      applied = true
+      applyEdit(out, false, tab, moved ? undefined : run.value)
+    }
+    if (moved || !here()) return
+    if (!out) continue
+    at = rawToNorm(activeRaw, caretRaw)
+    if (proxy.ta.value === activeNorm) {
+      run.value = activeNorm
+      run.sel = at
+    }
+  }
+  if (deleteRun === run) deleteRun = null
+  // Report dans ce job et non en queue de file : un Ctrl+Z ou une Entrée déjà en file part du
+  // texte reporté.
+  if (applied && proxy.ta.value !== activeNorm) await carriedInput(run.value, run.sel, at)?.()
 }
 
 async function doUndo() {

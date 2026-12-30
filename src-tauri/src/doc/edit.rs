@@ -1177,6 +1177,49 @@ mod tests {
         assert_eq!(e.doc.text(), "a\r\nb");
     }
 
+    /// Touche maintenue : dix appuis, chacun depuis la row rendue par le précédent.
+    #[test]
+    fn dix_delete_break_a_la_suite_retirent_dix_lignes_vides() {
+        let doc = format!("haut{}bas", "\n".repeat(11));
+        for (first, backward, caret) in [(11, true, (0, 5)), (0, false, (0, 4))] {
+            let mut e = Editor::new(&doc);
+            let mut at = (first, 0);
+            for _ in 0..10 {
+                let out = e.delete_break(at.0 as usize, backward).unwrap();
+                at = (out.caret_block, out.caret_u16);
+            }
+            assert_eq!(e.doc.text(), "haut\nbas");
+            assert_eq!(at, caret);
+            for _ in 0..10 {
+                e.undo().unwrap();
+            }
+            assert_eq!(e.doc.text(), doc);
+        }
+    }
+
+    /// Le front enchaîne les appuis d'une touche maintenue depuis le curseur rendu ici : il doit
+    /// être à l'endroit exact du saut retiré, que les deux rows aient fusionné ou non.
+    #[test]
+    fn delete_break_rend_le_curseur_au_saut_retire() {
+        let cases = [
+            ("a\n\n\nb", 3, true, "a\n\nb", (2, 0)),
+            ("a\n\nb", 2, true, "a\nb", (0, 2)),
+            ("a\n\n\nb", 1, true, "a\n\nb", (0, 1)),
+            ("a\n\nb", 0, false, "a\nb", (0, 1)),
+            ("a\n\n\nb", 1, false, "a\n\nb", (1, 0)),
+            ("a\n\nb", 1, false, "a\nb", (0, 2)),
+            ("a\r\n\r\nb", 2, true, "a\r\nb", (0, 3)),
+            ("a\r\n\r\nb", 0, false, "a\r\nb", (0, 1)),
+            ("# t\nb", 1, true, "# tb", (0, 3)),
+        ];
+        for (text, row, backward, want, caret) in cases {
+            let mut e = Editor::new(text);
+            let out = e.delete_break(row, backward).unwrap();
+            assert_eq!(e.doc.text(), want, "{text:?} row {row}");
+            assert_eq!((out.caret_block, out.caret_u16), caret, "{text:?} row {row}");
+        }
+    }
+
     /// 编辑把段落**撑长**时，窗口重索引必须盖到新段落的末尾。
     ///
     /// 改坏一行脚注定义（`[^f]: …` → `[^]]: …`）→ 那一行不再是定义、变成普通文本

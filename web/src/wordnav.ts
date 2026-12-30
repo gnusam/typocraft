@@ -31,3 +31,13 @@ export function wordStep(text: string, pos: number, dir: -1 | 1): number {
   }
   return at
 }
+
+/**
+ * Ce que Retour arrière (`dir` -1) ou Suppr retire de `text` depuis le curseur `at` : un point de
+ * code, ou un mot avec Ctrl. `null` au bord du texte.
+ */
+export function cutAt(text: string, at: number, dir: -1 | 1, word: boolean): { start: number; end: number } | null {
+  if (at === (dir < 0 ? 0 : text.length)) return null
+  const to = word ? wordStep(text, at, dir) : at + dir * (dir < 0 ? before(text, at) : after(text, at)).length
+  return dir < 0 ? { start: to, end: at } : { start: at, end: to }
+}
